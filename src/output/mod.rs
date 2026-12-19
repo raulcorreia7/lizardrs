@@ -128,6 +128,7 @@ pub struct ReportOptions {
     pub sorting: Vec<String>,
     pub whitelist: String,
     pub warnings_to_stderr: bool,
+    pub generated_at: String,
 }
 
 impl Default for ReportOptions {
@@ -139,6 +140,7 @@ impl Default for ReportOptions {
             sorting: Vec::new(),
             whitelist: "whitelizard.txt".to_owned(),
             warnings_to_stderr: false,
+            generated_at: String::new(),
         }
     }
 }

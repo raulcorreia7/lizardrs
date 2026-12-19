@@ -1,4 +1,6 @@
 use lizardrs::analyzer::analyze_source_code;
+use lizardrs::output::ReportOptions;
+use std::collections::BTreeMap;
 
 fn main() {
     let c = analyze_source_code(
@@ -60,5 +62,46 @@ fn main() {
         (4, 3, 29, 2, 4)
     );
     assert_eq!(add.long_name, "add a : i32 , b : i32");
+
+    let options = ReportOptions {
+        generated_at: "2026-12-19 21:13".to_owned(),
+        thresholds: BTreeMap::from([
+            ("cyclomatic_complexity".to_owned(), 2),
+            ("nloc".to_owned(), 1_000_000),
+            ("parameter_count".to_owned(), 100),
+        ]),
+        ..Default::default()
+    };
+    let report = lizardrs::output::html::render(&[c, rust], &options);
+    assert!(report.contains("Code Complexity Report"));
+    assert!(report.contains("greater-value"));
+    assert!(report.contains("2026-12-19 21:13"));
+
+    let root = std::env::temp_dir().join(format!("lizardrs-compat-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&root);
+    std::fs::create_dir_all(root.join("nested")).expect("create discovery fixture");
+    std::fs::write(root.join(".gitignore"), "skip.c\n").expect("write ignore file");
+    std::fs::write(root.join("a.c"), "int a() { return 1; }\n").expect("write C fixture");
+    std::fs::write(root.join("duplicate.c"), "int a() { return 1; }\n")
+        .expect("write duplicate fixture");
+    std::fs::write(root.join("skip.c"), "int skipped() { return 0; }\n")
+        .expect("write ignored fixture");
+    std::fs::write(root.join("nested/b.rs"), "fn b() -> i32 { 1 }\n")
+        .expect("write Rust fixture");
+    let root_arg = root.to_string_lossy().into_owned();
+    let discovered = lizardrs::discovery::get_all_source_files(&[root_arg.clone()], &[], &[], true);
+    assert_eq!(
+        discovered,
+        vec![
+            root.join("a.c").to_string_lossy().into_owned(),
+            root.join("nested/b.rs").to_string_lossy().into_owned(),
+        ]
+    );
+    let without_ignore =
+        lizardrs::discovery::get_all_source_files(&[root_arg], &[], &[], false);
+    assert!(without_ignore
+        .iter()
+        .any(|path| path.ends_with("skip.c")));
+    std::fs::remove_dir_all(root).expect("remove discovery fixture");
     println!("compat tests passed");
 }
