@@ -74,6 +74,7 @@ pub fn analyze(
     let mut pending_single: Option<PendingSingleArrow> = None;
     let mut awaiting_body: Option<usize> = None;
     let mut expression_arrow: Option<ExpressionArrow> = None;
+    let mut expression_arrow_stack = Vec::new();
     let mut type_only_end = None;
     let mut brace_dispositions = Vec::new();
 
@@ -87,6 +88,7 @@ pub fn analyze(
                 pending_single = None;
                 awaiting_body = None;
                 expression_arrow = None;
+                expression_arrow_stack.clear();
             }
         }
         if let Some(end) = type_only_end {
@@ -102,15 +104,14 @@ pub fn analyze(
         }
         if token.text == "(" && pending_arrow.is_none() {
             pending_arrow = parenthesized_arrow(&tokens, index, context.current_line);
-            if pending_arrow.is_none()
-                && pending_function.is_none()
-                && matches!(
+            if pending_arrow.is_none() && pending_function.is_none() {
+                if matches!(
                     context.current_function.name.as_str(),
                     "*global*" | "(component)"
-                )
-            {
-                pending_function =
-                    javascript_method_declaration(&tokens, index, context.current_line);
+                ) {
+                    pending_function =
+                        javascript_method_declaration(&tokens, index, context.current_line);
+                }
                 if pending_function.is_none() {
                     pending_arrow =
                         anonymous_arrow_declaration(&tokens, index, context.current_line);
@@ -128,8 +129,11 @@ pub fn analyze(
                 && matches!(token.text.as_str(), ")" | "]")
         });
         if finish_before_close {
-            context.pop_nesting();
-            expression_arrow = None;
+            finish_expression_arrow(
+                context,
+                &mut expression_arrow,
+                &mut expression_arrow_stack,
+            );
         }
 
         let processed = context.process_token(token);
@@ -142,7 +146,7 @@ pub fn analyze(
             let declaration = pending_function.take().expect("pending JavaScript function");
             // Declaration keywords and names remain in global metrics.
             context.current_line = declaration.start_line;
-            context.start_function(&declaration.name);
+            context.start_function_unqualified(&declaration.name);
             context.current_line = actual_line;
             context.add_to_long_name(" (");
             for parameter in declaration.parameters {
@@ -158,7 +162,7 @@ pub fn analyze(
         {
             let declaration = pending_arrow.take().expect("pending JavaScript arrow");
             context.current_line = declaration.start_line;
-            context.start_function(&declaration.name);
+            context.start_function_unqualified(&declaration.name);
             context.current_line = actual_line;
             context.add_to_long_name(" (");
             for parameter in declaration.parameters {
@@ -168,11 +172,15 @@ pub fn analyze(
             match declaration.body {
                 ArrowBody::Block(body_open) => awaiting_body = Some(body_open),
                 ArrowBody::Expression => {
-                    expression_arrow = Some(ExpressionArrow {
-                        depth: 0,
-                        arrow_seen: false,
-                        anonymous: false,
-                    });
+                    start_expression_arrow(
+                        &mut expression_arrow,
+                        &mut expression_arrow_stack,
+                        ExpressionArrow {
+                            depth: 0,
+                            arrow_seen: false,
+                            anonymous: false,
+                        },
+                    );
                 }
             }
         } else if pending_arrow
@@ -183,17 +191,21 @@ pub fn analyze(
         {
             let declaration = pending_arrow.take().expect("pending anonymous arrow");
             context.current_line = declaration.start_line;
-            context.start_function(&declaration.name);
+            context.start_function_unqualified(&declaration.name);
             context.current_line = actual_line;
             context.current_function.full_parameters = declaration.parameters;
             match declaration.body {
                 ArrowBody::Block(body_open) => awaiting_body = Some(body_open),
                 ArrowBody::Expression => {
-                    expression_arrow = Some(ExpressionArrow {
-                        depth: 0,
-                        arrow_seen: true,
-                        anonymous: true,
-                    });
+                    start_expression_arrow(
+                        &mut expression_arrow,
+                        &mut expression_arrow_stack,
+                        ExpressionArrow {
+                            depth: 0,
+                            arrow_seen: true,
+                            anonymous: true,
+                        },
+                    );
                 }
             }
         } else if pending_single
@@ -202,14 +214,18 @@ pub fn analyze(
         {
             let declaration = pending_single.take().expect("pending single-parameter arrow");
             context.current_line = declaration.start_line;
-            context.start_function(&declaration.name);
+            context.start_function_unqualified(&declaration.name);
             context.current_line = actual_line;
             context.current_function.full_parameters.push(declaration.parameter);
-            expression_arrow = Some(ExpressionArrow {
-                depth: 0,
-                arrow_seen: true,
-                anonymous: false,
-            });
+            start_expression_arrow(
+                &mut expression_arrow,
+                &mut expression_arrow_stack,
+                ExpressionArrow {
+                    depth: 0,
+                    arrow_seen: true,
+                    anonymous: false,
+                },
+            );
         }
 
         let mut finish_anonymous = false;
@@ -244,8 +260,11 @@ pub fn analyze(
             }
         }
         if finish_anonymous {
-            context.pop_nesting();
-            expression_arrow = None;
+            finish_expression_arrow(
+                context,
+                &mut expression_arrow,
+                &mut expression_arrow_stack,
+            );
         }
 
         if let Some(processed) = processed {
@@ -274,8 +293,11 @@ pub fn analyze(
                     if expression_arrow.as_ref().is_some_and(|state| {
                         state.arrow_seen && state.depth == 0
                     }) {
-                        context.pop_nesting();
-                        expression_arrow = None;
+                        finish_expression_arrow(
+                            context,
+                            &mut expression_arrow,
+                            &mut expression_arrow_stack,
+                        );
                     }
                 }
                 _ => {}
@@ -283,6 +305,26 @@ pub fn analyze(
         }
     }
     Ok(())
+}
+
+fn start_expression_arrow(
+    current: &mut Option<ExpressionArrow>,
+    stack: &mut Vec<ExpressionArrow>,
+    state: ExpressionArrow,
+) {
+    if let Some(previous) = current.take() {
+        stack.push(previous);
+    }
+    *current = Some(state);
+}
+
+fn finish_expression_arrow(
+    context: &mut AnalysisContext,
+    current: &mut Option<ExpressionArrow>,
+    stack: &mut Vec<ExpressionArrow>,
+) {
+    context.pop_nesting();
+    *current = stack.pop();
 }
 
 fn type_only_region(tokens: &[Token], index: usize) -> Option<usize> {

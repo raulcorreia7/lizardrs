@@ -272,11 +272,20 @@ impl AnalysisContext {
     }
 
     pub fn start_function(&mut self, name: &str) {
+        let qualified_name = self.with_namespace(name);
+        let top_nesting_level = self.nesting_stack.len() as i64;
+        self.start_function_named(qualified_name, top_nesting_level);
+    }
+
+    pub fn start_function_unqualified(&mut self, name: &str) {
+        self.start_function_named(name.to_owned(), 0);
+    }
+
+    fn start_function_named(&mut self, qualified_name: String, top_nesting_level: i64) {
         let enclosing_is_global = matches!(
             self.current_function.name.as_str(),
             "*global*" | "(component)"
         );
-        let qualified_name = self.with_namespace(name);
         let start_line = self.current_line;
         let filename = self.fileinfo.filename.clone();
         let enclosing = std::mem::replace(
@@ -284,7 +293,7 @@ impl AnalysisContext {
             FunctionInfo::new(qualified_name, filename, start_line),
         );
         self.current_function.defined_in_function = !enclosing_is_global;
-        self.current_function.top_nesting_level = self.nesting_stack.len() as i64;
+        self.current_function.top_nesting_level = top_nesting_level;
         self.stacked_functions.push(enclosing);
         let function_name = self.current_function.name.clone();
         self.nesting_stack.push(Nesting::Function(function_name));
