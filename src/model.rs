@@ -64,6 +64,8 @@ pub struct SourceToken {
     pub member_name: bool,
     pub optional: bool,
     pub ignored_condition: bool,
+    pub indent: usize,
+    pub space_before: bool,
 }
 
 #[derive(Clone, Debug)]

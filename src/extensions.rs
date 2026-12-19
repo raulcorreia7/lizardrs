@@ -4,6 +4,7 @@ use crate::token::Token;
 use std::sync::Arc;
 
 pub mod boolcount;
+pub mod cognitive;
 pub mod complextags;
 pub mod cpre;
 pub mod dependencycount;
@@ -30,6 +31,7 @@ pub fn get_extensions(names: &[String]) -> Result<Vec<Arc<dyn Extension>>, Strin
         let extension: Arc<dyn Extension> = match normalized.as_str() {
             "modified" => Arc::new(Modified),
             "boolcount" => Arc::new(boolcount::BoolCount::default()),
+            "cognitive" => Arc::new(cognitive::Cognitive),
             "complextags" => Arc::new(complextags::ComplexTags),
             "cpre" => Arc::new(cpre::CPre),
             "dependencycount" => Arc::new(dependencycount::DependencyCount),

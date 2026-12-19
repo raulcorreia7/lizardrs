@@ -44,6 +44,7 @@ pub(crate) fn analyze_keyword(
     while index < tokens.len() {
         let token = tokens[index].clone();
         if token.is_newline() {
+            context.current_indent = 0;
             let _ = context.process_token(token);
             at_line_start = true;
             indentation = 0;
@@ -53,6 +54,7 @@ pub(crate) fn analyze_keyword(
         }
         if at_line_start && token.is_whitespace() {
             indentation += whitespace_width(&token.text);
+            context.current_indent = indentation;
             let _ = context.process_token(token);
             index += 1;
             continue;
@@ -61,6 +63,7 @@ pub(crate) fn analyze_keyword(
         let first_on_line = at_line_start;
         if first_on_line {
             line_indentation = indentation;
+            context.current_indent = line_indentation;
             at_line_start = false;
         }
         let first_code = first_on_line && !line_has_code && is_code(&token);

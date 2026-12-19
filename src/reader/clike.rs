@@ -29,7 +29,8 @@ pub fn analyze(
     analyze_impl(&[], tokens, context)
 }
 
-fn preprocess_c_like(tokens: Vec<Token>, context: &mut AnalysisContext) -> Vec<Token> {
+fn preprocess_c_like(mut tokens: Vec<Token>, context: &mut AnalysisContext) -> Vec<Token> {
+    mark_rvalue_references(&mut tokens);
     let mut result = Vec::new();
     let mut tilde = false;
     for token in tokens {
@@ -52,6 +53,30 @@ fn preprocess_c_like(tokens: Vec<Token>, context: &mut AnalysisContext) -> Vec<T
         }
     }
     result
+}
+
+fn mark_rvalue_references(tokens: &mut [Token]) {
+    for index in 0..tokens.len() {
+        if tokens[index].text != "&&" || tokens[index].space_before {
+            continue;
+        }
+        let previous = (0..index).rev().find(|previous| {
+            tokens[*previous].is_code() && !tokens[*previous].text.trim().is_empty()
+        });
+        let next = (index + 1..tokens.len()).find(|next| {
+            tokens[*next].is_code() && !tokens[*next].text.trim().is_empty()
+        });
+        if previous.is_some_and(|previous| {
+            tokens[previous]
+                .text
+                .chars()
+                .next()
+                .is_some_and(|character| character.is_alphabetic() || character == '_')
+        }) && next.is_some_and(|next| tokens[next].space_before)
+        {
+            tokens[index].ignored_condition = true;
+        }
+    }
 }
 
 fn preprocess_macro(token: &Token, context: &mut AnalysisContext, result: &mut Vec<Token>) {

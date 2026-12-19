@@ -42,6 +42,7 @@ pub struct AnalysisContext {
     pub record_tokens: bool,
     pub source_tokens: Vec<SourceToken>,
     pub discard_unclosed_function: bool,
+    pub current_indent: usize,
 }
 
 impl AnalysisContext {
@@ -70,6 +71,7 @@ impl AnalysisContext {
             record_tokens: false,
             source_tokens: Vec::new(),
             discard_unclosed_function: false,
+            current_indent: 0,
         }
     }
 
@@ -149,9 +151,11 @@ impl AnalysisContext {
                 text: token.text.clone(),
                 line: self.current_line,
                 member_name: token.member_name,
-                optional: token.optional,
-                ignored_condition: token.ignored_condition,
-            };
+                    optional: token.optional,
+                    ignored_condition: token.ignored_condition,
+                    indent: self.current_indent,
+                    space_before: token.space_before,
+                };
             self.source_tokens.push(source_token.clone());
             self.current_function.tokens.push(source_token);
         }
@@ -253,6 +257,8 @@ impl AnalysisContext {
                     member_name: token.member_name,
                     optional: token.optional,
                     ignored_condition: token.ignored_condition,
+                    indent: self.current_indent,
+                    space_before: token.space_before,
                 });
             }
             line += token.newline_count();

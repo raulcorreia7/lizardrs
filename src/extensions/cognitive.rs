@@ -1,0 +1,664 @@
+use crate::extension::{Column, Extension};
+use crate::model::{FileInformation, MetricValue, SourceToken};
+use std::collections::BTreeMap;
+
+pub struct Cognitive;
+
+impl Extension for Cognitive {
+    fn name(&self) -> &str {
+        "cognitive"
+    }
+
+    fn needs_tokens(&self) -> bool {
+        true
+    }
+
+    fn process_file(&self, file: &mut FileInformation) {
+        let brace_language = is_brace_language(&file.language_names);
+        let indented_language = file
+            .language_names
+            .iter()
+            .any(|name| matches!(name.as_str(), "python" | "GDScript"));
+        let match_language = indented_language
+            || file.language_names.iter().any(|name| name == "rust");
+        let when_language = file.language_names.iter().any(|name| name == "kotlin");
+        for function in &mut file.function_list {
+            let value = CognitiveCounter::new(
+                function.unqualified_name(),
+                brace_language,
+                indented_language,
+                match_language,
+                when_language,
+            )
+            .run(&function.tokens);
+            function.extra.insert(
+                "cognitive_complexity".to_owned(),
+                MetricValue::Integer(value),
+            );
+        }
+    }
+
+    fn columns(&self) -> Vec<Column> {
+        vec![Column::new("cognitive_complexity")
+            .caption(" CogC ")
+            .average_caption(" Avg.CogC ")
+            .default(MetricValue::Integer(0))]
+    }
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum FrameKind {
+    Control,
+    Do,
+    Ternary,
+    Lambda,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Phase {
+    Head,
+    Body,
+}
+
+struct Frame {
+    kind: FrameKind,
+    phase: Phase,
+    brace_depth: i64,
+    paren_depth: i64,
+    bracket_depth: i64,
+    braced: bool,
+    indent: usize,
+    line: i64,
+}
+
+impl Frame {
+    fn new(kind: FrameKind, counter: &CognitiveCounter) -> Self {
+        Self {
+            kind,
+            phase: if matches!(kind, FrameKind::Ternary | FrameKind::Lambda) {
+                Phase::Body
+            } else {
+                Phase::Head
+            },
+            brace_depth: counter.brace_depth,
+            paren_depth: counter.paren_depth,
+            bracket_depth: counter.bracket_depth,
+            braced: false,
+            indent: counter.current_indent,
+            line: counter.current_line,
+        }
+    }
+}
+
+struct CognitiveCounter<'a> {
+    function_name: &'a str,
+    brace_language: bool,
+    indented_language: bool,
+    match_language: bool,
+    when_language: bool,
+    complexity: i64,
+    frames: Vec<Frame>,
+    brace_depth: i64,
+    paren_depth: i64,
+    bracket_depth: i64,
+    logical: BTreeMap<i64, String>,
+    previous: Option<String>,
+    previous2: Option<String>,
+    body_started: bool,
+    pending_else_if: bool,
+    do_tail: bool,
+    recursed: bool,
+    current_line: i64,
+    current_indent: usize,
+    comprehension: Option<(bool, i64)>,
+}
+
+impl<'a> CognitiveCounter<'a> {
+    fn new(
+        function_name: &'a str,
+        brace_language: bool,
+        indented_language: bool,
+        match_language: bool,
+        when_language: bool,
+    ) -> Self {
+        Self {
+            function_name,
+            brace_language,
+            indented_language,
+            match_language,
+            when_language,
+            complexity: 0,
+            frames: Vec::new(),
+            brace_depth: 0,
+            paren_depth: 0,
+            bracket_depth: 0,
+            logical: BTreeMap::new(),
+            previous: None,
+            previous2: None,
+            body_started: !brace_language,
+            pending_else_if: false,
+            do_tail: false,
+            recursed: false,
+            current_line: 0,
+            current_indent: 0,
+            comprehension: None,
+        }
+    }
+
+    fn run(mut self, tokens: &[SourceToken]) -> i64 {
+        for index in 0..tokens.len() {
+            let token = &tokens[index];
+            let text = token.text.as_str();
+            if !self.body_started {
+                if text == "{" {
+                    self.body_started = true;
+                    self.brace_depth = 0;
+                } else if matches!(text, "=>" | "->") {
+                    self.body_started = true;
+                }
+                self.remember(token);
+                continue;
+            }
+
+            let statement_start = if self.indented_language {
+                self.track_indentation(token)
+            } else {
+                false
+            };
+            if self.indented_language {
+                self.process_indented_token(tokens, index, token, statement_start);
+            } else {
+            if self.pending_else_if && text != "if" {
+                self.pending_else_if = false;
+            }
+            if text == "while" && self.do_tail {
+                self.do_tail = false;
+            } else if text == "else" && !token.member_name {
+                self.hybrid();
+                self.pending_else_if = true;
+            } else if text == "if" && self.pending_else_if {
+                self.pending_else_if = false;
+            } else if is_structural(text)
+                && !token.member_name
+                && !token.optional
+                && (text != "match" || self.match_language)
+                && (text != "when" || self.when_language)
+                && !self.is_recursion(tokens, index, token)
+            {
+                self.structural(if text == "do" {
+                    FrameKind::Do
+                } else {
+                    FrameKind::Control
+                });
+            } else if text == "?" && self.is_ternary(tokens, index, token) {
+                self.structural(FrameKind::Ternary);
+            } else if text == "goto" && !token.member_name {
+                self.complexity += 1;
+            } else if matches!(text, "break" | "continue")
+                && !token.member_name
+                && labeled_jump(tokens, index, token.line)
+            {
+                self.complexity += 1;
+            } else if self.is_recursion(tokens, index, token) {
+                self.recursed = true;
+                self.complexity += 1;
+            }
+            }
+
+            match text {
+                "(" => {
+                    self.paren_depth += 1;
+                    self.logical.remove(&self.paren_depth);
+                }
+                ")" => self.close_paren(),
+                "[" => {
+                    self.bracket_depth += 1;
+                    self.logical.remove(&self.bracket_depth);
+                }
+                "]" => self.close_bracket(),
+                "{" => {
+                    if self.indented_language {
+                        self.brace_depth += 1;
+                    } else {
+                        self.open_brace(tokens, index);
+                    }
+                }
+                "}" => {
+                    if self.indented_language {
+                        self.brace_depth = (self.brace_depth - 1).max(0);
+                    } else {
+                        self.close_brace();
+                    }
+                }
+                ";" => self.statement_end(),
+                "," => {
+                    self.pop_ternaries(false);
+                    self.logical.clear();
+                }
+                ":" => self.logical.clear(),
+                "=" | "+=" | "-=" | "*=" | "/=" | "%=" | "&=" | "|=" | "^=" | "<<="
+                | ">>=" | "return" | "yield" => self.logical.clear(),
+                _ => {}
+            }
+            if is_logical(text)
+                && !token.member_name
+                && !token.optional
+                && !token.ignored_condition
+            {
+                let depth = self.paren_depth + self.bracket_depth;
+                if self.logical.get(&depth).map(String::as_str) != Some(text) {
+                    self.complexity += 1;
+                    self.logical.insert(depth, text.to_owned());
+                }
+            }
+            self.remember(token);
+        }
+        self.complexity
+    }
+
+    fn track_indentation(&mut self, token: &SourceToken) -> bool {
+        let new_line = token.line != self.current_line;
+        if new_line {
+            let indent = token.indent;
+            while self.frames.last().is_some_and(|frame| {
+                let earlier = frame.line < token.line;
+                match frame.kind {
+                    FrameKind::Control | FrameKind::Do | FrameKind::Lambda => {
+                        earlier && frame.indent >= indent
+                    }
+                    FrameKind::Ternary => {
+                        earlier
+                            && self.paren_depth == 0
+                            && self.bracket_depth == 0
+                            && self.brace_depth == 0
+                    }
+                }
+            }) {
+                self.frames.pop();
+            }
+        }
+        self.current_line = token.line;
+        self.current_indent = token.indent;
+        new_line && self.previous.as_deref() != Some("\\")
+    }
+
+    fn process_indented_token(
+        &mut self,
+        tokens: &[SourceToken],
+        index: usize,
+        token: &SourceToken,
+        statement_start: bool,
+    ) {
+        let text = token.text.as_str();
+        if text == "lambda" && !token.member_name {
+            self.frames.push(Frame::new(FrameKind::Lambda, self));
+            return;
+        }
+        if text == "for" && (self.bracket_depth > 0 || self.brace_depth > 0) {
+            let bracket = self.bracket_depth > 0;
+            let depth = if bracket {
+                self.bracket_depth
+            } else {
+                self.brace_depth
+            };
+            self.comprehension = Some((bracket, depth));
+            return;
+        }
+        if matches!(text, "]" | "}") {
+            let bracket = text == "]";
+            let depth = if bracket {
+                self.bracket_depth
+            } else {
+                self.brace_depth
+            };
+            if self.comprehension == Some((bracket, depth)) {
+                self.comprehension = None;
+            }
+        }
+        if text == "if" && !token.member_name {
+            if self.comprehension.is_some() {
+                return;
+            }
+            self.structural(if statement_start {
+                FrameKind::Control
+            } else {
+                FrameKind::Ternary
+            });
+            return;
+        }
+        if matches!(text, "for" | "while" | "except" | "match") && statement_start {
+            if text == "match"
+                && next_code(tokens, index + 1).is_some_and(|next| {
+                    matches!(next.text.as_str(), "=" | "(" | "." | "[")
+                })
+            {
+                return;
+            }
+            self.structural(FrameKind::Control);
+            return;
+        }
+        if matches!(text, "elif" | "else") && statement_start {
+            self.hybrid();
+            return;
+        }
+        if text == "goto" && !token.member_name {
+            self.complexity += 1;
+        } else if matches!(text, "break" | "continue")
+            && !token.member_name
+            && labeled_jump(tokens, index, token.line)
+        {
+            self.complexity += 1;
+        } else if self.is_recursion(tokens, index, token) {
+            self.recursed = true;
+            self.complexity += 1;
+        }
+    }
+
+    fn structural(&mut self, kind: FrameKind) {
+        if self.brace_language || self.indented_language {
+            self.complexity += 1 + self.frames.len() as i64;
+            self.frames.push(Frame::new(kind, self));
+        } else {
+            self.complexity += 1;
+        }
+    }
+
+    fn hybrid(&mut self) {
+        self.complexity += 1;
+        if self.brace_language || self.indented_language {
+            self.frames.push(Frame::new(FrameKind::Control, self));
+        }
+    }
+
+    fn is_ternary(&self, tokens: &[SourceToken], index: usize, token: &SourceToken) -> bool {
+        if token.optional || token.ignored_condition {
+            return false;
+        }
+        let next = next_code(tokens, index + 1);
+        if !token.space_before
+            && next.is_some_and(|next| next.space_before)
+            && self.previous.as_deref().is_some_and(is_type_name)
+        {
+            return false;
+        }
+        !next.is_some_and(|next| {
+            matches!(
+                next.text.as_str(),
+                "?" | "." | ":" | ")" | "]" | "}" | "," | ";" | "=" | ">" | "<" | "&&"
+                    | "||" | "extends" | "super"
+            )
+        })
+    }
+
+    fn is_recursion(&self, tokens: &[SourceToken], index: usize, token: &SourceToken) -> bool {
+        if self.recursed
+            || token.member_name
+            || token.text != self.function_name
+            || next_code(tokens, index + 1).is_none_or(|next| next.text != "(")
+        {
+            return false;
+        }
+        let previous = self.previous.as_deref();
+        let previous2 = self.previous2.as_deref();
+        if self.indented_language && previous == Some(".") {
+            return matches!(previous2, Some("self" | "cls"));
+        }
+        if matches!(previous, Some("." | "->" | "::" | "?.")) {
+            return matches!(previous, Some("->" | "?."))
+                && matches!(previous2, Some("this" | "self" | "cls"));
+        }
+        true
+    }
+
+    fn open_brace(&mut self, tokens: &[SourceToken], index: usize) {
+        let can_open = self.frames.last().is_some_and(|frame| {
+            frame.phase == Phase::Head
+                && frame.brace_depth == self.brace_depth
+                && frame.paren_depth == self.paren_depth
+                && frame.bracket_depth == self.bracket_depth
+        });
+        if can_open {
+            self.brace_depth += 1;
+            if let Some(frame) = self.frames.last_mut() {
+                frame.phase = Phase::Body;
+                frame.braced = true;
+                frame.brace_depth = self.brace_depth;
+            }
+            return;
+        }
+        self.brace_depth += 1;
+        if self.brace_language
+            && (self.previous.as_deref() == Some("=>")
+                || arrow_lambda(tokens, index)
+                || lambda_brace(tokens, index))
+        {
+            let mut frame = Frame::new(FrameKind::Lambda, self);
+            frame.phase = Phase::Body;
+            frame.braced = true;
+            frame.brace_depth = self.brace_depth;
+            self.frames.push(frame);
+        }
+    }
+
+    fn close_brace(&mut self) {
+        let closes_frame = self.frames.last().is_some_and(|frame| {
+            (frame.braced && frame.brace_depth == self.brace_depth)
+                || (frame.phase == Phase::Head
+                    && frame.brace_depth == self.brace_depth
+                    && frame.paren_depth == self.paren_depth
+                    && frame.bracket_depth == self.bracket_depth)
+        });
+        if closes_frame {
+            if let Some(frame) = self.frames.pop() {
+                if frame.kind == FrameKind::Do {
+                    self.do_tail = true;
+                }
+            }
+        }
+        self.brace_depth = (self.brace_depth - 1).max(0);
+    }
+
+    fn statement_end(&mut self) {
+        while self.frames.last().is_some_and(|frame| {
+            ((matches!(frame.kind, FrameKind::Control | FrameKind::Do)
+                && frame.phase == Phase::Head)
+                || frame.kind == FrameKind::Ternary)
+                && frame.brace_depth == self.brace_depth
+                && frame.paren_depth == self.paren_depth
+                && frame.bracket_depth == self.bracket_depth
+        }) {
+            if let Some(frame) = self.frames.pop() {
+                if frame.kind == FrameKind::Do {
+                    self.do_tail = true;
+                }
+            }
+        }
+        self.logical.clear();
+    }
+
+    fn close_paren(&mut self) {
+        self.paren_depth = (self.paren_depth - 1).max(0);
+        self.pop_ternaries(true);
+        self.logical
+            .retain(|depth, _| *depth <= self.paren_depth + self.bracket_depth);
+    }
+
+    fn close_bracket(&mut self) {
+        self.bracket_depth = (self.bracket_depth - 1).max(0);
+        self.pop_ternaries(true);
+        self.logical
+            .retain(|depth, _| *depth <= self.paren_depth + self.bracket_depth);
+    }
+
+    fn pop_ternaries(&mut self, closing_bracket: bool) {
+        while self.frames.last().is_some_and(|frame| {
+            frame.kind == FrameKind::Ternary
+                && (!closing_bracket
+                    || frame.paren_depth > self.paren_depth
+                    || frame.bracket_depth > self.bracket_depth)
+        }) {
+            self.frames.pop();
+        }
+    }
+
+    fn remember(&mut self, token: &SourceToken) {
+        self.previous2 = self.previous.replace(token.text.clone());
+        self.previous = Some(token.text.clone());
+    }
+}
+
+fn next_code(tokens: &[SourceToken], mut index: usize) -> Option<&SourceToken> {
+    while index < tokens.len() {
+        if !tokens[index].text.trim().is_empty() {
+            return Some(&tokens[index]);
+        }
+        index += 1;
+    }
+    None
+}
+
+fn arrow_lambda(tokens: &[SourceToken], index: usize) -> bool {
+    let Some(arrow) = previous_code(tokens, index) else {
+        return false;
+    };
+    if tokens[arrow].text != "->" {
+        return false;
+    }
+    let Some(before) = previous_code(tokens, arrow) else {
+        return false;
+    };
+    if matches!(tokens[before].text.as_str(), ")" | "]") {
+        return true;
+    }
+    if !is_word(&tokens[before].text) {
+        return false;
+    }
+    for previous in (0..arrow).rev() {
+        match tokens[previous].text.as_str() {
+            "case" | "default" => return false,
+            ":" | ";" | "{" | "}" => return true,
+            _ => {}
+        }
+    }
+    true
+}
+
+fn lambda_brace(tokens: &[SourceToken], index: usize) -> bool {
+    let Some(previous) = previous_code(tokens, index) else {
+        return false;
+    };
+    if tokens[previous].text == ")" {
+        return lambda_parameters(tokens, previous);
+    }
+    if tokens[previous].text == "]" {
+        return lambda_capture(tokens, previous);
+    }
+    let mut cursor = previous;
+    for _ in 0..12 {
+        if tokens[cursor].text == ")" {
+            return lambda_parameters(tokens, cursor);
+        }
+        let Some(before) = previous_code(tokens, cursor) else {
+            return false;
+        };
+        if !is_word(&tokens[cursor].text) && !matches!(tokens[cursor].text.as_str(), "->" | "::") {
+            return false;
+        }
+        cursor = before;
+    }
+    false
+}
+
+fn lambda_parameters(tokens: &[SourceToken], close: usize) -> bool {
+    let Some(open) = matching_open(tokens, close, "(", ")") else {
+        return false;
+    };
+    let Some(capture_close) = previous_code(tokens, open) else {
+        return false;
+    };
+    tokens[capture_close].text == "]" && lambda_capture(tokens, capture_close)
+}
+
+fn lambda_capture(tokens: &[SourceToken], close: usize) -> bool {
+    let Some(open) = matching_open(tokens, close, "[", "]") else {
+        return false;
+    };
+    let Some(prefix) = previous_code(tokens, open) else {
+        return true;
+    };
+    matches!(
+        tokens[prefix].text.as_str(),
+        "=" | "(" | "[" | "{" | "," | "return" | "=>" | "->"
+    )
+}
+
+fn matching_open(
+    tokens: &[SourceToken],
+    close: usize,
+    open: &str,
+    close_text: &str,
+) -> Option<usize> {
+    let mut depth = 0_usize;
+    for index in (0..=close).rev() {
+        if tokens[index].text == close_text {
+            depth += 1;
+        } else if tokens[index].text == open {
+            depth = depth.saturating_sub(1);
+            if depth == 0 {
+                return Some(index);
+            }
+        }
+    }
+    None
+}
+
+fn previous_code(tokens: &[SourceToken], mut index: usize) -> Option<usize> {
+    while index > 0 {
+        index -= 1;
+        if !tokens[index].text.trim().is_empty() {
+            return Some(index);
+        }
+    }
+    None
+}
+
+fn is_word(text: &str) -> bool {
+    text.chars().next().is_some_and(|character| {
+        character.is_alphabetic() || character == '_'
+    })
+}
+
+fn labeled_jump(tokens: &[SourceToken], index: usize, line: i64) -> bool {
+    next_code(tokens, index + 1)
+        .is_some_and(|next| next.text != ";" && next.text != "}" && next.line == line)
+}
+
+fn is_structural(text: &str) -> bool {
+    matches!(
+        text,
+        "if" | "for" | "foreach" | "while" | "do" | "switch" | "catch" | "match" | "when"
+    )
+}
+
+fn is_type_name(text: &str) -> bool {
+    matches!(
+        text,
+        "int" | "char" | "bool" | "boolean" | "string" | "float" | "double" | "long"
+            | "short" | "byte" | "void" | "auto" | "const" | "unsigned" | "signed"
+    ) || text.chars().next().is_some_and(char::is_uppercase)
+}
+
+fn is_logical(text: &str) -> bool {
+    matches!(text, "&&" | "||" | "and" | "or")
+}
+
+fn is_brace_language(languages: &[String]) -> bool {
+    languages.iter().any(|language| {
+        matches!(
+            language.as_str(),
+            "c" | "cpp" | "java" | "csharp" | "objectivec" | "javascript" | "js"
+                | "typescript" | "ts" | "tsx" | "jsx" | "go" | "rust" | "kotlin" | "swift"
+                | "scala" | "php" | "perl" | "r" | "R" | "solidity" | "zig" | "ttcn"
+        )
+    })
+}

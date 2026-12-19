@@ -14,6 +14,7 @@ pub struct Token {
     pub member_name: bool,
     pub optional: bool,
     pub ignored_condition: bool,
+    pub space_before: bool,
 }
 
 impl Token {
@@ -24,6 +25,7 @@ impl Token {
             member_name: false,
             optional: false,
             ignored_condition: false,
+            space_before: false,
         }
     }
 
@@ -34,6 +36,7 @@ impl Token {
             member_name: false,
             optional: false,
             ignored_condition: false,
+            space_before: false,
         }
     }
 
@@ -44,6 +47,7 @@ impl Token {
             member_name: true,
             optional: false,
             ignored_condition: false,
+            space_before: false,
         }
     }
 
@@ -272,7 +276,23 @@ pub fn tokenize_with_options(source: &str, options: TokenizeOptions) -> Vec<Toke
         tokens.push(Token::new(operator));
         position += operator.len();
     }
+    mark_token_spacing(source, &mut tokens);
     tokens
+}
+
+fn mark_token_spacing(source: &str, tokens: &mut [Token]) {
+    let mut position = 0;
+    for token in tokens {
+        let Some(relative) = source[position..].find(&token.text) else {
+            continue;
+        };
+        let start = position + relative;
+        token.space_before = source[..start]
+            .chars()
+            .next_back()
+            .is_some_and(char::is_whitespace);
+        position = start + token.text.len();
+    }
 }
 
 fn block_comment_end(source: &str, nested: bool) -> usize {
