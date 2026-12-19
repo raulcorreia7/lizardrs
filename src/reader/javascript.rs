@@ -815,9 +815,11 @@ fn javascript_method_declaration(
     start_line: i64,
 ) -> Option<PendingFunction> {
     let name_index = previous_code(tokens, open)?;
-    if !is_code(&tokens[name_index])
-        || !is_identifier(&tokens[name_index].text)
-        || is_method_control_keyword(&tokens[name_index].text)
+    if !is_code(&tokens[name_index]) || !is_identifier(&tokens[name_index].text) {
+        return None;
+    }
+    if previous_code(tokens, name_index)
+        .is_some_and(|previous| matches!(tokens[previous].text.as_str(), "." | "?."))
     {
         return None;
     }
@@ -826,13 +828,55 @@ fn javascript_method_declaration(
         return None;
     }
     let body_open = function_body_open(tokens, close)?;
+    if is_method_control_keyword(&tokens[name_index].text)
+        && !is_keyword_method_scope(tokens, body_open)
+    {
+        return None;
+    }
+    let name = previous_code(tokens, name_index)
+        .filter(|previous| matches!(tokens[*previous].text.as_str(), "get" | "set"))
+        .map(|previous| format!("{} {}", tokens[previous].text, tokens[name_index].text))
+        .unwrap_or_else(|| tokens[name_index].text.clone());
     Some(PendingFunction {
-        name: tokens[name_index].text.clone(),
+        name,
         open,
         body_open,
         parameters: javascript_parameter_tokens(&tokens[open + 1..close]),
         start_line,
     })
+}
+
+fn is_keyword_method_scope(tokens: &[Token], body_open: usize) -> bool {
+    let Some(enclosing) = enclosing_brace(tokens, body_open) else {
+        return false;
+    };
+    is_class_header(tokens, enclosing) || is_object_literal_open(tokens, enclosing)
+}
+
+fn enclosing_brace(tokens: &[Token], open: usize) -> Option<usize> {
+    let mut depth = 0_usize;
+    for index in (0..open).rev() {
+        if !is_code(&tokens[index]) {
+            continue;
+        }
+        match tokens[index].text.as_str() {
+            "}" => depth += 1,
+            "{" if depth == 0 => return Some(index),
+            "{" => depth -= 1,
+            _ => {}
+        }
+    }
+    None
+}
+
+fn is_object_literal_open(tokens: &[Token], open: usize) -> bool {
+    let Some(previous) = previous_code(tokens, open) else {
+        return false;
+    };
+    matches!(
+        tokens[previous].text.as_str(),
+        "=" | "(" | "[" | "," | ":" | "?" | "return" | "=>"
+    )
 }
 
 fn is_method_control_keyword(token: &str) -> bool {
