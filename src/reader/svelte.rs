@@ -205,9 +205,19 @@ fn finish_open_function(context: &mut AnalysisContext, owner: &mut FunctionInfo)
     }
     let end_line = context.current_function.end_line;
     context.end_of_function();
+    while context.current_function.name != owner.name
+        && !matches!(
+            context.current_function.name.as_str(),
+            "*global*" | "(component)"
+        )
+    {
+        context.forgive = true;
+        context.end_of_function();
+    }
     sync_owner(context, owner);
     if context.current_function.name == owner.name {
         owner.end_line = owner.end_line.max(end_line);
+        context.current_function.end_line = owner.end_line;
     }
 }
 
