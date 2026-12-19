@@ -92,6 +92,7 @@ pub fn analyze(
     let mut expression_arrow_stack = Vec::new();
     let mut type_only_end = None;
     let mut brace_dispositions = Vec::new();
+    let mut function_keyword_line = 1_i64;
 
     for index in 0..tokens.len() {
         let token = tokens[index].clone();
@@ -128,6 +129,7 @@ pub fn analyze(
             continue;
         }
         if token.text == "function" {
+            function_keyword_line = context.current_line;
             pending_function = javascript_declaration(&tokens, index, context.current_line);
         }
         if token.text == "(" && pending_arrow.is_none() {
@@ -408,13 +410,13 @@ pub fn analyze(
     if let Some(state) = expression_arrow.as_ref() {
         let incomplete_group = open_group_depth(&tokens, state.start) > 0 || state.depth > 0;
         if incomplete_group && context.current_function.token_count > 1 {
-            let trailing_dot = tokens
+            let discard_arrow = tokens
                 .iter()
                 .rev()
                 .find(|token| is_code(token))
-                .is_some_and(|token| matches!(token.text.as_str(), "." | "?."));
+                .is_some_and(|token| !can_end_expression(token));
             context.current_function.token_count -= 1;
-            if trailing_dot {
+            if discard_arrow {
                 context.forgive = true;
             }
             finish_expression_arrow(
@@ -431,7 +433,88 @@ pub fn analyze(
             );
         }
     }
+    if expression_arrow.is_none() {
+        finish_incomplete_function(context, &tokens, function_keyword_line);
+    }
     Ok(())
+}
+
+fn finish_incomplete_function(
+    context: &mut AnalysisContext,
+    tokens: &[Token],
+    start_line: i64,
+) {
+    let Some((_keyword, open, name)) = incomplete_function_declaration(tokens) else {
+        return;
+    };
+    let end_line = context.current_line;
+    context.current_line = start_line;
+    context.start_function_unqualified(&name);
+    context.current_line = end_line;
+    let parameters = javascript_parameter_tokens(&tokens[open + 1..]);
+    apply_incomplete_parameters(context, parameters);
+    let parameter_tokens = tokens[open + 1..]
+        .iter()
+        .filter(|token| is_code(token) && !token.text.trim().is_empty())
+        .count();
+    context.set_declaration_token_count(parameter_tokens + 1);
+    context.current_function.end_line = end_line;
+    context.end_of_function();
+    context.current_function.token_count = (context.current_function.token_count
+        - parameter_tokens as i64)
+        .max(0);
+}
+
+fn incomplete_function_declaration(tokens: &[Token]) -> Option<(usize, usize, String)> {
+    for keyword in (0..tokens.len()).rev() {
+        if !is_code(&tokens[keyword]) || tokens[keyword].text != "function" {
+            continue;
+        }
+        let name = next_code(tokens, keyword + 1)?;
+        if !is_code(&tokens[name]) || !is_identifier(&tokens[name].text) {
+            continue;
+        }
+        let open = next_code(tokens, name + 1)?;
+        if tokens[open].text != "(" || matching_delimiter(tokens, open, "(", ")").is_some() {
+            continue;
+        }
+        return Some((keyword, open, tokens[name].text.clone()));
+    }
+    None
+}
+
+fn apply_incomplete_parameters(context: &mut AnalysisContext, parameters: ParameterList) {
+    context.add_to_long_name(" (");
+    if let Some(legacy) = parameters.legacy {
+        for parameter in legacy {
+            context.parameter(&parameter, None);
+        }
+    } else {
+        for token in parameters.display {
+            context.add_to_long_name(&format!(" {token}"));
+        }
+        context.current_function.full_parameters = parameters.full;
+        context.add_condition(parameters.defaults);
+    }
+}
+
+fn can_end_expression(token: &Token) -> bool {
+    let text = token.text.as_str();
+    let Some(first) = text.chars().next() else {
+        return false;
+    };
+    if first.is_alphanumeric() || matches!(first, '_' | '$' | '#' | '\'' | '"' | '`') {
+        return !matches!(
+            text,
+            "in" | "instanceof" | "typeof" | "new" | "await" | "void" | "delete"
+                | "yield" | "of" | "as" | "satisfies" | "keyof"
+        );
+    }
+    matches!(text, ")" | "]" | "}" | "++" | "--")
+        || (first == '/' && text.len() > 2)
+        || (first == '<'
+            && text.ends_with('>')
+            && (text.contains("</") || text.ends_with("/>")))
 }
 
 fn open_group_depth(tokens: &[Token], end: usize) -> usize {
