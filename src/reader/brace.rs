@@ -18,26 +18,51 @@ struct PendingFunction {
     capture_index: usize,
 }
 
+struct PendingExpression {
+    name: String,
+    parameters: Vec<String>,
+    start_line: i64,
+    start_index: usize,
+    capture_index: usize,
+    equals: usize,
+    end: usize,
+}
+
 pub fn analyze(
     keyword: &str,
     tokens: Vec<Token>,
     context: &mut AnalysisContext,
 ) -> Result<(), String> {
     let mut pending: Option<PendingFunction> = None;
+    let mut pending_expression = None;
+    let mut expression_end = None;
     let mut bodyless_end = None;
     let mut brace_dispositions = Vec::new();
+    let scala = context.language_names.iter().any(|name| name == "scala");
     let newline_terminated = context.language_names.iter().any(|name| {
         matches!(name.as_str(), "kotlin" | "swift" | "scala")
     });
     let mut index = 0;
     while index < tokens.len() {
         let token = tokens[index].clone();
+        if expression_end == Some(index) {
+            context.pop_nesting();
+            expression_end = None;
+        }
         if bodyless_end == Some(index) {
             context.abandon_declaration();
             bodyless_end = None;
         }
         if token.text == keyword {
-            if bodyless_end.is_none() {
+            if scala && pending.is_none() && pending_expression.is_none() {
+                pending_expression = expression_declaration(
+                    &tokens,
+                    index,
+                    newline_terminated,
+                    context.current_line,
+                );
+            }
+            if pending_expression.is_none() && bodyless_end.is_none() {
                 bodyless_end = declaration_end(&tokens, index, newline_terminated);
             }
             if let Some(name_index) = next_code(&tokens, index + 1) {
@@ -62,7 +87,35 @@ pub fn analyze(
             }
         }
 
-        if let Some(processed) = context.process_token(token) {
+        let processed = context.process_token(token);
+        let actual_line = context.current_line;
+        if processed.is_some()
+            && pending_expression
+                .as_ref()
+                .is_some_and(|declaration| declaration.equals == index)
+        {
+            let declaration = pending_expression.take().expect("pending Scala expression");
+            let declaration_tokens = code_token_count(
+                &tokens[declaration.start_index..=index],
+            );
+            context.current_line = declaration.start_line;
+            context.start_function_with_tokens(
+                &declaration.name,
+                &tokens[declaration.capture_index..=index],
+                declaration.start_line,
+            );
+            context.set_declaration_token_count(declaration_tokens);
+            let opening_line_advance = actual_line - declaration.start_line;
+            if opening_line_advance > 0 {
+                context.current_function.nloc += opening_line_advance;
+            }
+            context.current_line = actual_line;
+            for parameter in declaration.parameters {
+                context.parameter(&parameter, None);
+            }
+            expression_end = Some(declaration.end);
+        }
+        if let Some(processed) = processed {
             match processed.text.as_str() {
                 "{" => {
                     let ignored = if let Some(declaration) = pending.take() {
@@ -126,6 +179,60 @@ fn is_type_scope_brace(tokens: &[Token], open: usize) -> bool {
         }
     }
     false
+}
+
+fn expression_declaration(
+    tokens: &[Token],
+    keyword: usize,
+    newline_terminated: bool,
+    start_line: i64,
+) -> Option<PendingExpression> {
+    if !newline_terminated {
+        return None;
+    }
+    let name_index = next_code(tokens, keyword + 1)?;
+    if !is_code(&tokens[name_index]) || !is_declaration_name(&tokens[name_index].text) {
+        return None;
+    }
+    let open = next_code(tokens, name_index + 1)?;
+    if tokens[open].text != "(" {
+        return None;
+    }
+    let close = matching_delimiter(tokens, open, "(", ")")?;
+    if declaration_body_open(tokens, close, newline_terminated).is_some() {
+        return None;
+    }
+    let end = declaration_line_end(tokens, close + 1)?;
+    let mut depth = 0_usize;
+    let mut equals = None;
+    for index in close + 1..end {
+        if !is_code(&tokens[index]) {
+            continue;
+        }
+        match tokens[index].text.as_str() {
+            "(" | "[" | "{" => depth += 1,
+            ")" | "]" | "}" => depth = depth.saturating_sub(1),
+            "=" if depth == 0 => {
+                equals = Some(index);
+                break;
+            }
+            _ => {}
+        }
+    }
+    let equals = equals?;
+    let body = next_code(tokens, equals + 1)?;
+    if body >= end || tokens[body].text == "{" {
+        return None;
+    }
+    Some(PendingExpression {
+        name: tokens[name_index].text.clone(),
+        parameters: parameter_tokens(&tokens[open + 1..close]),
+        start_line,
+        start_index: keyword,
+        capture_index: name_index,
+        equals,
+        end,
+    })
 }
 
 fn declaration_body_open(
