@@ -1018,6 +1018,7 @@ fn type_line_end(tokens: &[Token], mut index: usize) -> Option<usize> {
     let mut brackets = 0_usize;
     let mut braces = 0_usize;
     let mut angles = 0_usize;
+    let class_field = tokens[index].text == ":";
     while index < tokens.len() {
         let token = &tokens[index];
         if token.is_newline()
@@ -1029,6 +1030,15 @@ fn type_line_end(tokens: &[Token], mut index: usize) -> Option<usize> {
             return Some(index);
         }
         if is_code(token) {
+            if class_field
+                && token.text == "="
+                && parentheses == 0
+                && brackets == 0
+                && braces == 0
+                && angles == 0
+            {
+                return Some(index);
+            }
             match token.text.as_str() {
                 "(" => parentheses += 1,
                 ")" => parentheses = parentheses.saturating_sub(1),
@@ -1417,11 +1427,56 @@ fn arrow_assignment_name(tokens: &[Token], open: usize) -> Option<String> {
     if tokens[equal].text != "=" {
         return None;
     }
+    if let Some(name) = typed_assignment_name(tokens, equal) {
+        return Some(name);
+    }
     let name_index = previous_code(tokens, equal)?;
     if !is_code(&tokens[name_index]) || !is_identifier(&tokens[name_index].text) {
         return None;
     }
     Some(tokens[name_index].text.clone())
+}
+
+fn typed_assignment_name(tokens: &[Token], equal: usize) -> Option<String> {
+    let mut parentheses = 0_usize;
+    let mut brackets = 0_usize;
+    let mut braces = 0_usize;
+    let mut angles = 0_usize;
+    for index in (0..equal).rev() {
+        if !is_code(&tokens[index]) {
+            continue;
+        }
+        let at_root = parentheses == 0 && brackets == 0 && braces == 0 && angles == 0;
+        match tokens[index].text.as_str() {
+            ")" => parentheses += 1,
+            "(" => parentheses = parentheses.saturating_sub(1),
+            "]" => brackets += 1,
+            "[" => brackets = brackets.saturating_sub(1),
+            "}" => braces += 1,
+            "{" => braces = braces.saturating_sub(1),
+            ">" => angles += 1,
+            "<" => angles = angles.saturating_sub(1),
+            ":" if at_root => {
+                let key = previous_code(tokens, index)?;
+                let before_key = previous_code(tokens, key)?;
+                let declaration = matches!(
+                    tokens[before_key].text.as_str(),
+                    "const" | "let" | "var"
+                );
+                if !declaration && !is_class_field_annotation(tokens, index) {
+                    return None;
+                }
+                return Some(if is_identifier(&tokens[key].text) {
+                    tokens[key].text.clone()
+                } else {
+                    "(anonymous)".to_owned()
+                });
+            }
+            "=" | ";" if at_root => return None,
+            _ => {}
+        }
+    }
+    None
 }
 
 fn is_identifier(token: &str) -> bool {
