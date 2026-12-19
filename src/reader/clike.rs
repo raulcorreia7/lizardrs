@@ -210,14 +210,37 @@ fn analyze_impl(
 fn function_declaration(tokens: &[Token], open: usize) -> Option<(String, usize, usize)> {
     let close = matching_delimiter(tokens, open, "(", ")")?;
     let after = next_code(tokens, close + 1)?;
+    let mut name_index = previous_code(tokens, open)?;
+    let generic = tokens[name_index].text == ">";
     if !matches!(
         tokens[after].text.as_str(),
         "{" | ";" | "=" | "const" | "noexcept" | "->" | "throw" | "throws" | "override"
             | "final" | "requires"
-    ) {
+    ) && !(generic && tokens[after].text == "where")
+    {
         return None;
     }
-    let name_index = previous_code(tokens, open)?;
+    if generic {
+        let mut depth = 0_usize;
+        let mut generic_open = None;
+        for index in (0..=name_index).rev() {
+            if !is_code(&tokens[index]) {
+                continue;
+            }
+            match tokens[index].text.as_str() {
+                ">" => depth += 1,
+                "<" => {
+                    depth = depth.saturating_sub(1);
+                    if depth == 0 {
+                        generic_open = Some(index);
+                        break;
+                    }
+                }
+                _ => {}
+            }
+        }
+        name_index = previous_code(tokens, generic_open?)?;
+    }
     let name = &tokens[name_index].text;
     if is_control_keyword(name)
         || !is_valid_function_name(name)
