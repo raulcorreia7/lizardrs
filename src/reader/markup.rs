@@ -17,7 +17,18 @@ pub(crate) fn tokenize(source: &str) -> Vec<Token> {
         let code_start = start + tag_end + 1;
         result.push(Token::new(&source[start..code_start]));
         let Some(relative_end) = source[code_start..].find("</script>") else {
-            result.extend(tokenize_c_like(&source[code_start..]));
+            let remainder = &source[code_start..];
+            if let Some(close) = remainder.rfind("</") {
+                if remainder[close..].len() == "</script".len()
+                    && remainder[close..].starts_with("</script")
+                {
+                    result.extend(tokenize_c_like(&remainder[..close]));
+                    result.push(Token::new("</script>"));
+                    position = source.len();
+                    break;
+                }
+            }
+            result.extend(tokenize_c_like(remainder));
             position = source.len();
             break;
         };
