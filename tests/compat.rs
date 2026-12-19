@@ -871,6 +871,50 @@ fn main() {
         assert_eq!(main.long_name, "main( )");
     }
 
+    let fortran = analyze_source_code(
+        "sample.f90",
+        concat!(
+            "function add(a, b)\n",
+            "  if (a > b .and. b > 0) then\n",
+            "    return a\n",
+            "  end if\n",
+            "  return b\n",
+            "end function add\n",
+            "function main()\n",
+            "  return 1\n",
+            "end function main\n",
+        ),
+    )
+    .expect("Fortran analysis should succeed");
+    assert_eq!(fortran.function_list.len(), 2);
+    let add = fortran
+        .function_list
+        .iter()
+        .find(|function| function.name == "add")
+        .expect("Fortran add function");
+    assert_eq!(
+        (
+            add.nloc,
+            add.cyclomatic_complexity,
+            add.token_count,
+            add.parameter_count(),
+            add.length(),
+        ),
+        (6, 3, 23, 2, 6)
+    );
+    assert_eq!(add.long_name, "add( a , b )");
+    let main = fortran
+        .function_list
+        .iter()
+        .find(|function| function.name == "main")
+        .expect("Fortran main function");
+    assert_eq!(
+        (main.nloc, main.cyclomatic_complexity, main.token_count, main.parameter_count()),
+        (3, 1, 6, 0)
+    );
+    assert_eq!((main.start_line, main.end_line), (7, 9));
+    assert_eq!(main.long_name, "main( )");
+
     let c_like_source = concat!(
         "class Greeter {\n",
         "  int add(int a, int b) {\n",
