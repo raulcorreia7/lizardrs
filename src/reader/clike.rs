@@ -3,13 +3,13 @@ use super::common::{
 };
 use crate::analysis::AnalysisContext;
 use crate::reader::ReaderSpec;
-use crate::token::{tokenize_c_like, Token, TokenKind};
+use crate::token::{tokenize_c_family, Token, TokenKind};
 
 pub static SPEC: ReaderSpec = ReaderSpec {
     extensions: &["c", "cpp", "cc", "cxx", "h", "hh", "hpp"],
     language_names: &["cpp", "c"],
     conditions: &["if", "for", "while", "catch", "&&", "||", "case", "?"],
-    tokenize: tokenize_c_like,
+    tokenize: tokenize_c_family,
     analyze,
 };
 

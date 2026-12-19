@@ -3,13 +3,13 @@ use super::common::{
 };
 use crate::analysis::AnalysisContext;
 use crate::reader::ReaderSpec;
-use crate::token::{tokenize_c_like, Token};
+use crate::token::{tokenize_c_family, Token};
 
 pub static SPEC: ReaderSpec = ReaderSpec {
     extensions: &["m", "mm"],
     language_names: &["objectivec", "objective-c", "objc"],
     conditions: &["if", "for", "while", "catch", "&&", "||", "case", "?"],
-    tokenize: tokenize_c_like,
+    tokenize: tokenize_c_family,
     analyze,
 };
 

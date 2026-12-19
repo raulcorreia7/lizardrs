@@ -120,6 +120,7 @@ pub struct TokenizeOptions {
     pub jsx_regex: bool,
     pub collapse_shift_operators: bool,
     pub javascript_numbers: bool,
+    pub c_family: bool,
 }
 
 impl Default for TokenizeOptions {
@@ -136,6 +137,7 @@ impl Default for TokenizeOptions {
             jsx_regex: false,
             collapse_shift_operators: false,
             javascript_numbers: false,
+            c_family: false,
         }
     }
 }
@@ -146,6 +148,71 @@ pub fn tokenize(source: &str) -> Vec<Token> {
 
 pub fn tokenize_c_like(source: &str) -> Vec<Token> {
     tokenize(source)
+}
+
+pub fn tokenize_c_family(source: &str) -> Vec<Token> {
+    tokenize_with_options(
+        source,
+        TokenizeOptions {
+            c_family: true,
+            ..TokenizeOptions::default()
+        },
+    )
+}
+
+fn c_family_digraph_end(source: &str) -> Option<usize> {
+    if source.starts_with('<') {
+        let colon = c_line_splices_end(source, 1);
+        if !source[colon..].starts_with(':') {
+            return None;
+        }
+        let end = colon + 1;
+        let second_colon = c_line_splices_end(source, end);
+        if source[second_colon..].starts_with(':') {
+            let after_second = c_line_splices_end(source, second_colon + 1);
+            if !matches!(source[after_second..].chars().next(), Some(':' | '>')) {
+                return None;
+            }
+        }
+        return Some(end);
+    }
+    if source.starts_with(':') {
+        let end = c_line_splices_end(source, 1);
+        let character = source[end..].chars().next()?;
+        if matches!(character, ':' | '>') {
+            return Some(end + character.len_utf8());
+        }
+    }
+    None
+}
+
+fn c_line_splices_end(source: &str, mut position: usize) -> usize {
+    while position < source.len() {
+        let start = position;
+        let rest = &source[position..];
+        if rest.starts_with('\\') {
+            position += 1;
+        } else if rest.starts_with("??/") {
+            position += 3;
+        } else {
+            break;
+        }
+        while let Some(character) = source[position..].chars().next() {
+            if matches!(character, '\r' | '\n') || !character.is_whitespace() {
+                break;
+            }
+            position += character.len_utf8();
+        }
+        if source[position..].starts_with("\r\n") {
+            position += 2;
+        } else if source[position..].starts_with('\n') {
+            position += 1;
+        } else {
+            position = start;
+            break;
+        }
+    }
+    position
 }
 
 pub fn tokenize_javascript(source: &str) -> Vec<Token> {
@@ -264,6 +331,7 @@ pub fn tokenize_script(source: &str) -> Vec<Token> {
             jsx_regex: false,
             collapse_shift_operators: false,
             javascript_numbers: false,
+            c_family: false,
         },
     )
 }
@@ -421,6 +489,14 @@ pub fn tokenize_with_options(source: &str, options: TokenizeOptions) -> Vec<Toke
             tokens.push(Token::new(&rest[..end]));
             position += end;
             continue;
+        }
+
+        if options.c_family {
+            if let Some(end) = c_family_digraph_end(rest) {
+                tokens.push(Token::new(&rest[..end]));
+                position += end;
+                continue;
+            }
         }
 
         let operator = OPERATORS
