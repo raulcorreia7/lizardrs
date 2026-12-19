@@ -5,7 +5,7 @@ use crate::reader::ReaderSpec;
 use crate::token::{tokenize_c_like, Token};
 
 pub static SPEC: ReaderSpec = ReaderSpec {
-    extensions: &["groovy", "gradle", "jenkinsfile"],
+    extensions: &["groovy", "gvy", "gy", "gsh", "gradle"],
     language_names: &["groovy"],
     conditions: &["if", "for", "while", "do", "switch", "case", "catch", "&&", "||", "?", "?:"],
     tokenize: tokenize_c_like,

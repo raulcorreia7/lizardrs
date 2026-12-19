@@ -25,6 +25,14 @@ pub fn analyze(
     tokens: Vec<Token>,
     context: &mut AnalysisContext,
 ) -> Result<(), String> {
+    analyze_keyword("def", tokens, context)
+}
+
+pub(crate) fn analyze_keyword(
+    keyword: &str,
+    tokens: Vec<Token>,
+    context: &mut AnalysisContext,
+) -> Result<(), String> {
     let mut pending: Option<PendingFunction> = None;
     let mut function_indents: Vec<usize> = Vec::new();
     let mut at_line_start = true;
@@ -67,7 +75,7 @@ pub fn analyze(
             }
         }
 
-        if first_code && token.text == "def" {
+        if first_code && token.text == keyword {
             if let Some(declaration) = python_declaration(&tokens, index, line_indentation, context.current_line) {
                 pending = Some(declaration);
             }

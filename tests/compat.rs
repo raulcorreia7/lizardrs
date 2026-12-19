@@ -679,6 +679,78 @@ fn main() {
     assert_eq!((main.start_line, main.end_line), (5, 5));
     assert_eq!(main.long_name, "main");
 
+    for (filename, source, add_expected, add_long, main_expected, main_long, main_lines) in [
+        (
+            "sample.sol",
+            concat!(
+                "contract Math {\n",
+                "  function add(uint a, uint b) public pure returns (uint) {\n",
+                "    if (a > b && b > 0) { return a; }\n",
+                "    return b;\n",
+                "  }\n",
+                "  function main() public pure returns (uint) { return add(1, 2); }\n",
+                "}\n",
+            ),
+            (4, 3, 35, 2, 4),
+            "add uint a , uint b",
+            (1, 1, 20, 0),
+            "main",
+            (6, 6),
+        ),
+        (
+            "sample.gd",
+            concat!(
+                "func add(a, b):\n",
+                "    if a > b and b:\n",
+                "        return a\n",
+                "    return b\n",
+                "\n",
+                "func main():\n",
+                "    return add(1, 2)\n",
+            ),
+            (4, 3, 18, 2, 4),
+            "add( a , b )",
+            (2, 1, 11, 0),
+            "main( )",
+            (6, 7),
+        ),
+    ] {
+        let file = analyze_source_code(filename, source).expect("Solidity/GDScript analysis should succeed");
+        assert_eq!(file.function_list.len(), 2);
+        let add = file
+            .function_list
+            .iter()
+            .find(|function| function.name == "add")
+            .expect("Solidity/GDScript add function");
+        assert_eq!(
+            (
+                add.nloc,
+                add.cyclomatic_complexity,
+                add.token_count,
+                add.parameter_count(),
+                add.length(),
+            ),
+            add_expected
+        );
+        assert_eq!(add.long_name, add_long);
+        let main = file
+            .function_list
+            .iter()
+            .find(|function| function.name == "main")
+            .expect("Solidity/GDScript main function");
+        assert_eq!(
+            (
+                main.nloc,
+                main.cyclomatic_complexity,
+                main.token_count,
+                main.parameter_count(),
+            ),
+            main_expected
+        );
+        assert_eq!((main.start_line, main.end_line), main_lines);
+        assert_eq!(main.long_name, main_long);
+    }
+
     let c_like_source = concat!(
         "class Greeter {\n",
         "  int add(int a, int b) {\n",
