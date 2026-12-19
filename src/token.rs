@@ -119,6 +119,7 @@ pub struct TokenizeOptions {
     pub plain_templates: bool,
     pub jsx_regex: bool,
     pub collapse_shift_operators: bool,
+    pub javascript_numbers: bool,
 }
 
 impl Default for TokenizeOptions {
@@ -134,6 +135,7 @@ impl Default for TokenizeOptions {
             plain_templates: false,
             jsx_regex: false,
             collapse_shift_operators: false,
+            javascript_numbers: false,
         }
     }
 }
@@ -150,6 +152,7 @@ pub fn tokenize_javascript(source: &str) -> Vec<Token> {
     let options = TokenizeOptions {
         regex_literals: true,
         plain_templates: !source.contains("${"),
+        javascript_numbers: true,
         ..TokenizeOptions::default()
     };
     let tokens = if source.contains('`') && source.contains("${") {
@@ -167,10 +170,61 @@ pub fn tokenize_tsx(source: &str) -> Vec<Token> {
             regex_literals: true,
             backtick_strings: true,
             jsx_regex: true,
+            javascript_numbers: true,
             ..TokenizeOptions::default()
         },
     );
     split_nullish_assignments(tokens)
+}
+
+fn javascript_number_end(source: &str) -> usize {
+    let bytes = source.as_bytes();
+    for (prefix, radix) in [("0x", 16), ("0X", 16), ("0b", 2), ("0B", 2), ("0o", 8), ("0O", 8)] {
+        if source.starts_with(prefix) {
+            let mut index = prefix.len();
+            while index < bytes.len() {
+                let character = bytes[index] as char;
+                let valid = match radix {
+                    16 => character.is_ascii_hexdigit() || character == '_',
+                    8 => matches!(character, '0'..='7' | '_'),
+                    _ => matches!(character, '0' | '1' | '_'),
+                };
+                if !valid {
+                    break;
+                }
+                index += 1;
+            }
+            if index > prefix.len() {
+                if bytes.get(index) == Some(&b'n') {
+                    index += 1;
+                }
+                return index;
+            }
+        }
+    }
+
+    let mut index = 0_usize;
+    while index < bytes.len() && (bytes[index].is_ascii_digit() || bytes[index] == b'_') {
+        index += 1;
+    }
+    if index < bytes.len() && matches!(bytes[index], b'e' | b'E') {
+        let exponent = index;
+        index += 1;
+        if index < bytes.len() && matches!(bytes[index], b'+' | b'-') {
+            index += 1;
+        }
+        let digits = index;
+        while index < bytes.len() && (bytes[index].is_ascii_digit() || bytes[index] == b'_') {
+            index += 1;
+        }
+        if index == digits {
+            index = exponent;
+        }
+    }
+    if bytes.get(index) == Some(&b'n') {
+        index += 1;
+    }
+    index
 }
 
 fn split_nullish_assignments(tokens: Vec<Token>) -> Vec<Token> {
@@ -203,6 +257,7 @@ pub fn tokenize_script(source: &str) -> Vec<Token> {
             plain_templates: false,
             jsx_regex: false,
             collapse_shift_operators: false,
+            javascript_numbers: false,
         },
     )
 }
@@ -337,13 +392,16 @@ pub fn tokenize_with_options(source: &str, options: TokenizeOptions) -> Vec<Toke
         }
 
         if character.is_ascii_digit() {
-            let end = rest
-                .char_indices()
-                .find_map(|(index, next)| {
-                    (!(next.is_ascii_alphanumeric() || matches!(next, '_' | '.' | '\'')))
-                        .then_some(index)
-                })
-                .unwrap_or(rest.len());
+            let end = if options.javascript_numbers {
+                javascript_number_end(rest)
+            } else {
+                rest.char_indices()
+                    .find_map(|(index, next)| {
+                        (!(next.is_ascii_alphanumeric() || matches!(next, '_' | '.' | '\'')))
+                            .then_some(index)
+                    })
+                    .unwrap_or(rest.len())
+            };
             tokens.push(Token::new(&rest[..end]));
             position += end;
             continue;
@@ -371,7 +429,7 @@ pub fn tokenize_with_options(source: &str, options: TokenizeOptions) -> Vec<Toke
         tokens.push(Token::new(operator));
         position += operator.len();
     }
-    mark_token_spacing(source, &mut tokens);
+    mark_token_spacing(source, &mut tokens, options.javascript_numbers);
     tokens
 }
 
@@ -617,9 +675,9 @@ pub(crate) fn regex_end(source: &str) -> Option<usize> {
     None
 }
 
-fn mark_token_spacing(source: &str, tokens: &mut [Token]) {
+fn mark_token_spacing(source: &str, tokens: &mut [Token], javascript: bool) {
     let mut position = 0;
-    for token in tokens {
+    for token in tokens.iter_mut() {
         let Some(relative) = source[position..].find(&token.text) else {
             continue;
         };
@@ -629,6 +687,42 @@ fn mark_token_spacing(source: &str, tokens: &mut [Token]) {
             .next_back()
             .is_some_and(char::is_whitespace);
         position = start + token.text.len();
+    }
+    if !javascript {
+        return;
+    }
+    let mut previous_was_dot = false;
+    let mut previous_was_numeric = false;
+    let mut dot_after_numeric = false;
+    let mut newline_since_code = false;
+    for token in tokens.iter_mut() {
+        if !token.is_code() {
+            if token.is_newline() || token.newline_count() > 0 {
+                newline_since_code = true;
+            }
+            continue;
+        }
+        let text = token.text.clone();
+        let member_keyword = matches!(
+            text.as_str(),
+            "if" | "elseif" | "for" | "while" | "switch" | "catch" | "case"
+                | "else" | "do" | "try" | "finally" | "break" | "continue" | "with" | "new"
+        );
+        if previous_was_dot && member_keyword && !(newline_since_code && dot_after_numeric) {
+            *token = Token::member(text.clone());
+        }
+        if text == "." || text == "?." {
+            dot_after_numeric = previous_was_numeric;
+        }
+        previous_was_dot = text == "." || text == "?.";
+        previous_was_numeric = text
+            .chars()
+            .next()
+            .is_some_and(|character| character.is_ascii_digit())
+            && text
+                .chars()
+                .all(|character| character.is_ascii_digit() || character == '_');
+        newline_since_code = false;
     }
 }
 
