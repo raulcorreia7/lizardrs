@@ -3,7 +3,13 @@ use crate::extension::Extension;
 use crate::token::Token;
 use std::sync::Arc;
 
+pub mod boolcount;
+pub mod duplicated_param_list;
 pub mod duplicate;
+pub mod exitcount;
+pub mod gotocount;
+pub mod nonstrict;
+pub mod statementcount;
 
 pub fn get_extensions(names: &[String]) -> Result<Vec<Arc<dyn Extension>>, String> {
     let mut result: Vec<Arc<dyn Extension>> = Vec::new();
@@ -11,7 +17,13 @@ pub fn get_extensions(names: &[String]) -> Result<Vec<Arc<dyn Extension>>, Strin
         let normalized = name.to_lowercase();
         let extension: Arc<dyn Extension> = match normalized.as_str() {
             "modified" => Arc::new(Modified),
+            "boolcount" => Arc::new(boolcount::BoolCount::default()),
+            "duplicated_param_list" => Arc::new(duplicated_param_list::DuplicatedParamList),
             "duplicate" => Arc::new(duplicate::Duplicate::default()),
+            "exitcount" => Arc::new(exitcount::ExitCount),
+            "gotocount" => Arc::new(gotocount::GotoCount),
+            "nonstrict" => Arc::new(nonstrict::NonStrict),
+            "statementcount" => Arc::new(statementcount::StatementCount),
             _ => return Err(format!("Unknown extension '{name}'")),
         };
         result.push(extension);

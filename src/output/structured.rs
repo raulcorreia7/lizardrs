@@ -1,12 +1,38 @@
+use super::OutputScheme;
 use crate::model::FileInformation;
 use std::fmt::Write as _;
 
 pub fn csv(files: &[FileInformation], verbose: bool) -> String {
+    csv_with_scheme(files, verbose, &OutputScheme::new())
+}
+
+pub fn csv_with_scheme(
+    files: &[FileInformation],
+    verbose: bool,
+    scheme: &OutputScheme,
+) -> String {
+    let extension_items = scheme.extension_items();
     let mut output = String::new();
     if verbose {
-        output.push_str(
-            "NLOC,CCN,token,PARAM,length,location,file,function,long_name,start,end\n",
-        );
+        let mut header = vec![
+            "NLOC".to_owned(),
+            "CCN".to_owned(),
+            "token".to_owned(),
+            "PARAM".to_owned(),
+            "length".to_owned(),
+            "location".to_owned(),
+            "file".to_owned(),
+            "function".to_owned(),
+            "long_name".to_owned(),
+            "start".to_owned(),
+            "end".to_owned(),
+        ];
+        header.extend(extension_items.iter().map(|item| {
+            item.caption
+                .clone()
+                .unwrap_or_else(|| "No_caption".to_owned())
+        }));
+        writeln!(output, "{}", header.join(",")).expect("string write");
     }
     for file in files {
         for function in &file.function_list {
@@ -14,7 +40,7 @@ pub fn csv(files: &[FileInformation], verbose: bool) -> String {
                 "{}@{}-{}@{}",
                 function.name, function.start_line, function.end_line, file.filename
             );
-            let fields = vec![
+            let mut fields = vec![
                 function.nloc.to_string(),
                 function.cyclomatic_complexity.to_string(),
                 function.token_count.to_string(),
@@ -27,6 +53,12 @@ pub fn csv(files: &[FileInformation], verbose: bool) -> String {
                 function.start_line.to_string(),
                 function.end_line.to_string(),
             ];
+            fields.extend(extension_items.iter().map(|item| {
+                function
+                    .metric(&item.value)
+                    .map(|value| value.to_string())
+                    .unwrap_or_else(|| "None".to_owned())
+            }));
             writeln!(output, "{}", fields.join(",")).expect("string write");
         }
     }

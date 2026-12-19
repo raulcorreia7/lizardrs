@@ -1,4 +1,6 @@
+use crate::extension::Extension;
 use crate::model::{FileInformation, FunctionInfo};
+use std::sync::Arc;
 use std::collections::BTreeMap;
 use std::fmt::Write as _;
 
@@ -56,6 +58,22 @@ impl OutputScheme {
         }
     }
 
+    pub fn for_extensions(extensions: &[Arc<dyn Extension>]) -> Self {
+        let mut scheme = Self::new();
+        let location = scheme.items.pop().expect("core location column");
+        for extension in extensions {
+            for column in extension.columns() {
+                scheme.items.push(OutputItem {
+                    value: column.name,
+                    caption: column.caption,
+                    average_caption: column.average_caption,
+                });
+            }
+        }
+        scheme.items.push(location);
+        scheme
+    }
+
     pub fn captions(&self) -> String {
         self.items
             .iter()
@@ -107,6 +125,11 @@ impl OutputScheme {
                 .expect("string write");
         }
         output
+    }
+
+    pub fn extension_items(&self) -> &[OutputItem] {
+        let end = self.items.len().saturating_sub(1);
+        &self.items[5..end]
     }
 
     pub fn value_columns(&self) -> Vec<String> {

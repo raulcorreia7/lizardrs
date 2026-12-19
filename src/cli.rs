@@ -105,20 +105,34 @@ fn run(arguments: Vec<String>) -> Result<i32, String> {
     }
 
     let extensions = get_extensions(&options.extension_names)?;
-    let scheme = OutputScheme::new();
+    let scheme = OutputScheme::for_extensions(&extensions);
     validate_fields(&options, &scheme)?;
     apply_default_thresholds(&mut options);
     infer_output_printer(&mut options);
     if options.working_threads != 1 {
         return Err("Error: parallel analysis is not supported by the BLAZE toolchain".to_owned());
     }
-    let files = crate::analyzer::analyze_paths_with_extensions(
-        &options.paths,
-        &options.exclude,
-        &options.languages,
-        options.use_gitignore,
-        &extensions,
-    );
+    let (files, text_rows) = if options.printer == Printer::Text {
+        let (files, rows) = crate::analyzer::analyze_paths_with_extensions_text(
+            &options.paths,
+            &options.exclude,
+            &options.languages,
+            options.use_gitignore,
+            &extensions,
+        );
+        (files, Some(rows))
+    } else {
+        (
+            crate::analyzer::analyze_paths_with_extensions(
+                &options.paths,
+                &options.exclude,
+                &options.languages,
+                options.use_gitignore,
+                &extensions,
+            ),
+            None,
+        )
+    };
     let report_options = ReportOptions {
         verbose: options.verbose,
         compact: options.compact,
@@ -129,11 +143,19 @@ fn run(arguments: Vec<String>) -> Result<i32, String> {
         generated_at: current_date_time(),
     };
     let report = match options.printer {
-        Printer::Text => text::render(&files, &report_options, &scheme),
+        Printer::Text => text::render_with_rows(
+            &files,
+            text_rows.as_deref().unwrap_or(files.as_slice()),
+            &report_options,
+            &scheme,
+        ),
         Printer::Warnings => text::render_warnings(&files, &report_options, &scheme, false),
         Printer::Msvs => text::render_warnings(&files, &report_options, &scheme, true),
         Printer::Xml => RenderedReport::new(structured::xml(&files, options.verbose), 0),
-        Printer::Csv => RenderedReport::new(structured::csv(&files, options.verbose), 0),
+        Printer::Csv => RenderedReport::new(
+            structured::csv_with_scheme(&files, options.verbose, &scheme),
+            0,
+        ),
         Printer::Html => RenderedReport::new(
             html::render(&files, &report_options),
             text::count_warnings(&files, &report_options),

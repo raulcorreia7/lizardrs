@@ -29,6 +29,7 @@ pub fn analyze_source_code_with_extensions(
     let tokens = (reader.tokenize)(code);
     (reader.analyze)(filename, tokens, &mut context)?;
     let mut file = context.finish();
+    apply_extension_defaults(&mut file, extensions);
     for extension in extensions {
         extension.process_file(&mut file);
     }
@@ -55,6 +56,17 @@ pub fn analyze_paths_with_extensions(
     analyze_files_with_extensions(files, extensions)
 }
 
+pub fn analyze_paths_with_extensions_text(
+    paths: &[String],
+    exclude_patterns: &[String],
+    languages: &[String],
+    use_gitignore: bool,
+    extensions: &[Arc<dyn Extension>],
+) -> (Vec<FileInformation>, Vec<FileInformation>) {
+    let files = get_all_source_files(paths, exclude_patterns, languages, use_gitignore);
+    analyze_files_with_extensions_text(files, extensions)
+}
+
 pub fn analyze_files(files: Vec<String>) -> Vec<FileInformation> {
     analyze_files_with_extensions(files, &[])
 }
@@ -70,14 +82,48 @@ pub(crate) fn analyze_files_with_extensions_ref(
     files: &[String],
     extensions: &[Arc<dyn Extension>],
 ) -> Vec<FileInformation> {
-    let mut result: Vec<FileInformation> = files
-        .iter()
-        .map(|filename| analyze_one(filename, extensions))
-        .collect();
+    let mut result = analyze_files_per_file(files, extensions);
     for extension in extensions {
         extension.cross_file(&mut result);
     }
     result
+}
+
+pub fn analyze_files_with_extensions_text(
+    files: Vec<String>,
+    extensions: &[Arc<dyn Extension>],
+) -> (Vec<FileInformation>, Vec<FileInformation>) {
+    let mut result = analyze_files_per_file(&files, extensions);
+    let mut rows = result.clone();
+    for extension in extensions {
+        rows = extension.cross_file_rows(&mut result);
+    }
+    (result, rows)
+}
+
+fn analyze_files_per_file(
+    files: &[String],
+    extensions: &[Arc<dyn Extension>],
+) -> Vec<FileInformation> {
+    files
+        .iter()
+        .map(|filename| analyze_one(filename, extensions))
+        .collect()
+}
+
+fn apply_extension_defaults(file: &mut FileInformation, extensions: &[Arc<dyn Extension>]) {
+    for extension in extensions {
+        for column in extension.columns() {
+            let Some(default) = column.default else {
+                continue;
+            };
+            for function in &mut file.function_list {
+                if function.metric(&column.name).is_none() {
+                    function.set_metric(&column.name, default.clone());
+                }
+            }
+        }
+    }
 }
 
 fn analyze_one(filename: &str, extensions: &[Arc<dyn Extension>]) -> FileInformation {

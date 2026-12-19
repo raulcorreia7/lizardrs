@@ -32,4 +32,22 @@ compare text "$TMP/sample.c"
 compare csv --csv -V "$TMP/sample.c"
 compare xml --xml "$TMP/sample.c"
 compare checkstyle --checkstyle "$TMP/sample.c"
+
+cat > "$TMP/extended.c" <<'EOF'
+int add(int a, int b, int c, int d, int e) {
+  bool flag = a;
+  if (a && b) { return a; }
+  return b;
+}
+int other(int a, int b, int c, int d, int e) {
+  goto done;
+  done: return 1;
+}
+EOF
+cp "$TMP/extended.c" "$TMP/second.c"
+for extension in exitcount gotocount boolcount statementcount duplicated_param_list nonstrict; do
+  compare "csv-$extension" --csv -V "-E$extension" "$TMP/extended.c"
+  compare "text-$extension" "-E$extension" "$TMP/extended.c"
+done
+compare dpl-two-files --csv -V -Eduplicated_param_list "$TMP/extended.c" "$TMP/second.c"
 printf 'golden comparisons passed\n'

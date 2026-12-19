@@ -1,7 +1,7 @@
 use crate::extension::Extension;
 use crate::model::{FileInformation, FunctionInfo, SourceToken};
 use crate::token::Token;
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Arc;
 
 #[derive(Clone, Debug)]
@@ -33,6 +33,7 @@ pub struct AnalysisContext {
     pub stacked_functions: Vec<FunctionInfo>,
     pub nesting_stack: Vec<Nesting>,
     pub conditions: BTreeSet<String>,
+    pub extension_counters: BTreeMap<String, i64>,
     pub language_names: Vec<String>,
     pub generated_code: bool,
     pub extensions: Vec<Arc<dyn Extension>>,
@@ -54,6 +55,7 @@ impl AnalysisContext {
             stacked_functions: Vec::new(),
             nesting_stack: Vec::new(),
             conditions: conditions.iter().map(|condition| (*condition).to_owned()).collect(),
+            extension_counters: BTreeMap::new(),
             language_names: language_names
                 .iter()
                 .map(|name| (*name).to_owned())

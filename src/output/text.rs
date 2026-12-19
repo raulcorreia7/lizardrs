@@ -9,13 +9,22 @@ pub fn render(
     options: &ReportOptions,
     scheme: &OutputScheme,
 ) -> RenderedReport {
+    render_with_rows(files, files, options, scheme)
+}
+
+pub fn render_with_rows(
+    files: &[FileInformation],
+    row_files: &[FileInformation],
+    options: &ReportOptions,
+    scheme: &OutputScheme,
+) -> RenderedReport {
     let whitelist = Whitelist::load(&options.whitelist);
     let is_warning = |function: &FunctionInfo| {
         exceeds_thresholds(function, &options.thresholds) && !whitelist.matches(function)
     };
     let mut output = String::new();
     writeln!(output, "{}", scheme.function_info_head()).expect("string write");
-    for file in files {
+    for file in row_files {
         for function in &file.function_list {
             if options.compact && is_trivial_nested_callback(function) && !is_warning(function) {
                 continue;

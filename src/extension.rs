@@ -57,6 +57,11 @@ pub trait Extension: Send + Sync {
 
     fn cross_file(&self, _files: &mut Vec<FileInformation>) {}
 
+    fn cross_file_rows(&self, files: &mut Vec<FileInformation>) -> Vec<FileInformation> {
+        self.cross_file(files);
+        files.clone()
+    }
+
     fn columns(&self) -> Vec<Column> {
         Vec::new()
     }

@@ -135,7 +135,9 @@ Discovery preserves explicit input order and sorts directory results by normaliz
 
 ## Extensions and duplicate detection
 
-The `-E` registry includes every reference `lizard_<name>` module; names are case-insensitive and unknown names fail explicitly.
+The `-E` registry target includes every reference `lizard_<name>` module; names are case-insensitive and unknown names fail explicitly. The currently implemented entries are `modified`, `duplicate`, `boolcount`, `duplicated_param_list`, `exitcount`, `gotocount`, `nonstrict`, and `statementcount`; the remaining rows are target contracts, not completed parity claims.
+
+Text output preserves the reference's streaming cross-file behavior: function rows use the row snapshot at the point a file is yielded, while summaries and warnings use the fully reduced result. Structured outputs consume the fully reduced result.
 
 | Extension | Purpose / compatibility fields |
 | --- | --- |
