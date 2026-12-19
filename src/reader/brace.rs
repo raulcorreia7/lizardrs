@@ -1,6 +1,14 @@
-use super::common::{code_token_count, is_code, matching_delimiter, next_code, parameter_tokens};
+use super::common::{
+    code_token_count, is_code, matching_delimiter, next_code, parameter_tokens, previous_code,
+};
 use crate::analysis::AnalysisContext;
 use crate::token::Token;
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum BraceDisposition {
+    Tracked,
+    Ignored,
+}
 
 struct PendingFunction {
     name: String,
@@ -17,6 +25,7 @@ pub fn analyze(
 ) -> Result<(), String> {
     let mut pending: Option<PendingFunction> = None;
     let mut bodyless_end = None;
+    let mut brace_dispositions = Vec::new();
     let newline_terminated = context.language_names.iter().any(|name| {
         matches!(name.as_str(), "kotlin" | "swift" | "scala")
     });
@@ -56,7 +65,7 @@ pub fn analyze(
         if let Some(processed) = context.process_token(token) {
             match processed.text.as_str() {
                 "{" => {
-                    if let Some(declaration) = pending.take() {
+                    let ignored = if let Some(declaration) = pending.take() {
                         let declaration_tokens = code_token_count(
                             &tokens[declaration.start_index..=index],
                         );
@@ -76,11 +85,24 @@ pub fn analyze(
                         for parameter in declaration.parameters {
                             context.parameter(&parameter, None);
                         }
+                        false
+                    } else if is_type_scope_brace(&tokens, index) {
+                        true
                     } else {
                         context.add_bare_nesting();
+                        false
+                    };
+                    brace_dispositions.push(if ignored {
+                        BraceDisposition::Ignored
+                    } else {
+                        BraceDisposition::Tracked
+                    });
+                }
+                "}" => {
+                    if brace_dispositions.pop() != Some(BraceDisposition::Ignored) {
+                        context.pop_nesting();
                     }
                 }
-                "}" => context.pop_nesting(),
                 ";" => pending = None,
                 _ => {}
             }
@@ -88,6 +110,22 @@ pub fn analyze(
         index += 1;
     }
     Ok(())
+}
+
+fn is_type_scope_brace(tokens: &[Token], open: usize) -> bool {
+    let mut cursor = open;
+    for _ in 0..32 {
+        let Some(previous) = previous_code(tokens, cursor) else {
+            return false;
+        };
+        match tokens[previous].text.as_str() {
+            "class" | "trait" | "object" | "protocol" | "interface" | "impl" | "struct"
+            | "enum" | "union" | "namespace" | "mod" => return true,
+            ";" | "{" | "}" => return false,
+            _ => cursor = previous,
+        }
+    }
+    false
 }
 
 fn declaration_body_open(
