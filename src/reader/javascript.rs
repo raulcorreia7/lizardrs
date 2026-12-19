@@ -28,11 +28,20 @@ pub static TSX_SPEC: ReaderSpec = ReaderSpec {
     analyze,
 };
 
+#[derive(Default)]
+struct ParameterList {
+    full: Vec<String>,
+    display: Vec<String>,
+    defaults: i64,
+    conditions: i64,
+    legacy: Option<Vec<String>>,
+}
+
 struct PendingFunction {
     name: String,
     open: usize,
     body_open: usize,
-    parameters: Vec<String>,
+    parameters: ParameterList,
     start_line: i64,
 }
 
@@ -41,7 +50,7 @@ struct PendingArrow {
     open: usize,
     arrow: usize,
     body: ArrowBody,
-    parameters: Vec<String>,
+    parameters: ParameterList,
     start_line: i64,
 }
 
@@ -60,6 +69,7 @@ enum ArrowBody {
 
 struct ExpressionArrow {
     depth: usize,
+    braces: usize,
     arrow_seen: bool,
     anonymous: bool,
 }
@@ -87,13 +97,26 @@ pub fn analyze(
                 pending_arrow = None;
                 pending_single = None;
                 awaiting_body = None;
-                expression_arrow = None;
-                expression_arrow_stack.clear();
             }
         }
         if let Some(end) = type_only_end {
+            let finish_at_region_end = end == index
+                && !next_code(&tokens, index + 1)
+                    .is_some_and(|next| tokens[next].text == ";")
+                && expression_arrow.as_ref().is_some_and(|state| {
+                    state.arrow_seen
+                        && state.depth == 0
+                        && (matches!(token.text.as_str(), "}" | ";") || token.is_newline())
+                });
             let _ = context.process_token(token);
             if end == index {
+                if finish_at_region_end {
+                    finish_expression_arrow(
+                        context,
+                        &mut expression_arrow,
+                        &mut expression_arrow_stack,
+                    );
+                }
                 context.abandon_declaration();
                 type_only_end = None;
             }
@@ -123,10 +146,10 @@ pub fn analyze(
         }
 
         let finish_before_close = expression_arrow.as_ref().is_some_and(|state| {
-            state.anonymous
-                && state.arrow_seen
+            state.arrow_seen
                 && state.depth == 0
-                && matches!(token.text.as_str(), ")" | "]")
+                && ((state.anonymous && matches!(token.text.as_str(), ")" | "]"))
+                    || (token.text == "," && !inside_angle_brackets(&tokens, index)))
         });
         if finish_before_close {
             finish_expression_arrow(
@@ -148,11 +171,7 @@ pub fn analyze(
             context.current_line = declaration.start_line;
             context.start_function_unqualified(&declaration.name);
             context.current_line = actual_line;
-            context.add_to_long_name(" (");
-            for parameter in declaration.parameters {
-                context.parameter(&parameter, None);
-            }
-            context.add_to_long_name(" )");
+            apply_parameters(context, declaration.parameters);
             awaiting_body = Some(declaration.body_open);
         } else if pending_arrow
             .as_ref()
@@ -164,11 +183,7 @@ pub fn analyze(
             context.current_line = declaration.start_line;
             context.start_function_unqualified(&declaration.name);
             context.current_line = actual_line;
-            context.add_to_long_name(" (");
-            for parameter in declaration.parameters {
-                context.parameter(&parameter, None);
-            }
-            context.add_to_long_name(" )");
+            apply_parameters(context, declaration.parameters);
             match declaration.body {
                 ArrowBody::Block(body_open) => awaiting_body = Some(body_open),
                 ArrowBody::Expression => {
@@ -177,6 +192,7 @@ pub fn analyze(
                         &mut expression_arrow_stack,
                         ExpressionArrow {
                             depth: 0,
+                            braces: 0,
                             arrow_seen: false,
                             anonymous: false,
                         },
@@ -190,10 +206,13 @@ pub fn analyze(
             })
         {
             let declaration = pending_arrow.take().expect("pending anonymous arrow");
+            if declaration.parameters.legacy.is_none() {
+                context.add_condition(-declaration.parameters.conditions);
+            }
             context.current_line = declaration.start_line;
             context.start_function_unqualified(&declaration.name);
             context.current_line = actual_line;
-            context.current_function.full_parameters = declaration.parameters;
+            apply_anonymous_parameters(context, declaration.parameters);
             match declaration.body {
                 ArrowBody::Block(body_open) => awaiting_body = Some(body_open),
                 ArrowBody::Expression => {
@@ -202,6 +221,7 @@ pub fn analyze(
                         &mut expression_arrow_stack,
                         ExpressionArrow {
                             depth: 0,
+                            braces: 0,
                             arrow_seen: true,
                             anonymous: true,
                         },
@@ -222,13 +242,15 @@ pub fn analyze(
                 &mut expression_arrow_stack,
                 ExpressionArrow {
                     depth: 0,
+                    braces: 0,
                     arrow_seen: true,
                     anonymous: false,
                 },
             );
         }
 
-        let mut finish_anonymous = false;
+        let mut finish_expression = false;
+        let mut closes_nested_brace = false;
         if let Some(state) = expression_arrow.as_mut() {
             if processed
                 .as_ref()
@@ -246,20 +268,32 @@ pub fn analyze(
             if state.arrow_seen {
                 if let Some(token) = processed.as_ref() {
                     match token.text.as_str() {
-                        "(" | "[" | "{" => state.depth += 1,
-                        ")" | "]" | "}" => state.depth = state.depth.saturating_sub(1),
+                        "(" | "[" => state.depth += 1,
+                        "{" => {
+                            state.depth += 1;
+                            state.braces += 1;
+                        }
+                        ")" | "]" => state.depth = state.depth.saturating_sub(1),
+                        "}" => {
+                            state.depth = state.depth.saturating_sub(1);
+                            if state.braces > 0 {
+                                state.braces -= 1;
+                                closes_nested_brace = true;
+                            }
+                        }
                         _ => {}
                     }
-                    if state.anonymous
-                        && state.depth == 0
-                        && matches!(token.text.as_str(), ")" | "]")
+                    if state.depth == 0
+                        && !closes_nested_brace
+                        && ((state.anonymous && matches!(token.text.as_str(), ")" | "]"))
+                            || token.text == "}")
                     {
-                        finish_anonymous = true;
+                        finish_expression = true;
                     }
                 }
             }
         }
-        if finish_anonymous {
+        if finish_expression {
             finish_expression_arrow(
                 context,
                 &mut expression_arrow,
@@ -377,8 +411,31 @@ fn type_only_region(tokens: &[Token], index: usize) -> Option<usize> {
             }
             type_line_end(tokens, open)
         }
+        "{" if is_type_literal(tokens, index) => {
+            matching_delimiter(tokens, index, "{", "}")
+        }
         _ => None,
     }
+}
+
+fn is_type_literal(tokens: &[Token], index: usize) -> bool {
+    if inside_angle_brackets(tokens, index) {
+        return true;
+    }
+    let Some(previous) = previous_code(tokens, index) else {
+        return false;
+    };
+    if tokens[previous].text == "as" {
+        if let Some(before) = previous_code(tokens, previous) {
+            if tokens[before].text == "asserts" {
+                return false;
+            }
+        }
+    }
+    matches!(
+        tokens[previous].text.as_str(),
+        "as" | "satisfies" | "extends" | "implements" | "keyof" | "readonly"
+    )
 }
 
 fn type_line_end(tokens: &[Token], mut index: usize) -> Option<usize> {
@@ -594,19 +651,38 @@ fn single_arrow(tokens: &[Token], arrow: usize, start_line: i64) -> Option<Pendi
         return None;
     }
     let equal = previous_code(tokens, parameter_index)?;
-    if tokens[equal].text != "=" {
-        return None;
-    }
-    let name_index = previous_code(tokens, equal)?;
-    if !is_code(&tokens[name_index]) || !is_identifier(&tokens[name_index].text) {
-        return None;
-    }
+    let name = if tokens[equal].text == ":" {
+        object_property_name(tokens, equal)?
+    } else {
+        if tokens[equal].text != "=" {
+            return None;
+        }
+        let name_index = previous_code(tokens, equal)?;
+        if !is_code(&tokens[name_index]) || !is_identifier(&tokens[name_index].text) {
+            return None;
+        }
+        tokens[name_index].text.clone()
+    };
     Some(PendingSingleArrow {
-        name: tokens[name_index].text.clone(),
+        name,
         parameter: tokens[parameter_index].text.clone(),
         body_start: next_code(tokens, arrow + 1)?,
         start_line,
     })
+}
+
+fn object_property_name(tokens: &[Token], colon: usize) -> Option<String> {
+    let key = previous_code(tokens, colon)?;
+    let before_key = previous_code(tokens, key)?;
+    if !matches!(tokens[before_key].text.as_str(), "{" | ",") {
+        return None;
+    }
+    let text = tokens[key].text.as_str();
+    if is_identifier(text) {
+        Some(text.to_owned())
+    } else {
+        Some("(anonymous)".to_owned())
+    }
 }
 
 fn arrow_assignment_name(tokens: &[Token], open: usize) -> Option<String> {
@@ -665,7 +741,147 @@ fn arrow_after_parameters(tokens: &[Token], close: usize) -> Option<usize> {
     None
 }
 
-fn javascript_parameter_tokens(tokens: &[Token]) -> Vec<String> {
+fn javascript_parameter_tokens(tokens: &[Token]) -> ParameterList {
+    if tokens.iter().any(|token| {
+        matches!(token.text.as_str(), "{" | "[" | "<" | ">" | "=>")
+    }) {
+        return ParameterList {
+            legacy: Some(legacy_parameter_tokens(tokens)),
+            ..ParameterList::default()
+        };
+    }
+
+    let mut result = ParameterList::default();
+    let mut segment_start = 0;
+    let mut depth = 0_i64;
+    let mut index = 0;
+    while index <= tokens.len() {
+        let at_end = index == tokens.len();
+        if !at_end && !is_code(&tokens[index]) {
+            index += 1;
+            continue;
+        }
+        if !at_end {
+            match tokens[index].text.as_str() {
+                "(" => depth += 1,
+                ")" => depth = (depth - 1).max(0),
+                "," if depth == 0 => {
+                    if !append_simple_parameter(&tokens[segment_start..index], &mut result) {
+                        return ParameterList {
+                            legacy: Some(legacy_parameter_tokens(tokens)),
+                            ..ParameterList::default()
+                        };
+                    }
+                    result.display.push(",".to_owned());
+                    segment_start = index + 1;
+                }
+                _ => {}
+            }
+        }
+        if at_end && !append_simple_parameter(&tokens[segment_start..index], &mut result) {
+            return ParameterList {
+                legacy: Some(legacy_parameter_tokens(tokens)),
+                ..ParameterList::default()
+            };
+        }
+        index += 1;
+    }
+    result
+}
+
+fn append_simple_parameter(tokens: &[Token], result: &mut ParameterList) -> bool {
+    let code: Vec<&Token> = tokens.iter().filter(|token| is_code(token)).collect();
+    let Some(first) = code.first() else {
+        return false;
+    };
+    if !is_identifier(&first.text) {
+        return false;
+    }
+
+    let mut depth = 0_i64;
+    let mut colon = None;
+    let mut equal = None;
+    for (index, token) in code.iter().enumerate() {
+        match token.text.as_str() {
+            "(" => depth += 1,
+            ")" => depth = (depth - 1).max(0),
+            ":" if depth == 0 && equal.is_none() && colon.is_none() => colon = Some(index),
+            "=" if depth == 0 && equal.is_none() => equal = Some(index),
+            _ => {}
+        }
+    }
+    let binding_end = colon.or(equal).unwrap_or(code.len());
+    if binding_end > 2 || (binding_end == 2 && code[1].text != "?") {
+        return false;
+    }
+
+    let mut display_tokens = Vec::new();
+    for (index, token) in code.iter().enumerate() {
+        let in_binding = match colon {
+            Some(colon) => index < colon,
+            None => index < equal.unwrap_or(code.len()),
+        };
+        let in_default = equal.is_some_and(|equal| index > equal);
+        if in_default || (in_binding && token.text != "?") {
+            display_tokens.push(*token);
+        }
+    }
+    if display_tokens.is_empty() {
+        return false;
+    }
+
+    let binding = first.text.clone();
+    if result.full.is_empty() {
+        result.full.push(binding);
+    } else {
+        result.full.push(format!(" {binding}"));
+    }
+    result.defaults += i64::from(equal.is_some());
+    let mut previous = None;
+    for token in display_tokens {
+        if is_js_condition(&token.text)
+            && !token.member_name
+            && !token.optional
+            && !matches!(previous, Some(".") | Some("?."))
+        {
+            result.conditions += 1;
+        }
+        previous = Some(token.text.as_str());
+        result.display.push(token.text.clone());
+    }
+    true
+}
+
+fn is_js_condition(text: &str) -> bool {
+    matches!(text, "if" | "for" | "while" | "catch" | "&&" | "||" | "??" | "case" | "?")
+}
+
+fn apply_parameters(context: &mut AnalysisContext, parameters: ParameterList) {
+    context.add_to_long_name(" (");
+    if let Some(legacy) = parameters.legacy {
+        for parameter in legacy {
+            context.parameter(&parameter, None);
+        }
+    } else {
+        for token in parameters.display {
+            context.add_to_long_name(&format!(" {token}"));
+        }
+        context.current_function.full_parameters = parameters.full;
+        context.add_condition(parameters.defaults);
+    }
+    context.add_to_long_name(" )");
+}
+
+fn apply_anonymous_parameters(context: &mut AnalysisContext, parameters: ParameterList) {
+    if let Some(legacy) = parameters.legacy {
+        context.current_function.full_parameters = legacy;
+    } else {
+        context.current_function.full_parameters = parameters.full;
+        context.add_condition(parameters.conditions + parameters.defaults);
+    }
+}
+
+fn legacy_parameter_tokens(tokens: &[Token]) -> Vec<String> {
     let mut result = Vec::new();
     let mut segment_start = 0;
     let mut index = 0;
