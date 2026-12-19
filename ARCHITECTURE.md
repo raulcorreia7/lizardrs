@@ -7,7 +7,7 @@ Choose a Rust architecture that can finish the lizard 1.26.2 migration with dete
 Observed constraints:
 
 - The original suite has 244 test modules and 3,495 test methods. Its stdlib run executed 3,147 tests in 5.842 s: 46 import errors require unavailable `pytest`, four tests skipped, and two existing `testFilesFilter` gitignore assertions failed.
-- Reader dispatch and per-file analysis exist, but only eight extension entries are implemented. Text output must preserve the reference's streaming cross-file behavior.
+- Reader dispatch, per-file analysis, and the extension registry exist; compatibility remains incremental. Text output must preserve the reference's streaming cross-file behavior.
 - BLAZE 2026-10-27 rejects both `std::thread::scope` and `std::thread::spawn` through an unsupported writable `static MIN` in its standard library. Parallel execution must remain an explicit executor contract, not a silent fallback.
 - The crate is std-only and validates with BLAZE. Hyperfine measures complete CLI processes; the library benchmark measures analysis separately.
 

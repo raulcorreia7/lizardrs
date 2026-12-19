@@ -2,7 +2,7 @@
 
 ## Goal and compatibility boundary
 
-The reference is `../lizard` (Python lizard 1.26.2). The target is full CLI and analysis parity: the same readers, metrics, extensions, discovery controls, reports, thresholds, diagnostics, and exit statuses. The current Rust tree is an uncommitted prototype; it is not a compatibility claim. Each implementation slice must be checked against the reference before it is called supported.
+The reference is `../lizard` (Python lizard 1.26.2). The target is full CLI and analysis parity: the same readers, metrics, extensions, discovery controls, reports, thresholds, diagnostics, and exit statuses. The current Rust tree is an incremental, committed prototype; it is not a compatibility claim. Each implementation slice must be checked against the reference before it is called supported.
 
 There are two compatibility dimensions:
 
@@ -57,7 +57,7 @@ Readers own language-specific lexical rules and structural state machines. Share
 
 ## Tokens, metrics, and analysis
 
-`Token` preserves source text and carries a kind plus metadata needed by readers and extensions (`member_name`, optional/ignored condition, continuation, and source line). Tokenization is lazy where practical. File input removes a UTF-8 BOM, uses universal newlines, and ignores invalid UTF-8 bytes like the reference's `auto_read`; malformed input must terminate without a panic or hang.
+`Token` preserves source text and carries a kind plus metadata needed by readers and extensions (`member_name`, optional/ignored condition, indentation, spacing, and source line). Tokenization is lazy where practical. File input removes a UTF-8 BOM, uses universal newlines, and ignores invalid UTF-8 bytes like the reference's `auto_read`; malformed input must terminate without a panic or hang.
 
 The analysis pipeline is an ordered processor chain with the reader as its final consumer:
 
@@ -135,7 +135,7 @@ Discovery preserves explicit input order and sorts directory results by normaliz
 
 ## Extensions and duplicate detection
 
-The `-E` registry target includes every reference `lizard_<name>` module; names are case-insensitive and unknown names fail explicitly. The currently implemented entries are `modified`, `duplicate`, `boolcount`, `duplicated_param_list`, `exitcount`, `gotocount`, `nonstrict`, and `statementcount`; the remaining rows are target contracts, not completed parity claims.
+The `-E` registry target includes every reference `lizard_<name>` module; names are case-insensitive and unknown names fail explicitly. Implemented entries are `modified`, `boolcount`, `cognitive`, `complextags`, `cpre`, `dependencycount`, `dumpcomments`, `duplicated_param_list`, `duplicate`, `exitcount`, `gotocount`, `halstead`, `ignoreassert`, `io`, `mccabe`, `nd`, `nonstrict`, `outside`, `ns`, `statementcount`, and `wordcount`; their compatibility remains incremental rather than a parity claim.
 
 Text output preserves the reference's streaming cross-file behavior: function rows use the row snapshot at the point a file is yielded, while summaries and warnings use the fully reduced result. Structured outputs consume the fully reduced result.
 

@@ -25,6 +25,9 @@ struct Options {
     languages: Vec<String>,
     verbose: bool,
     ccn: i64,
+    nd: i64,
+    ns: i64,
+    cogc: i64,
     input_file: Option<String>,
     output_file: Option<String>,
     length: i64,
@@ -52,6 +55,9 @@ impl Default for Options {
             languages: Vec::new(),
             verbose: false,
             ccn: 15,
+            nd: 7,
+            ns: 3,
+            cogc: 15,
             input_file: None,
             output_file: None,
             length: 1000,
@@ -256,6 +262,9 @@ fn parse_args(arguments: Vec<String>) -> Result<Options, String> {
                 options.extension_names.push(extension);
             }
             "-C" | "--CCN" => options.ccn = parse_integer(&value(name)?, name)?,
+            "-N" | "--ND" => options.nd = parse_integer(&value(name)?, name)?,
+            "--NS" => options.ns = parse_integer(&value(name)?, name)?,
+            "--CogC" => options.cogc = parse_integer(&value(name)?, name)?,
             "-L" | "--length" => options.length = parse_integer(&value(name)?, name)?,
             "-a" | "--arguments" => options.arguments = parse_integer(&value(name)?, name)?,
             "-i" | "--ignore_warnings" => {
@@ -282,11 +291,12 @@ fn parse_args(arguments: Vec<String>) -> Result<Options, String> {
             _ => {
                 if let Some(value) = short_attached_value(
                     argument,
-                    &["-C", "-L", "-a", "-i", "-t", "-f", "-o", "-W", "-l", "-x", "-E", "-s", "-T"],
+                    &["-C", "-N", "-L", "-a", "-i", "-t", "-f", "-o", "-W", "-l", "-x", "-E", "-s", "-T"],
                 ) {
                     let option = &argument[..2];
                     match option {
                         "-C" => options.ccn = parse_integer(value, option)?,
+                        "-N" => options.nd = parse_integer(value, option)?,
                         "-L" => options.length = parse_integer(value, option)?,
                         "-a" => options.arguments = parse_integer(value, option)?,
                         "-i" => options.ignore_warnings = parse_integer(value, option)?,
@@ -369,12 +379,34 @@ fn apply_default_thresholds(options: &mut Options) {
         .thresholds
         .entry("cyclomatic_complexity".to_owned())
         .or_insert(options.ccn);
+    if has_extension(&options.extension_names, "nd") {
+        options
+            .thresholds
+            .entry("max_nesting_depth".to_owned())
+            .or_insert(options.nd);
+    }
+    if has_extension(&options.extension_names, "ns") {
+        options
+            .thresholds
+            .entry("max_nested_structures".to_owned())
+            .or_insert(options.ns);
+    }
+    if has_extension(&options.extension_names, "cognitive") {
+        options
+            .thresholds
+            .entry("cognitive_complexity".to_owned())
+            .or_insert(options.cogc);
+    }
     options.thresholds.entry("length".to_owned()).or_insert(options.length);
     options.thresholds.entry("nloc".to_owned()).or_insert(1_000_000);
     options
         .thresholds
         .entry("parameter_count".to_owned())
         .or_insert(options.arguments);
+}
+
+fn has_extension(names: &[String], expected: &str) -> bool {
+    names.iter().any(|name| name.eq_ignore_ascii_case(expected))
 }
 
 fn infer_output_printer(options: &mut Options) {
@@ -445,5 +477,5 @@ fn print_help() {
     println!("usage: lizard [options] [PATH or FILE] [PATH] ...\n");
     println!("lizard is an extensible Cyclomatic Complexity Analyzer for many programming");
     println!("languages including C/C++ (doesn't require all the header files).\n");
-    println!("options:\n  -h, --help            show this help message and exit\n  --version             show program's version number and exit\n  -l, --languages       list of programming languages\n  -V, --verbose         output long function names\n  -C, --CCN             cyclomatic complexity threshold (default: 15)\n  -o, --output_file     output file\n  -w, --warnings_only   show warnings only\n  -X, --xml             XML output\n  --csv                 CSV output\n  -H, --html            HTML output\n  --checkstyle          Checkstyle XML output");
+    println!("options:\n  -h, --help            show this help message and exit\n  --version             show program's version number and exit\n  -l, --languages       list of programming languages\n  -V, --verbose         output long function names\n  -C, --CCN             cyclomatic complexity threshold (default: 15)\n  -N, --ND              nesting depth threshold (default: 7)\n  --NS                  nested structures threshold (default: 3)\n  --CogC                cognitive complexity threshold (default: 15)\n  -o, --output_file     output file\n  -w, --warnings_only   show warnings only\n  -X, --xml             XML output\n  --csv                 CSV output\n  -H, --html            HTML output\n  --checkstyle          Checkstyle XML output");
 }

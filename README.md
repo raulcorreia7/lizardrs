@@ -9,14 +9,15 @@ The crate uses the Rust standard library only. BLAZE is the build and validation
 ```sh
 blaze check
 blaze build
-blaze test
-blaze run -- --help
+blaze test --test compat
+blaze test --test extensions
+blaze run --bin lizardrs -- --help
 ```
 
 Run the CLI through BLAZE:
 
 ```sh
-blaze run -- [options] [PATH or FILE] [PATH] ...
+blaze run --bin lizardrs -- [options] [PATH or FILE] [PATH] ...
 ```
 
 Examples:
@@ -33,7 +34,7 @@ With no path, the CLI analyzes the current directory. Use `-l` to select languag
 
 The target includes all readers, core metrics, duplicate detection, extensions, discovery rules, and text/XML/CSV/HTML/Checkstyle reports provided by the reference. The inherited partial Rust sources are inputs to audit and reorganize, not evidence of completed parity.
 
-For a reference comparison, run the Python tool from `../lizard` with the same arguments and compare normalized metrics and reports as described in `DESIGN.md`.
+For a reference comparison, run the Python tool from `../lizard` with the same arguments and compare normalized metrics and reports as described in `DESIGN.md`. The captured differential runner is `blaze test --test original_suite`; it remains strict while parity gaps are open. Use `LIZARD_REPORT_ONLY=1` to print its report without a failing exit status.
 
 ## Benchmarks and profiling
 
