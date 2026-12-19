@@ -121,6 +121,7 @@ pub struct TokenizeOptions {
     pub collapse_shift_operators: bool,
     pub javascript_numbers: bool,
     pub c_family: bool,
+    pub cpp_raw_strings: bool,
 }
 
 impl Default for TokenizeOptions {
@@ -138,6 +139,7 @@ impl Default for TokenizeOptions {
             collapse_shift_operators: false,
             javascript_numbers: false,
             c_family: false,
+            cpp_raw_strings: false,
         }
     }
 }
@@ -147,7 +149,13 @@ pub fn tokenize(source: &str) -> Vec<Token> {
 }
 
 pub fn tokenize_c_like(source: &str) -> Vec<Token> {
-    tokenize(source)
+    tokenize_with_options(
+        source,
+        TokenizeOptions {
+            cpp_raw_strings: true,
+            ..TokenizeOptions::default()
+        },
+    )
 }
 
 pub fn tokenize_c_family(source: &str) -> Vec<Token> {
@@ -155,6 +163,7 @@ pub fn tokenize_c_family(source: &str) -> Vec<Token> {
         source,
         TokenizeOptions {
             c_family: true,
+            cpp_raw_strings: true,
             ..TokenizeOptions::default()
         },
     )
@@ -332,6 +341,7 @@ pub fn tokenize_script(source: &str) -> Vec<Token> {
             collapse_shift_operators: false,
             javascript_numbers: false,
             c_family: false,
+            cpp_raw_strings: false,
         },
     )
 }
@@ -427,6 +437,14 @@ pub fn tokenize_with_options(source: &str, options: TokenizeOptions) -> Vec<Toke
             tokens.push(Token::with_kind(&rest[..end], TokenKind::Preprocessor));
             position += end;
             continue;
+        }
+
+        if options.cpp_raw_strings {
+            if let Some(end) = cpp_raw_string_end(rest) {
+                tokens.push(Token::new(&rest[..end]));
+                position += end;
+                continue;
+            }
         }
 
         if options.plain_templates && character == '`' {
@@ -1058,6 +1076,45 @@ fn block_comment_end(source: &str, nested: bool) -> usize {
         }
     }
     position
+}
+
+fn cpp_raw_string_end(source: &str) -> Option<usize> {
+    for opening in ["u8R\"", "uR\"", "UR\"", "LR\"", "R\""] {
+        let Some(rest) = source.strip_prefix(opening) else {
+            continue;
+        };
+        let mut delimiter_end = 0;
+        let mut delimiter_chars = 0;
+        let content_start = loop {
+            let character = rest[delimiter_end..].chars().next()?;
+            if character == '(' {
+                break delimiter_end + 1;
+            }
+            if character.is_whitespace()
+                || matches!(character, ')' | '\\')
+                || delimiter_chars == 16
+            {
+                return None;
+            }
+            delimiter_chars += 1;
+            delimiter_end += character.len_utf8();
+        };
+        let delimiter = &rest[..delimiter_end];
+        let mut search = content_start;
+        while let Some(relative) = rest[search..].find(')') {
+            let close = search + relative;
+            let after_close = close + 1;
+            if rest[after_close..].starts_with(delimiter) {
+                let quote = after_close + delimiter.len();
+                if rest[quote..].starts_with('"') {
+                    return Some(opening.len() + quote + 1);
+                }
+            }
+            search = after_close;
+        }
+        return None;
+    }
+    None
 }
 
 fn string_end(source: &str, options: TokenizeOptions) -> Option<usize> {
