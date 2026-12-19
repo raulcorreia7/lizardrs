@@ -104,7 +104,10 @@ pub fn analyze(
             pending_arrow = parenthesized_arrow(&tokens, index, context.current_line);
             if pending_arrow.is_none()
                 && pending_function.is_none()
-                && context.current_function.name == "*global*"
+                && matches!(
+                    context.current_function.name.as_str(),
+                    "*global*" | "(component)"
+                )
             {
                 pending_function =
                     javascript_method_declaration(&tokens, index, context.current_line);

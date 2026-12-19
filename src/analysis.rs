@@ -272,7 +272,10 @@ impl AnalysisContext {
     }
 
     pub fn start_function(&mut self, name: &str) {
-        let enclosing_is_global = self.current_function.name == "*global*";
+        let enclosing_is_global = matches!(
+            self.current_function.name.as_str(),
+            "*global*" | "(component)"
+        );
         let qualified_name = self.with_namespace(name);
         let start_line = self.current_line;
         let filename = self.fileinfo.filename.clone();

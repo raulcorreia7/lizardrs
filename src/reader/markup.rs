@@ -156,7 +156,7 @@ fn is_tsx_script(tag: &str) -> bool {
     })
 }
 
-fn is_module_script(tag: &str) -> bool {
+pub(crate) fn is_module_script(tag: &str) -> bool {
     let attributes = tag
         .strip_prefix("<script")
         .unwrap_or(tag)
@@ -263,12 +263,11 @@ fn add_component(
 }
 
 fn emit_markup(text: &str, result: &mut Vec<Token>, svelte: bool, raw_style: &mut bool) {
+    if svelte {
+        emit_svelte_markup(text, result, raw_style);
+        return;
+    }
     for ending in text.split_inclusive('\n') {
-        let content = ending.strip_suffix('\n').unwrap_or(ending);
-        let content = content.strip_suffix('\r').unwrap_or(content);
-        if svelte {
-            emit_expressions(content, result, raw_style);
-        }
         if ending.ends_with('\n') {
             result.extend(tokenize_c_like("\n"));
         } else if ending.ends_with('\r') {
@@ -277,43 +276,331 @@ fn emit_markup(text: &str, result: &mut Vec<Token>, svelte: bool, raw_style: &mu
     }
 }
 
-fn emit_expressions(text: &str, result: &mut Vec<Token>, raw_style: &mut bool) {
+fn emit_svelte_markup(text: &str, result: &mut Vec<Token>, raw_style: &mut bool) {
     let mut position = 0;
+    let mut blocks = Vec::new();
     while position < text.len() {
         if *raw_style {
             let Some(end) = text[position..].find("</style>") else {
-                return;
+                emit_svelte_newlines(&text[position..], result);
+                break;
             };
-            *raw_style = false;
+            emit_svelte_newlines(&text[position..position + end], result);
             position += end + "</style>".len();
+            *raw_style = false;
             continue;
         }
-        let style = text[position..].find("<style");
-        let brace = text[position..].find('{');
-        match (style, brace) {
-            (Some(style), Some(brace)) if style < brace => {
-                *raw_style = true;
-                position += style + "<style".len();
-            }
-            (Some(style), _) => {
-                *raw_style = true;
-                position += style + "<style".len();
-            }
-            (None, Some(brace)) => {
-                let start = position + brace;
-                let Some(end) = markup_expression_end(text, start) else {
-                    return;
-                };
-                let inner = &text[start + 1..end];
-                if !inner.trim().is_empty() {
-                    result.extend(tokenize_javascript(inner));
-                    result.push(Token::new(";"));
-                }
-                position = end + 1;
-            }
-            _ => return,
+        let rest = &text[position..];
+        if rest.starts_with("<!--") {
+            let end = rest.find("-->").map_or(rest.len(), |end| end + 3);
+            emit_svelte_newlines(&rest[..end], result);
+            position += end;
+            continue;
+        }
+        if rest.starts_with("<style") {
+            *raw_style = true;
+            position += "<style".len();
+            continue;
+        }
+        let character = rest.chars().next().expect("nonempty markup remainder");
+        if rest.starts_with("\r\n") {
+            result.push(Token::newline());
+            position += 2;
+            continue;
+        }
+        if matches!(character, '\n' | '\r') {
+            result.push(Token::newline());
+            position += character.len_utf8();
+            continue;
+        }
+        if character == '{' {
+            let Some(end) = markup_expression_end(text, position) else {
+                emit_svelte_newlines(&text[position..], result);
+                break;
+            };
+            emit_svelte_tag(&text[position..=end], result, &mut blocks);
+            position = end + 1;
+            continue;
+        }
+        position += character.len_utf8();
+    }
+    for block in blocks.iter().rev() {
+        if block != "key" {
+            result.push(Token::new("}"));
         }
     }
+}
+
+fn emit_svelte_newlines(text: &str, result: &mut Vec<Token>) {
+    let mut characters = text.chars().peekable();
+    while let Some(character) = characters.next() {
+        if character == '\r' {
+            if characters.peek() == Some(&'\n') {
+                characters.next();
+            }
+            result.push(Token::newline());
+        } else if character == '\n' {
+            result.push(Token::newline());
+        }
+    }
+}
+
+fn emit_svelte_tag(tag: &str, result: &mut Vec<Token>, blocks: &mut Vec<String>) {
+    let inner = &tag[1..tag.len() - 1];
+    let head_start = inner.len() - inner.trim_start().len();
+    let Some(marker) = inner[head_start..].chars().next() else {
+        emit_ended_svelte_source(inner, result, true);
+        return;
+    };
+    if matches!(marker, '#' | '@' | '/')
+        && (inner[head_start..].starts_with("/*") || inner[head_start..].starts_with("//"))
+    {
+        emit_ended_svelte_source(inner, result, true);
+        return;
+    }
+
+    let (kind, code_start) = match marker {
+        '#' | '@' | '/' => {
+            let word_start = head_start + 1;
+            let word_end = svelte_word_end(inner, word_start);
+            (format!("{marker}{}", &inner[word_start..word_end]), word_end)
+        }
+        ':' => {
+            let word_start = head_start + 1;
+            let word_end = svelte_word_end(inner, word_start);
+            let word = &inner[word_start..word_end];
+            if word == "else" {
+                let mut cursor = word_end;
+                while cursor < inner.len() {
+                    let character = inner[cursor..].chars().next().expect("nonempty suffix");
+                    if !character.is_whitespace() {
+                        break;
+                    }
+                    cursor += character.len_utf8();
+                }
+                let if_end = svelte_word_end(inner, cursor);
+                if if_end == cursor + 2 && &inner[cursor..if_end] == "if" {
+                    (":elseif".to_owned(), if_end)
+                } else {
+                    (":else".to_owned(), word_end)
+                }
+            } else {
+                (format!(":{word}"), word_end)
+            }
+        }
+        _ => {
+            emit_ended_svelte_source(inner, result, true);
+            return;
+        }
+    };
+
+    if kind.len() == 1 || (kind.starts_with('/') && !blocks.iter().any(|block| block == &kind[1..])) {
+        emit_svelte_newlines(inner, result);
+        return;
+    }
+    if !matches!(
+        kind.as_str(),
+        "#if" | "#each" | "#await" | "#key" | "#snippet" | ":else" | ":elseif"
+            | ":then" | ":catch" | "@const" | "@html" | "@render" | "@debug"
+            | "@attach"
+    ) && !kind.starts_with('/')
+    {
+        emit_svelte_newlines(inner, result);
+        return;
+    }
+
+    emit_svelte_newlines(&inner[..head_start], result);
+    let code = &inner[code_start..];
+    if kind.starts_with('/') {
+        emit_svelte_newlines(code, result);
+        let name = &kind[1..];
+        while let Some(block) = blocks.pop() {
+            if block != "key" {
+                result.push(Token::new("}"));
+            }
+            if block == name {
+                break;
+            }
+        }
+        return;
+    }
+
+    let (main, tail) = split_svelte_tail(tokenize_javascript(code));
+    match kind.as_str() {
+        "#if" => {
+            result.push(Token::new("if"));
+            result.push(Token::new("("));
+            result.extend(main);
+            result.push(Token::new(")"));
+            result.push(Token::new("{"));
+            blocks.push("if".to_owned());
+        }
+        "#each" => {
+            let mut main = main;
+            if let Some(separator) = split_svelte_word(&main, "as") {
+                main[separator] = Token::new(";");
+            }
+            result.push(Token::new("for"));
+            result.push(Token::new("("));
+            result.extend(main);
+            result.push(Token::new(")"));
+            result.push(Token::new("{"));
+            blocks.push("each".to_owned());
+        }
+        "#await" => {
+            result.push(Token::new("try"));
+            result.push(Token::new("{"));
+            if let Some(separator) = split_svelte_word_any(&main, &["then", "catch"]) {
+                let mut before = main;
+                let after = before.split_off(separator + 1);
+                let separator = before.pop().expect("await separator");
+                result.extend(ended_svelte_tokens(before, true));
+                if separator.text == "then" {
+                    result.extend(ended_svelte_tokens(after, true));
+                } else {
+                    emit_svelte_catch(after, result);
+                }
+            } else {
+                result.extend(ended_svelte_tokens(main, true));
+            }
+            blocks.push("await".to_owned());
+        }
+        "#key" => {
+            result.extend(ended_svelte_tokens(main, true));
+            blocks.push("key".to_owned());
+        }
+        "#snippet" => {
+            result.push(Token::new("function"));
+            result.extend(main);
+            result.push(Token::new("{"));
+            blocks.push("snippet".to_owned());
+        }
+        ":else" => {
+            if matches!(blocks.last().map(String::as_str), Some("if" | "each")) {
+                result.push(Token::new("}"));
+                result.push(Token::new("else"));
+                result.push(Token::new("{"));
+            }
+        }
+        ":elseif" => {
+            if blocks.last().map(String::as_str) == Some("if") {
+                result.push(Token::new("}"));
+                result.push(Token::new("else"));
+                result.push(Token::new("if"));
+                result.push(Token::new("("));
+                result.extend(main);
+                result.push(Token::new(")"));
+                result.push(Token::new("{"));
+            }
+        }
+        ":then" => result.extend(ended_svelte_tokens(main, true)),
+        ":catch" => emit_svelte_catch(main, result),
+        "@const" => {
+            result.push(Token::new("const"));
+            result.extend(ended_svelte_tokens(main, false));
+        }
+        "@html" | "@render" | "@debug" | "@attach" => {
+            result.extend(ended_svelte_tokens(main, true));
+        }
+        _ => {}
+    }
+    result.extend(tail);
+}
+
+fn emit_ended_svelte_source(source: &str, result: &mut Vec<Token>, grouped: bool) {
+    let (main, tail) = split_svelte_tail(tokenize_javascript(source));
+    result.extend(ended_svelte_tokens(main, grouped));
+    result.extend(tail);
+}
+
+fn split_svelte_tail(mut tokens: Vec<Token>) -> (Vec<Token>, Vec<Token>) {
+    let mut last = tokens.len();
+    while last > 0 {
+        let token = &tokens[last - 1];
+        if token.is_whitespace() || token.is_newline() || token.is_comment() {
+            last -= 1;
+        } else {
+            break;
+        }
+    }
+    let tail = tokens.split_off(last);
+    (tokens, tail)
+}
+
+fn ended_svelte_tokens(tokens: Vec<Token>, grouped: bool) -> Vec<Token> {
+    let first_code = tokens
+        .iter()
+        .find(|token| token.is_code() && !token.text.trim().is_empty());
+    let Some(first_code) = first_code else {
+        return tokens;
+    };
+    let wrap = grouped
+        && (first_code.text == "{" || split_svelte_word(&tokens, ",").is_some());
+    let mut result = Vec::with_capacity(tokens.len() + 3);
+    if wrap {
+        result.push(Token::new("("));
+    }
+    result.extend(tokens);
+    if wrap {
+        result.push(Token::new(")"));
+    }
+    result.push(Token::new(";"));
+    result
+}
+
+fn emit_svelte_catch(tokens: Vec<Token>, result: &mut Vec<Token>) {
+    result.push(Token::new("}"));
+    result.push(Token::new("catch"));
+    if tokens
+        .iter()
+        .any(|token| token.is_code() && !token.text.trim().is_empty())
+    {
+        result.push(Token::new("("));
+        result.extend(tokens);
+        result.push(Token::new(")"));
+    } else {
+        result.extend(tokens);
+    }
+    result.push(Token::new("{"));
+}
+
+fn svelte_word_end(text: &str, start: usize) -> usize {
+    let mut end = start;
+    for (index, character) in text[start..].char_indices() {
+        if character.is_alphanumeric() || matches!(character, '_' | '$') {
+            end = start + index + character.len_utf8();
+        } else {
+            break;
+        }
+    }
+    end
+}
+
+fn split_svelte_word(tokens: &[Token], word: &str) -> Option<usize> {
+    split_svelte_word_any(tokens, &[word])
+}
+
+fn split_svelte_word_any(tokens: &[Token], words: &[&str]) -> Option<usize> {
+    let mut depth = 0_i64;
+    let mut found = None;
+    let mut previous = None;
+    for (index, token) in tokens.iter().enumerate() {
+        let text = token.text.as_str();
+        if matches!(text, "(" | "[" | "{" | "${") {
+            depth += 1;
+        } else if matches!(text, ")" | "]" | "}") {
+            depth -= 1;
+        } else if depth == 0
+            && words.contains(&text)
+            && !matches!(previous, Some(".") | Some("?."))
+        {
+            found = Some(index);
+        }
+        if !token.is_whitespace() && !token.is_newline() {
+            previous = Some(text);
+        }
+    }
+    found
 }
 
 fn markup_expression_end(text: &str, start: usize) -> Option<usize> {
