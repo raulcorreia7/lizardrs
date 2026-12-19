@@ -799,7 +799,7 @@ fn mark_spaced_javascript_optional_tokens(tokens: &mut [Token]) {
         let next = (index + 1..tokens.len()).find(|next| {
             tokens[*next].is_code() && !tokens[*next].text.trim().is_empty()
         });
-        if next.is_none_or(|next| matches!(tokens[next].text.as_str(), ":" | "," | ")")) {
+        if next.is_some_and(|next| matches!(tokens[next].text.as_str(), ":" | "," | ")")) {
             tokens[index].optional = true;
         }
     }

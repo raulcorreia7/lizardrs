@@ -1457,7 +1457,10 @@ fn typed_assignment_name(tokens: &[Token], equal: usize) -> Option<String> {
             ">" => angles += 1,
             "<" => angles = angles.saturating_sub(1),
             ":" if at_root => {
-                let key = previous_code(tokens, index)?;
+                let mut key = previous_code(tokens, index)?;
+                if tokens[key].text == "?" && tokens[key].optional {
+                    key = previous_code(tokens, key)?;
+                }
                 let before_key = previous_code(tokens, key)?;
                 let declaration = matches!(
                     tokens[before_key].text.as_str(),
@@ -1466,8 +1469,9 @@ fn typed_assignment_name(tokens: &[Token], equal: usize) -> Option<String> {
                 if !declaration && !is_class_field_annotation(tokens, index) {
                     return None;
                 }
-                return Some(if is_identifier(&tokens[key].text) {
-                    tokens[key].text.clone()
+                let name = tokens[key].text.strip_suffix('?').unwrap_or(&tokens[key].text);
+                return Some(if is_identifier(name) {
+                    name.to_owned()
                 } else {
                     "(anonymous)".to_owned()
                 });

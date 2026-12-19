@@ -189,7 +189,11 @@ impl AnalysisContext {
         }
         self.fileinfo.token_count += 1;
         self.current_function.token_count += 1;
-        if self.conditions.contains(&token.text) && !token.member_name && !token.ignored_condition {
+        if self.conditions.contains(&token.text)
+            && !token.member_name
+            && !token.optional
+            && !token.ignored_condition
+        {
             self.add_condition(1);
         }
         if self.record_tokens {
@@ -234,6 +238,7 @@ impl AnalysisContext {
             if self.conditions.contains(&token.text)
                 && !(member_access && alphabetic)
                 && !token.member_name
+                && !token.optional
                 && !token.ignored_condition
             {
                 self.add_condition(1);
