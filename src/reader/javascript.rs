@@ -479,9 +479,13 @@ fn anonymous_arrow_declaration(
     open: usize,
     start_line: i64,
 ) -> Option<PendingArrow> {
-    let previous = previous_code(tokens, open)?;
-    if !matches!(tokens[previous].text.as_str(), "[" | "(" | ",")
-        || inside_angle_brackets(tokens, open)
+    let previous = previous_code(tokens, open);
+    if previous.is_some_and(|previous| {
+        !matches!(
+            tokens[previous].text.as_str(),
+            "[" | "(" | "{" | "," | ";" | "return" | "?"
+        )
+    }) || inside_angle_brackets(tokens, open)
     {
         return None;
     }
