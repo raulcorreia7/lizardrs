@@ -3,6 +3,29 @@ use crate::token::{
     TokenizeOptions,
 };
 
+pub(crate) fn tokenize_atomic(source: &str, options: TokenizeOptions) -> Vec<Token> {
+    let mut result = Vec::new();
+    let mut position = 0;
+    while let Some(start) = find_template_start(source, position) {
+        result.extend(tokenize_with_options(&source[position..start], options));
+        let (end, expressions) = template_end(source, start);
+        let mut token = Token::new(&source[start..end]);
+        if let Some(expressions) = expressions {
+            let mut interpolation_tokens = Vec::new();
+            for (expression_start, expression_end) in expressions {
+                interpolation_tokens.extend(crate::token::tokenize_tsx(
+                    &source[expression_start..expression_end],
+                ));
+            }
+            token.interpolation_tokens = interpolation_tokens;
+        }
+        result.push(token);
+        position = end;
+    }
+    result.extend(tokenize_with_options(&source[position..], options));
+    result
+}
+
 pub(crate) fn tokenize_javascript(source: &str, options: TokenizeOptions) -> Vec<Token> {
     let mut result = Vec::new();
     let mut position = 0;
@@ -232,7 +255,7 @@ fn line_comment_end(source: &str, start: usize) -> usize {
     source[start..]
         .char_indices()
         .find_map(|(index, character)| {
-            (character == '\n' || character == '\r').then_some(start + index)
+            (matches!(character, '\n' | '\r' | '\u{2028}' | '\u{2029}')).then_some(start + index)
         })
         .unwrap_or(source.len())
 }

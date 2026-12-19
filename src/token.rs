@@ -240,16 +240,18 @@ pub fn tokenize_javascript(source: &str) -> Vec<Token> {
 }
 
 pub fn tokenize_tsx(source: &str) -> Vec<Token> {
-    let tokens = tokenize_with_options(
-        source,
-        TokenizeOptions {
-            regex_literals: true,
-            backtick_strings: true,
-            jsx_regex: true,
-            javascript_numbers: true,
-            ..TokenizeOptions::default()
-        },
-    );
+    let options = TokenizeOptions {
+        regex_literals: true,
+        backtick_strings: true,
+        jsx_regex: true,
+        javascript_numbers: true,
+        ..TokenizeOptions::default()
+    };
+    let tokens = if source.contains('`') && source.contains("${") {
+        crate::template::tokenize_atomic(source, options)
+    } else {
+        tokenize_with_options(source, options)
+    };
     finish_javascript_tokens(tokens)
 }
 
