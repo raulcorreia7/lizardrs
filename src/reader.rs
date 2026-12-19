@@ -66,6 +66,8 @@ pub static READERS: &[&ReaderSpec] = &[
     &fsharp::SPEC,
     &gherkin::SPEC,
     &twig::SPEC,
+    &vue::SPEC,
+    &svelte::SPEC,
 ];
 
 pub fn reader_for_filename(filename: &str) -> Option<&'static ReaderSpec> {
@@ -78,6 +80,7 @@ pub fn fallback_reader() -> &'static ReaderSpec {
 
 pub(crate) mod brace;
 pub(crate) mod let_item;
+pub(crate) mod markup;
 pub mod clike;
 pub mod common;
 pub mod csharp;
@@ -110,3 +113,5 @@ pub mod ocaml;
 pub mod fsharp;
 pub mod gherkin;
 pub mod twig;
+pub mod vue;
+pub mod svelte;

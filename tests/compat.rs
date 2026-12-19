@@ -129,6 +129,20 @@ fn main() {
             31,
             13,
         ),
+        (
+            "sample.tsx",
+            concat!(
+                "function add(a: number, b: number): number {\n",
+                "  if (a > b && b > 0) {\n",
+                "    return a;\n",
+                "  }\n",
+                "  return b;\n",
+                "}\n",
+                "function main(): void { add(1, 2); }\n",
+            ),
+            31,
+            13,
+        ),
     ] {
         let file = analyze_source_code(filename, source).expect("JS/TS analysis should succeed");
         assert_eq!(file.function_list.len(), 2);
@@ -1154,6 +1168,61 @@ fn main() {
         assert_eq!(function.long_name, long_name);
         assert_eq!((function.start_line, function.end_line), (1, 3));
     }
+
+    let vue = analyze_source_code(
+        "sample.vue",
+        "<script>\nfunction add(a, b) {\n  return a + b;\n}\n</script>\n",
+    )
+    .expect("Vue analysis should succeed");
+    assert_eq!(vue.function_list.len(), 1);
+    let add = &vue.function_list[0];
+    assert_eq!(
+        (
+            add.nloc,
+            add.cyclomatic_complexity,
+            add.token_count,
+            add.parameter_count(),
+            add.length(),
+        ),
+        (3, 1, 12, 2, 3)
+    );
+    assert_eq!(add.name, "add");
+    assert_eq!(add.long_name, "add ( a , b )");
+    assert_eq!((add.start_line, add.end_line), (2, 4));
+
+    let svelte = analyze_source_code(
+        "sample.svelte",
+        "<script>\nfunction add(a, b) {\n  return a + b;\n}\n</script>\n",
+    )
+    .expect("Svelte analysis should succeed");
+    assert_eq!(svelte.function_list.len(), 2);
+    let add = svelte
+        .function_list
+        .iter()
+        .find(|function| function.name == "add")
+        .expect("Svelte add function");
+    assert_eq!(
+        (add.nloc, add.cyclomatic_complexity, add.token_count, add.parameter_count()),
+        (3, 1, 12, 2)
+    );
+    assert_eq!((add.start_line, add.end_line), (2, 4));
+    let component = svelte
+        .function_list
+        .iter()
+        .find(|function| function.name == "(component)")
+        .expect("Svelte component function");
+    assert_eq!(
+        (
+            component.nloc,
+            component.cyclomatic_complexity,
+            component.token_count,
+            component.parameter_count(),
+            component.length(),
+        ),
+        (1, 1, 3, 0, 3)
+    );
+    assert_eq!(component.long_name, "(component)");
+    assert_eq!((component.start_line, component.end_line), (2, 4));
 
     let c_like_source = concat!(
         "class Greeter {\n",
