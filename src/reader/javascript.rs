@@ -1820,7 +1820,7 @@ fn binding_parameter_tokens(tokens: &[Token]) -> ParameterList {
 }
 
 fn javascript_parameter_tokens(tokens: &[Token]) -> ParameterList {
-    if has_root_binding_pattern(tokens) {
+    if has_root_binding_pattern(tokens) || has_annotated_default(tokens) {
         return binding_parameter_tokens(tokens);
     }
     if tokens.iter().any(|token| {
@@ -1868,6 +1868,22 @@ fn javascript_parameter_tokens(tokens: &[Token]) -> ParameterList {
         index += 1;
     }
     result
+}
+
+fn has_annotated_default(tokens: &[Token]) -> bool {
+    let mut depth = 0_usize;
+    let mut annotated = false;
+    let mut default = false;
+    for token in tokens.iter().filter(|token| is_code(token)) {
+        match token.text.as_str() {
+            "(" | "[" | "{" | "<" => depth += 1,
+            ")" | "]" | "}" | ">" => depth = depth.saturating_sub(1),
+            ":" if depth == 0 => annotated = true,
+            "=" if depth == 0 => default = true,
+            _ => {}
+        }
+    }
+    annotated && default
 }
 
 fn append_simple_parameter(tokens: &[Token], result: &mut ParameterList) -> bool {
