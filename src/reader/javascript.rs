@@ -1217,7 +1217,236 @@ fn has_following_ternary_colon(tokens: &[Token], arrow: usize) -> bool {
     false
 }
 
+struct BindingFrame {
+    closing: &'static str,
+    initializing: bool,
+}
+
+struct BindingParameterParser {
+    frames: Vec<BindingFrame>,
+    expression_brackets: Vec<&'static str>,
+    previous: String,
+    in_parameter_type: bool,
+    generic_depth: usize,
+    defaults: i64,
+    conditions: i64,
+    full: Vec<String>,
+    display: Vec<String>,
+}
+
+impl BindingParameterParser {
+    fn new() -> Self {
+        Self {
+            frames: vec![BindingFrame {
+                closing: ")",
+                initializing: false,
+            }],
+            expression_brackets: Vec::new(),
+            previous: String::new(),
+            in_parameter_type: false,
+            generic_depth: 0,
+            defaults: 0,
+            conditions: 0,
+            full: Vec::new(),
+            display: Vec::new(),
+        }
+    }
+
+    fn add_parameter(&mut self, token: &str) {
+        append_full_parameter(&mut self.full, token);
+        self.display.push(token.to_owned());
+    }
+
+    fn count_condition(&mut self, token: &Token) {
+        let text = token.text.as_str();
+        if !is_js_condition(text)
+            || token.member_name
+            || token.optional
+            || token.ignored_condition
+            || self.in_parameter_type
+            || self.generic_depth > 0
+        {
+            return;
+        }
+        let member = matches!(self.previous.as_str(), "." | "?.")
+            && text
+                .chars()
+                .next()
+                .is_some_and(|character| character.is_alphabetic());
+        if !member {
+            self.conditions += 1;
+        }
+    }
+
+    fn read_parameter(&mut self, token: &Token, initializing: bool, root_separator: bool) {
+        let text = token.text.as_str();
+        if (initializing && !root_separator) || text == "(" {
+            return;
+        }
+        let at_root = self.frames.len() == 1 && self.expression_brackets.is_empty();
+        match text {
+            "," if root_separator && self.generic_depth == 0 => {
+                self.in_parameter_type = false;
+                if !self.full.is_empty() {
+                    self.add_parameter(",");
+                }
+            }
+            ":" if at_root => self.in_parameter_type = true,
+            "<" => self.generic_depth += 1,
+            ">" => self.generic_depth = self.generic_depth.saturating_sub(1),
+            _ => {
+                if !matches!(text, "*" | "+" | "-" | "/" | "%" | "=" | ".")
+                    && self.generic_depth == 0
+                    && !self.in_parameter_type
+                {
+                    let name = text.replace('?', "");
+                    if is_identifier(&name) {
+                        self.add_parameter(&name);
+                    }
+                }
+            }
+        }
+    }
+
+    fn read_token(&mut self, token: &Token) {
+        let text = token.text.as_str();
+        let initializing = self
+            .frames
+            .last()
+            .is_some_and(|frame| frame.initializing)
+            || !self.expression_brackets.is_empty();
+        let root_separator = text == ","
+            && self.frames.len() == 1
+            && self.expression_brackets.is_empty();
+        if text == "this" && self.previous.is_empty() {
+            self.in_parameter_type = true;
+        }
+        if matches!(text, "{" | "[")
+            && self.frames.len() == 1
+            && self.expression_brackets.is_empty()
+            && !initializing
+            && !self.in_parameter_type
+        {
+            self.add_parameter(if text == "{" { "{}" } else { "[]" });
+        }
+        self.count_condition(token);
+
+        if !self.expression_brackets.is_empty() {
+            if let Some(closing) = bracket_closing(text) {
+                self.expression_brackets.push(closing);
+            } else if self.expression_brackets.last().copied() == Some(text) {
+                self.expression_brackets.pop();
+            }
+        } else if self
+            .frames
+            .last()
+            .is_some_and(|frame| frame.closing == text)
+        {
+            self.frames.pop();
+        } else if text == "," {
+            if let Some(frame) = self.frames.last_mut() {
+                frame.initializing = false;
+            }
+        } else if self
+            .frames
+            .last()
+            .is_some_and(|frame| frame.initializing)
+            || matches!(text, "(" | "${")
+            || (text == "["
+                && self
+                    .frames
+                    .last()
+                    .is_some_and(|frame| frame.closing == "}")
+                && matches!(self.previous.as_str(), "" | "{" | ","))
+        {
+            if let Some(closing) = bracket_closing(text) {
+                self.expression_brackets.push(closing);
+            }
+        } else if matches!(text, "[" | "{") {
+            self.frames.push(BindingFrame {
+                closing: if text == "[" { "]" } else { "}" },
+                initializing: false,
+            });
+        } else if text == "=" {
+            self.defaults += 1;
+            if let Some(frame) = self.frames.last_mut() {
+                frame.initializing = true;
+            }
+        }
+
+        if !self.frames.is_empty() {
+            self.previous = text.to_owned();
+            self.read_parameter(token, initializing, root_separator);
+            if (initializing && !root_separator) || text == "(" {
+                self.display.push(text.to_owned());
+            }
+        }
+    }
+}
+
+fn bracket_closing(text: &str) -> Option<&'static str> {
+    match text {
+        "(" => Some(")"),
+        "[" => Some("]"),
+        "{" | "${" => Some("}"),
+        _ => None,
+    }
+}
+
+fn append_full_parameter(parameters: &mut Vec<String>, token: &str) {
+    if parameters.is_empty() {
+        parameters.push(token.to_owned());
+    } else if token == "," {
+        parameters.push(String::new());
+    } else if let Some(last) = parameters.last_mut() {
+        last.push(' ');
+        last.push_str(token);
+    }
+}
+
+fn has_root_binding_pattern(tokens: &[Token]) -> bool {
+    let mut depth = 0_i64;
+    let mut segment_start = true;
+    for token in tokens {
+        if !is_code(token) {
+            continue;
+        }
+        let text = token.text.as_str();
+        if segment_start && matches!(text, "{" | "[") {
+            return true;
+        }
+        match text {
+            "(" | "[" | "{" => depth += 1,
+            ")" | "]" | "}" => depth = (depth - 1).max(0),
+            "," if depth == 0 => {
+                segment_start = true;
+                continue;
+            }
+            _ => {}
+        }
+        segment_start = false;
+    }
+    false
+}
+
+fn binding_parameter_tokens(tokens: &[Token]) -> ParameterList {
+    let mut parser = BindingParameterParser::new();
+    for token in tokens.iter().filter(|token| is_code(token)) {
+        parser.read_token(token);
+    }
+    ParameterList {
+        full: parser.full,
+        display: parser.display,
+        defaults: parser.defaults,
+        conditions: parser.conditions,
+        legacy: None,
+    }
+}
+
 fn javascript_parameter_tokens(tokens: &[Token]) -> ParameterList {
+    if has_root_binding_pattern(tokens) {
+        return binding_parameter_tokens(tokens);
+    }
     if tokens.iter().any(|token| {
         matches!(token.text.as_str(), "{" | "[" | "<" | ">" | "=>")
     }) {
