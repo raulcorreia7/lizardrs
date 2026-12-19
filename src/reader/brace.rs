@@ -16,17 +16,28 @@ pub fn analyze(
     context: &mut AnalysisContext,
 ) -> Result<(), String> {
     let mut pending: Option<PendingFunction> = None;
+    let mut bodyless_end = None;
+    let newline_terminated = context.language_names.iter().any(|name| {
+        matches!(name.as_str(), "kotlin" | "swift" | "scala")
+    });
     let mut index = 0;
     while index < tokens.len() {
         let token = tokens[index].clone();
+        if bodyless_end == Some(index) {
+            context.abandon_declaration();
+            bodyless_end = None;
+        }
         if token.text == keyword {
+            if bodyless_end.is_none() {
+                bodyless_end = declaration_end(&tokens, index, newline_terminated);
+            }
             if let Some(name_index) = next_code(&tokens, index + 1) {
                 if is_code(&tokens[name_index]) && tokens[name_index].text != "(" {
                     let name = tokens[name_index].text.clone();
                     if let Some(open) = next_code(&tokens, name_index + 1) {
                         if tokens[open].text == "(" {
                             if let Some(close) = matching_delimiter(&tokens, open, "(", ")") {
-                                if function_body_open(&tokens, close).is_some() {
+                                if declaration_body_open(&tokens, close, newline_terminated).is_some() {
                                     pending = Some(PendingFunction {
                                         name,
                                         parameters: parameter_tokens(&tokens[open + 1..close]),
@@ -77,6 +88,87 @@ pub fn analyze(
         index += 1;
     }
     Ok(())
+}
+
+fn declaration_body_open(
+    tokens: &[Token],
+    close: usize,
+    newline_terminated: bool,
+) -> Option<usize> {
+    if !newline_terminated {
+        return function_body_open(tokens, close);
+    }
+    let end = declaration_line_end(tokens, close + 1)
+        .unwrap_or_else(|| tokens.len().saturating_sub(1));
+    function_body_open(&tokens[..=end], close)
+}
+
+fn declaration_end(
+    tokens: &[Token],
+    keyword: usize,
+    newline_terminated: bool,
+) -> Option<usize> {
+    let name_index = next_code(tokens, keyword + 1)?;
+    if !is_code(&tokens[name_index]) || !is_declaration_name(&tokens[name_index].text) {
+        return None;
+    }
+    let after_name = next_code(tokens, name_index + 1)?;
+    if tokens[after_name].text == "(" {
+        let close = matching_delimiter(tokens, after_name, "(", ")")?;
+        if declaration_body_open(tokens, close, newline_terminated).is_some() {
+            return None;
+        }
+        return declaration_line_end(tokens, close + 1);
+    }
+    if !newline_terminated {
+        return None;
+    }
+    let line_end = declaration_line_end(tokens, name_index + 1);
+    let end = line_end.unwrap_or_else(|| tokens.len().saturating_sub(1));
+    let mut index = name_index + 1;
+    while index < end {
+        if tokens[index].text == "=" {
+            if let Some(body) = next_code(tokens, index + 1) {
+                if body < end && tokens[body].text == "{" {
+                    return Some(body);
+                }
+            }
+        }
+        index += 1;
+    }
+    line_end
+}
+
+fn declaration_line_end(tokens: &[Token], mut index: usize) -> Option<usize> {
+    let mut parentheses = 0_usize;
+    let mut brackets = 0_usize;
+    let mut braces = 0_usize;
+    while index < tokens.len() {
+        let token = &tokens[index];
+        if token.is_newline() && parentheses == 0 && brackets == 0 && braces == 0 {
+            return Some(index);
+        }
+        if is_code(token) {
+            match token.text.as_str() {
+                "(" => parentheses += 1,
+                ")" => parentheses = parentheses.saturating_sub(1),
+                "[" => brackets += 1,
+                "]" => brackets = brackets.saturating_sub(1),
+                "{" => braces += 1,
+                "}" if braces > 0 => braces -= 1,
+                "}" | ";" if parentheses == 0 && brackets == 0 => return Some(index),
+                _ => {}
+            }
+        }
+        index += 1;
+    }
+    None
+}
+
+fn is_declaration_name(text: &str) -> bool {
+    text.chars().next().is_some_and(|character| {
+        character.is_alphabetic() || matches!(character, '_' | '`')
+    })
 }
 
 pub(crate) fn function_body_open(tokens: &[Token], close: usize) -> Option<usize> {
