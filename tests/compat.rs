@@ -751,6 +751,32 @@ fn main() {
         assert_eq!(main.long_name, main_long);
     }
 
+    let ttcn = analyze_source_code(
+        "sample.ttcn",
+        concat!(
+            "function add(integer a, integer b) {\n",
+            "  if (a > b and b) {\n",
+            "    return a;\n",
+            "  }\n",
+            "  return b;\n",
+            "}\n",
+        ),
+    )
+    .expect("TTCN analysis should succeed");
+    assert_eq!(ttcn.function_list.len(), 1);
+    let add = &ttcn.function_list[0];
+    assert_eq!(
+        (
+            add.nloc,
+            add.cyclomatic_complexity,
+            add.token_count,
+            add.parameter_count(),
+            add.length(),
+        ),
+        (6, 3, 27, 2, 6)
+    );
+    assert_eq!(add.long_name, "add( integer a , integer b)");
+
     let c_like_source = concat!(
         "class Greeter {\n",
         "  int add(int a, int b) {\n",

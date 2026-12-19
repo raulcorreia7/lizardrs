@@ -25,6 +25,22 @@ pub fn analyze(
     tokens: Vec<Token>,
     context: &mut AnalysisContext,
 ) -> Result<(), String> {
+    analyze_impl(&[], tokens, context)
+}
+
+pub(crate) fn analyze_keywords(
+    keywords: &[&str],
+    tokens: Vec<Token>,
+    context: &mut AnalysisContext,
+) -> Result<(), String> {
+    analyze_impl(keywords, tokens, context)
+}
+
+fn analyze_impl(
+    keywords: &[&str],
+    tokens: Vec<Token>,
+    context: &mut AnalysisContext,
+) -> Result<(), String> {
     let mut pending: Option<PendingDeclaration> = None;
     let mut pending_namespace = false;
     let mut namespace_name = String::new();
@@ -32,15 +48,26 @@ pub fn analyze(
 
     while index < tokens.len() {
         let token = tokens[index].clone();
-        if token.text == "(" && pending.is_none() {
-            pending = function_declaration(&tokens, index).map(|(name, end, start_index)| {
-                PendingDeclaration {
-                    name,
-                    parameters: parameter_tokens(&tokens[index + 1..end]),
-                    start_line: context.current_line,
-                    start_index,
-                }
-            });
+        if pending.is_none() {
+            if keywords.is_empty() && token.text == "(" {
+                pending = function_declaration(&tokens, index).map(|(name, end, start_index)| {
+                    PendingDeclaration {
+                        name,
+                        parameters: parameter_tokens(&tokens[index + 1..end]),
+                        start_line: context.current_line,
+                        start_index,
+                    }
+                });
+            } else if keywords.iter().any(|keyword| token.text == *keyword) {
+                pending = keyword_declaration(&tokens, index).map(|(name, open, end, start_index)| {
+                    PendingDeclaration {
+                        name,
+                        parameters: parameter_tokens(&tokens[open + 1..end]),
+                        start_line: context.current_line,
+                        start_index,
+                    }
+                });
+            }
         }
         if is_code(&token) && is_namespace_keyword(&token.text) {
             pending_namespace = true;
@@ -100,6 +127,23 @@ fn function_declaration(tokens: &[Token], open: usize) -> Option<(String, usize,
         return None;
     }
     Some((name.clone(), close, name_index))
+}
+
+fn keyword_declaration(tokens: &[Token], keyword: usize) -> Option<(String, usize, usize, usize)> {
+    let name_index = next_code(tokens, keyword + 1)?;
+    if !is_code(&tokens[name_index]) || tokens[name_index].text == "(" {
+        return None;
+    }
+    let open = next_code(tokens, name_index + 1)?;
+    if tokens[open].text != "(" {
+        return None;
+    }
+    let close = matching_delimiter(tokens, open, "(", ")")?;
+    let after = next_code(tokens, close + 1)?;
+    if tokens[after].text == ";" || super::brace::function_body_open(tokens, close).is_none() {
+        return None;
+    }
+    Some((tokens[name_index].text.clone(), open, close, keyword))
 }
 
 fn is_control_keyword(token: &str) -> bool {

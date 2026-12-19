@@ -54,6 +54,7 @@ pub static READERS: &[&ReaderSpec] = &[
     &groovy::SPEC,
     &solidity::SPEC,
     &gdscript::SPEC,
+    &ttcn::SPEC,
 ];
 
 pub fn reader_for_filename(filename: &str) -> Option<&'static ReaderSpec> {
@@ -85,3 +86,4 @@ pub mod scala;
 pub mod groovy;
 pub mod solidity;
 pub mod gdscript;
+pub mod ttcn;
