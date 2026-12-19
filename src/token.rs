@@ -373,6 +373,7 @@ fn mark_rust_closures(tokens: &mut [Token]) {
 pub fn tokenize_with_options(source: &str, options: TokenizeOptions) -> Vec<Token> {
     let mut tokens = Vec::new();
     let mut position = 0;
+    let regex_jump_scan = options.regex_literals && !options.jsx_regex && has_operator_slash(source);
     while position < source.len() {
         let rest = &source[position..];
         let character = rest.chars().next().expect("nonempty remainder");
@@ -439,11 +440,15 @@ pub fn tokenize_with_options(source: &str, options: TokenizeOptions) -> Vec<Toke
             }
         }
 
-        if options.regex_literals && character == '/' && regex_allowed(&tokens, options.jsx_regex) {
-            if let Some(end) = regex_end(rest) {
-                tokens.push(Token::with_kind(&rest[..end], TokenKind::Regex));
-                position += end;
-                continue;
+        if options.regex_literals && character == '/' {
+            let allowed = regex_allowed(&tokens, options.jsx_regex)
+                || (regex_jump_scan && after_jump_statement(&tokens));
+            if allowed {
+                if let Some(end) = regex_end(rest) {
+                    tokens.push(Token::with_kind(&rest[..end], TokenKind::Regex));
+                    position += end;
+                    continue;
+                }
             }
         }
 
@@ -467,7 +472,14 @@ pub fn tokenize_with_options(source: &str, options: TokenizeOptions) -> Vec<Toke
 
         if character.is_ascii_digit() {
             let end = if options.javascript_numbers {
-                javascript_number_end(rest)
+                let mut end = javascript_number_end(rest);
+                while let Some(next) = rest[end..].chars().next() {
+                    if !is_identifier_continue(next) {
+                        break;
+                    }
+                    end += next.len_utf8();
+                }
+                end
             } else {
                 rest.char_indices()
                     .find_map(|(index, next)| {
@@ -552,6 +564,149 @@ fn combine_javascript_optional_names(tokens: Vec<Token>) -> Vec<Token> {
         result.push(token);
     }
     result
+}
+
+fn has_operator_slash(source: &str) -> bool {
+    if !source.contains('/') {
+        return false;
+    }
+    for (index, character) in source.char_indices() {
+        if !matches!(character, '+' | '<' | '>' | '/') {
+            continue;
+        }
+        let after = index + character.len_utf8();
+        if character != '/' && source[after..].starts_with('/') {
+            let end = after + 1;
+            if !source[end..].starts_with(['*', '/']) {
+                return true;
+            }
+        }
+        let mut cursor = after;
+        while let Some(end) = operator_trivia_end(source, cursor) {
+            cursor = end;
+            if source[cursor..].starts_with('/') {
+                let slash_end = cursor + 1;
+                if !source[slash_end..].starts_with(['*', '/']) {
+                    return true;
+                }
+            }
+        }
+    }
+    false
+}
+
+fn operator_trivia_end(source: &str, position: usize) -> Option<usize> {
+    let character = source[position..].chars().next()?;
+    if character.is_whitespace() || character == '\u{feff}' {
+        return Some(position + character.len_utf8());
+    }
+    let rest = &source[position..];
+    if rest.starts_with("/*") {
+        return Some(position + 2 + rest[2..].find("*/")? + 2);
+    }
+    if rest.starts_with("//") {
+        for (offset, character) in rest[2..].char_indices() {
+            if matches!(character, '\n' | '\r' | '\u{2028}' | '\u{2029}') {
+                return Some(position + 2 + offset + character.len_utf8());
+            }
+        }
+    }
+    None
+}
+
+fn after_jump_statement(tokens: &[Token]) -> bool {
+    let Some(previous) = previous_code_index(tokens, tokens.len()) else {
+        return false;
+    };
+    if !tokens[previous + 1..]
+        .iter()
+        .any(|token| token.is_newline() || token.newline_count() > 0)
+    {
+        return false;
+    }
+    if matches!(tokens[previous].text.as_str(), "break" | "continue") {
+        return jump_receiver_allowed(tokens, previous);
+    }
+
+    let mut label_start = previous;
+    while label_start > 0 {
+        let prior = label_start - 1;
+        if !tokens[prior].is_code() || tokens[prior].text.trim().is_empty() {
+            break;
+        }
+        label_start = prior;
+    }
+    let Some(jump) = previous_code_index(tokens, label_start) else {
+        return false;
+    };
+    if !matches!(tokens[jump].text.as_str(), "break" | "continue")
+        || tokens[jump + 1..label_start]
+            .iter()
+            .any(|token| token.is_newline() || token.newline_count() > 0)
+    {
+        return false;
+    }
+    let mut label = String::new();
+    for token in &tokens[label_start..=previous] {
+        if !token.is_code() {
+            return false;
+        }
+        label.push_str(&token.text);
+    }
+    valid_jump_label(&label) && jump_receiver_allowed(tokens, jump)
+}
+
+fn jump_receiver_allowed(tokens: &[Token], jump: usize) -> bool {
+    let Some(receiver) = previous_code_index(tokens, jump) else {
+        return true;
+    };
+    let text = &tokens[receiver].text;
+    !text.ends_with('.') && !text.ends_with('#')
+}
+
+fn valid_jump_label(label: &str) -> bool {
+    let mut characters = label.chars().peekable();
+    while let Some(character) = characters.next() {
+        if character == '\\' {
+            if characters.next() != Some('u') {
+                return false;
+            }
+            if characters.peek() == Some(&'{') {
+                characters.next();
+                let mut digits = 0;
+                let mut closed = false;
+                while let Some(&next) = characters.peek() {
+                    if next == '}' {
+                        characters.next();
+                        closed = true;
+                        break;
+                    }
+                    if !next.is_ascii_hexdigit() {
+                        return false;
+                    }
+                    digits += 1;
+                    characters.next();
+                }
+                if digits == 0 || !closed {
+                    return false;
+                }
+            } else {
+                for _ in 0..4 {
+                    if !characters
+                        .next()
+                        .is_some_and(|character| character.is_ascii_hexdigit())
+                    {
+                        return false;
+                    }
+                }
+            }
+        } else if character.is_ascii()
+            && !(character.is_alphanumeric() || matches!(character, '_' | '$'))
+        {
+            return false;
+        }
+    }
+    true
 }
 
 fn regex_allowed(tokens: &[Token], jsx: bool) -> bool {
