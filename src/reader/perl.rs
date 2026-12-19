@@ -16,7 +16,7 @@ pub static SPEC: ReaderSpec = ReaderSpec {
 
 struct PendingFunction {
     name: String,
-    body_open: usize,
+    body_open: Option<usize>,
     start_line: i64,
 }
 
@@ -36,12 +36,15 @@ pub fn analyze(
 
         let processed = context.process_token(token);
         let actual_line = context.current_line;
-        if pending.as_ref().is_some_and(|function| function.body_open == index) {
+        if pending
+            .as_ref()
+            .is_some_and(|function| function.body_open == Some(index))
+        {
             let function = pending.take().expect("pending Perl function");
             context.current_line = function.start_line;
             context.start_function(&function.name);
             context.current_line = actual_line;
-            awaiting_body = Some(function.body_open);
+            awaiting_body = function.body_open;
         }
 
         if let Some(processed) = processed {
@@ -54,7 +57,16 @@ pub fn analyze(
                     }
                 }
                 "}" => context.pop_nesting(),
-                ";" => pending = None,
+                ";" => {
+                    if let Some(function) = pending.take() {
+                        if function.body_open.is_none() {
+                            context.current_line = function.start_line;
+                            context.start_function(&function.name);
+                            context.current_line = actual_line;
+                            context.pop_nesting();
+                        }
+                    }
+                }
                 _ => {}
             }
         }
@@ -77,12 +89,14 @@ fn perl_function(tokens: &[Token], keyword: usize, start_line: i64) -> Option<Pe
         index = next_code(tokens, index + 1)?;
         index = next_code(tokens, index + 1)?;
     }
-    if tokens[index].text != "{" {
-        return None;
-    }
+    let body_open = match tokens[index].text.as_str() {
+        "{" => Some(index),
+        ";" => None,
+        _ => return None,
+    };
     Some(PendingFunction {
         name,
-        body_open: index,
+        body_open,
         start_line,
     })
 }
