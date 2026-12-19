@@ -829,6 +829,48 @@ fn main() {
     assert_eq!(method.long_name, "add:( int ) b:( int )");
     assert_eq!((method.start_line, method.end_line), (7, 10));
 
+    for (filename, source, main_tokens) in [
+        (
+            "literal.erl",
+            "add(A, B) -> 1.\nmain() -> 2.\n",
+            7,
+        ),
+        (
+            "sample.erl",
+            "add(A, B) -> A + B.\nmain() -> add(1, 2).\n",
+            6,
+        ),
+    ] {
+        let file = analyze_source_code(filename, source).expect("Erlang analysis should succeed");
+        assert_eq!(file.function_list.len(), 2);
+        let add = file
+            .function_list
+            .iter()
+            .find(|function| function.name == "add")
+            .expect("Erlang add function");
+        assert_eq!(
+            (
+                add.nloc,
+                add.cyclomatic_complexity,
+                add.token_count,
+                add.parameter_count(),
+                add.length(),
+            ),
+            (1, 1, 10, 2, 1)
+        );
+        assert_eq!(add.long_name, "add( A , B )");
+        let main = file
+            .function_list
+            .iter()
+            .find(|function| function.name == "main")
+            .expect("Erlang main function");
+        assert_eq!(
+            (main.nloc, main.cyclomatic_complexity, main.token_count, main.parameter_count()),
+            (1, 1, main_tokens, 0)
+        );
+        assert_eq!(main.long_name, "main( )");
+    }
+
     let c_like_source = concat!(
         "class Greeter {\n",
         "  int add(int a, int b) {\n",
