@@ -122,6 +122,7 @@ pub struct TokenizeOptions {
     pub javascript_numbers: bool,
     pub c_family: bool,
     pub cpp_raw_strings: bool,
+    pub ruby_regex: bool,
 }
 
 impl Default for TokenizeOptions {
@@ -140,6 +141,7 @@ impl Default for TokenizeOptions {
             javascript_numbers: false,
             c_family: false,
             cpp_raw_strings: false,
+            ruby_regex: false,
         }
     }
 }
@@ -344,8 +346,422 @@ pub fn tokenize_script(source: &str) -> Vec<Token> {
             javascript_numbers: false,
             c_family: false,
             cpp_raw_strings: false,
+            ruby_regex: false,
         },
     )
+}
+
+pub fn tokenize_ruby(source: &str) -> Vec<Token> {
+    let tokens = tokenize_with_options(
+        source,
+        TokenizeOptions {
+            c_comments: false,
+            hash_comments: true,
+            macros: false,
+            backtick_strings: false,
+            regex_literals: true,
+            ruby_regex: true,
+            ..TokenizeOptions::default()
+        },
+    );
+    merge_ruby_symbols(split_ruby_interpolations(tokens))
+}
+
+fn split_ruby_interpolations(tokens: Vec<Token>) -> Vec<Token> {
+    let mut result = Vec::with_capacity(tokens.len());
+    for token in tokens {
+        if token.kind == TokenKind::Code && token.text.starts_with('"') {
+            if let Some(split) = split_ruby_string(&token) {
+                result.extend(split);
+                continue;
+            }
+        }
+        result.push(token);
+    }
+    result
+}
+
+fn split_ruby_string(token: &Token) -> Option<Vec<Token>> {
+    let text = token.text.as_str();
+    let marker = ruby_interpolation_marker(text, 0)?;
+    let mut result = Vec::new();
+    let mut segment_start = 0;
+    let mut synthetic_quote = false;
+    let mut position = marker;
+    loop {
+        let mut prefix = if synthetic_quote {
+            format!("\"{}", &text[segment_start..position])
+        } else {
+            text[segment_start..position].to_owned()
+        };
+        prefix.push('"');
+        let mut string_token = Token::new(prefix);
+        string_token.space_before = token.space_before && segment_start == 0;
+        result.push(string_token);
+        result.push(Token::new("${"));
+        let expression_start = position + 2;
+        let expression_end = ruby_interpolation_end(text, expression_start)?;
+        result.extend(tokenize_ruby(&text[expression_start..expression_end]));
+        result.push(Token::new("}"));
+        segment_start = expression_end + 1;
+        synthetic_quote = true;
+        let Some(next) = ruby_interpolation_marker(text, segment_start) else {
+            let suffix = if synthetic_quote {
+                format!("\"{}", &text[segment_start..])
+            } else {
+                text[segment_start..].to_owned()
+            };
+            let mut suffix_token = Token::new(suffix);
+            suffix_token.space_before = false;
+            result.push(suffix_token);
+            return Some(result);
+        };
+        position = next;
+    }
+}
+
+fn ruby_interpolation_marker(source: &str, start: usize) -> Option<usize> {
+    let mut backslashes = 0_usize;
+    for (relative, character) in source[start..].char_indices() {
+        let index = start + relative;
+        if character == '#' && source[index + 1..].starts_with('{') && backslashes % 2 == 0 {
+            return Some(index);
+        }
+        if character == '\\' {
+            backslashes += 1;
+        } else {
+            backslashes = 0;
+        }
+    }
+    None
+}
+
+fn ruby_interpolation_end(source: &str, start: usize) -> Option<usize> {
+    let mut depth = 1_usize;
+    let mut position = start;
+    let mut quote = None;
+    while position < source.len() {
+        let rest = &source[position..];
+        let character = rest.chars().next().expect("nonempty remainder");
+        if character == '\\' {
+            position += character.len_utf8();
+            if let Some(next) = source[position..].chars().next() {
+                position += next.len_utf8();
+            }
+            continue;
+        }
+        if let Some(delimiter) = quote {
+            if character == delimiter {
+                quote = None;
+            }
+            position += character.len_utf8();
+            continue;
+        }
+        match character {
+            '"' | '\'' => quote = Some(character),
+            '{' => depth += 1,
+            '}' => {
+                depth -= 1;
+                if depth == 0 {
+                    return Some(position);
+                }
+            }
+            _ => {}
+        }
+        position += character.len_utf8();
+    }
+    None
+}
+
+fn merge_ruby_symbols(tokens: Vec<Token>) -> Vec<Token> {
+    let mut result: Vec<Token> = Vec::with_capacity(tokens.len());
+    let mut tokens = tokens.into_iter().peekable();
+    while let Some(token) = tokens.next() {
+        if token.text == ":" {
+            if let Some(next) = tokens.peek() {
+                if next.is_code()
+                    && !next.space_before
+                    && next.text.chars().next().is_some_and(is_identifier_start)
+                    && !next.text.starts_with('$')
+                {
+                    let mut symbol = token;
+                    symbol.text.push_str(&tokens.next().expect("peeked symbol").text);
+                    result.push(symbol);
+                    continue;
+                }
+            }
+        }
+        result.push(token);
+    }
+    result
+}
+
+struct RubyHeredocHeader<'a> {
+    label: &'a str,
+    indent: bool,
+    end: usize,
+}
+
+fn ruby_append_regex(source: &str) -> bool {
+    source.match_indices("<<").any(|(index, _)| {
+        let mut horizontal = 0;
+        for character in source[index + 2..].chars() {
+            if matches!(character, '\r' | '\n') || !character.is_whitespace() {
+                break;
+            }
+            horizontal += character.len_utf8();
+        }
+        source[index + 2 + horizontal..].starts_with('/')
+    })
+}
+
+fn ruby_heredoc_header(source: &str, start: usize) -> Option<RubyHeredocHeader<'_>> {
+    if !source[start..].starts_with("<<") {
+        return None;
+    }
+    let mut position = start + 2;
+    let indent = matches!(source[position..].chars().next(), Some('-' | '~'));
+    if indent {
+        position += 1;
+    }
+    let quote = source[position..]
+        .chars()
+        .next()
+        .filter(|character| matches!(character, '\'' | '"' | '`'));
+    if let Some(quote) = quote {
+        position += quote.len_utf8();
+    }
+    let label_start = position;
+    let first = source[position..].chars().next()?;
+    if !first.is_ascii_alphabetic() && first != '_' {
+        return None;
+    }
+    position += first.len_utf8();
+    while let Some(character) = source[position..].chars().next() {
+        if !character.is_ascii_alphanumeric() && character != '_' {
+            break;
+        }
+        position += character.len_utf8();
+    }
+    if let Some(quote) = quote {
+        if !source[position..].starts_with(quote) {
+            return None;
+        }
+        position += quote.len_utf8();
+    }
+    Some(RubyHeredocHeader {
+        label: &source[label_start..position - quote.map_or(0, char::len_utf8)],
+        indent,
+        end: position,
+    })
+}
+
+fn ruby_heredoc_range(
+    source: &str,
+    header: &RubyHeredocHeader<'_>,
+    previous_end: usize,
+) -> Option<(usize, usize)> {
+    let newline = source[header.end..].find('\n')? + header.end;
+    let body_start = newline + 1;
+    let search_start = body_start.max(previous_end);
+    let mut line_start = search_start;
+    if line_start > 0 && !source[..line_start].ends_with('\n') {
+        line_start = source[line_start..]
+            .find('\n')
+            .map(|relative| line_start + relative + 1)
+            .unwrap_or(source.len());
+    }
+    while line_start < source.len() {
+        let line_end = source[line_start..]
+            .find('\n')
+            .map(|relative| line_start + relative)
+            .unwrap_or(source.len());
+        let line = source[line_start..line_end].strip_suffix('\r').unwrap_or(
+            &source[line_start..line_end],
+        );
+        let matches = if header.indent {
+            line.trim_start_matches([' ', '\t']) == header.label
+        } else {
+            line == header.label
+        };
+        if matches {
+            return Some((body_start, line_end));
+        }
+        if line_end == source.len() {
+            break;
+        }
+        line_start = line_end + 1;
+    }
+    None
+}
+
+fn ruby_append_literal_end(source: &str, start: usize) -> Option<usize> {
+    if !source[start..].starts_with("<<") {
+        return None;
+    }
+    let mut position = start + 2;
+    for character in source[position..].chars() {
+        if matches!(character, '\r' | '\n') || !character.is_whitespace() {
+            break;
+        }
+        position += character.len_utf8();
+    }
+    if !source[position..].starts_with('/') {
+        return None;
+    }
+    let end = regex_end(&source[position..])?;
+    let literal = &source[position..position + end];
+    if literal.contains("#{") && literal.matches('{').count() != literal.matches('}').count() {
+        return None;
+    }
+    Some(position + end)
+}
+
+fn ruby_quoted_end(source: &str, start: usize) -> usize {
+    let quote = source[start..].chars().next().expect("quoted start");
+    let mut position = start + quote.len_utf8();
+    while position < source.len() {
+        let character = source[position..].chars().next().expect("nonempty remainder");
+        if character == '\\' {
+            position += character.len_utf8();
+            if let Some(next) = source[position..].chars().next() {
+                position += next.len_utf8();
+            }
+            continue;
+        }
+        position += character.len_utf8();
+        if character == quote {
+            break;
+        }
+    }
+    position
+}
+
+fn ruby_heredoc_ranges(source: &str) -> Vec<(usize, usize)> {
+    let mut ranges = Vec::new();
+    let mut position = 0;
+    let mut heredoc_start = 0;
+    let mut heredoc_end = 0;
+    let mut can_regex = true;
+    let mut expect_property = false;
+    while position < source.len() {
+        let rest = &source[position..];
+        let character = rest.chars().next().expect("nonempty remainder");
+        let in_heredoc = position >= heredoc_start && position < heredoc_end;
+        if character.is_whitespace() {
+            position += character.len_utf8();
+            continue;
+        }
+        if character == '#' {
+            position += rest.find(['\r', '\n']).unwrap_or(rest.len());
+            continue;
+        }
+        if !in_heredoc && character == '<' && !expect_property {
+            if let Some(header) = ruby_heredoc_header(source, position) {
+                if let Some((start, end)) = ruby_heredoc_range(source, &header, heredoc_end) {
+                    heredoc_start = start;
+                    heredoc_end = end;
+                    ranges.push((start, end));
+                }
+            } else if let Some(end) = ruby_append_literal_end(source, position) {
+                position = end;
+                can_regex = false;
+                expect_property = false;
+                continue;
+            }
+        }
+        if character == ':' && rest.starts_with("::") {
+            position += 2;
+            can_regex = false;
+            expect_property = true;
+            continue;
+        }
+        if character == '\\' && expect_property && rest[1..].starts_with(['\r', '\n']) {
+            position += 1;
+            continue;
+        }
+        if character == '/' && can_regex {
+            if let Some(end) = regex_end(rest) {
+                position += end;
+                can_regex = false;
+                expect_property = false;
+                continue;
+            }
+        }
+        if matches!(character, '\'' | '"') {
+            position = ruby_quoted_end(source, position);
+            can_regex = false;
+            expect_property = false;
+            continue;
+        }
+        if character.is_alphabetic() || matches!(character, '_' | '$') {
+            let end = rest
+                .char_indices()
+                .find_map(|(index, next)| {
+                    (!(next.is_alphanumeric() || matches!(next, '_' | '$'))).then_some(index)
+                })
+                .unwrap_or(rest.len());
+            let word = &rest[..end];
+            if expect_property {
+                can_regex = false;
+                expect_property = false;
+            } else {
+                can_regex = matches!(
+                    word,
+                    "return" | "typeof" | "instanceof" | "in" | "new" | "delete"
+                        | "void" | "throw" | "case" | "do" | "else" | "yield" | "if"
+                        | "unless" | "elsif" | "when" | "while" | "until" | "and" | "or"
+                        | "not" | "then" | "next" | "break"
+                );
+            }
+            position += end;
+            continue;
+        }
+        if character.is_ascii_digit() {
+            position += character.len_utf8();
+            while let Some(next) = source[position..].chars().next() {
+                if !next.is_alphanumeric() && !matches!(next, '.' | '_') {
+                    break;
+                }
+                position += next.len_utf8();
+            }
+            can_regex = false;
+            expect_property = false;
+            continue;
+        }
+        match character {
+            '(' | '[' | '{' | '=' | ',' | '?' | ':' | '!' | '&' | '|' | ';' => {
+                can_regex = true;
+                expect_property = false;
+            }
+            ')' | ']' | '}' => {
+                can_regex = false;
+                expect_property = false;
+            }
+            '.' => {
+                can_regex = false;
+                expect_property = true;
+            }
+            '@' => {
+                while source[position..].starts_with('@') {
+                    position += 1;
+                }
+                can_regex = false;
+                expect_property = true;
+                continue;
+            }
+            '+' | '-' | '*' | '%' | '~' | '^' => {
+                can_regex = true;
+                expect_property = false;
+            }
+            _ => {
+                can_regex = false;
+                expect_property = false;
+            }
+        }
+        position += character.len_utf8();
+    }
+    ranges
 }
 
 pub fn tokenize_rust(source: &str) -> Vec<Token> {
@@ -386,6 +802,11 @@ pub fn tokenize_with_options(source: &str, options: TokenizeOptions) -> Vec<Toke
     let mut tokens = Vec::new();
     let mut position = 0;
     let regex_jump_scan = options.regex_literals && !options.jsx_regex && has_operator_slash(source);
+    let ruby_heredoc_ranges = if options.ruby_regex && ruby_append_regex(source) {
+        ruby_heredoc_ranges(source)
+    } else {
+        Vec::new()
+    };
     while position < source.len() {
         let rest = &source[position..];
         let character = rest.chars().next().expect("nonempty remainder");
@@ -461,8 +882,12 @@ pub fn tokenize_with_options(source: &str, options: TokenizeOptions) -> Vec<Toke
         }
 
         if options.regex_literals && character == '/' {
-            let allowed = regex_allowed(&tokens, options.jsx_regex)
-                || (regex_jump_scan && after_jump_statement(&tokens));
+            let in_ruby_heredoc = ruby_heredoc_ranges
+                .iter()
+                .any(|(start, end)| position >= *start && position < *end);
+            let allowed = !in_ruby_heredoc
+                && (regex_allowed(&tokens, options.jsx_regex, options.ruby_regex)
+                    || (regex_jump_scan && after_jump_statement(&tokens)));
             if allowed {
                 if let Some(end) = regex_end(rest) {
                     tokens.push(Token::with_kind(&rest[..end], TokenKind::Regex));
@@ -729,7 +1154,7 @@ fn valid_jump_label(label: &str) -> bool {
     true
 }
 
-fn regex_allowed(tokens: &[Token], jsx: bool) -> bool {
+fn regex_allowed(tokens: &[Token], jsx: bool, ruby: bool) -> bool {
     let Some((previous_index, previous)) = tokens
         .iter()
         .enumerate()
@@ -774,6 +1199,16 @@ fn regex_allowed(tokens: &[Token], jsx: bool) -> bool {
         return false;
     }
     if text.chars().next().is_some_and(is_identifier_start) {
+        if ruby
+            && matches!(
+                text,
+                "if" | "unless" | "while" | "until" | "for" | "case" | "when"
+                    | "and" | "or" | "not" | "then" | "else" | "elsif" | "do"
+                    | "begin" | "ensure" | "in"
+            )
+        {
+            return true;
+        }
         if text == "in" {
             return true;
         }

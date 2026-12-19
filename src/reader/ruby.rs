@@ -1,7 +1,7 @@
 use super::common::{is_code, matching_delimiter, next_code};
 use crate::analysis::AnalysisContext;
 use crate::reader::ReaderSpec;
-use crate::token::{tokenize_script, Token};
+use crate::token::{tokenize_ruby, Token};
 
 pub static SPEC: ReaderSpec = ReaderSpec {
     extensions: &["rb"],
@@ -10,7 +10,7 @@ pub static SPEC: ReaderSpec = ReaderSpec {
         "if", "unless", "elsif", "elseif", "elif", "while", "until", "for", "case", "when",
         "&&", "||", "and", "or", "rescue",
     ],
-    tokenize: tokenize_script,
+    tokenize: tokenize_ruby,
     analyze,
 };
 
@@ -60,7 +60,7 @@ pub fn analyze(
                 }
                 "do" => context.add_bare_nesting(),
                 "end" | "}" => context.pop_nesting(),
-                "{" => context.add_bare_nesting(),
+                "{" | "${" => context.add_bare_nesting(),
                 _ => {}
             }
         }
