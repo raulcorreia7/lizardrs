@@ -399,6 +399,89 @@ fn main() {
         assert_eq!(main.long_name, main_long);
     }
 
+    let ruby = analyze_source_code(
+        "sample.rb",
+        concat!(
+            "def add(a, b)\n",
+            "  if a > b && b\n",
+            "    return a\n",
+            "  end\n",
+            "  return b\n",
+            "end\n",
+            "\n",
+            "def main\n",
+            "  return add(1, 2)\n",
+            "end\n",
+        ),
+    )
+    .expect("Ruby analysis should succeed");
+    assert_eq!(ruby.function_list.len(), 2);
+    let add = ruby
+        .function_list
+        .iter()
+        .find(|function| function.name == "add")
+        .expect("Ruby add function");
+    assert_eq!(
+        (
+            add.nloc,
+            add.cyclomatic_complexity,
+            add.token_count,
+            add.parameter_count(),
+            add.length(),
+        ),
+        (6, 3, 18, 2, 6)
+    );
+    assert_eq!(add.long_name, "add a , b )");
+    let main = ruby
+        .function_list
+        .iter()
+        .find(|function| function.name == "main")
+        .expect("Ruby main function");
+    assert_eq!(
+        (main.nloc, main.cyclomatic_complexity, main.token_count, main.parameter_count()),
+        (3, 1, 9, 0)
+    );
+    assert_eq!((main.start_line, main.end_line), (8, 10));
+    assert_eq!(main.long_name, "main");
+
+    let empty_ruby = analyze_source_code("empty.rb", "def main()\nend\n")
+        .expect("empty Ruby method analysis should succeed");
+    assert_eq!(empty_ruby.function_list.len(), 1);
+    let empty_main = &empty_ruby.function_list[0];
+    assert_eq!(
+        (empty_main.nloc, empty_main.token_count, empty_main.parameter_count()),
+        (2, 4, 0)
+    );
+    assert_eq!(empty_main.long_name, "main )");
+
+    let modifier_ruby = analyze_source_code(
+        "modifier.rb",
+        concat!(
+            "def choose(a)\n",
+            "  return a if a\n",
+            "end\n",
+            "\n",
+            "def main\n",
+            "  1\n",
+            "end\n",
+        ),
+    )
+    .expect("modifier Ruby analysis should succeed");
+    assert_eq!(modifier_ruby.function_list.len(), 2);
+    let choose = modifier_ruby
+        .function_list
+        .iter()
+        .find(|function| function.name == "choose")
+        .expect("modifier Ruby function");
+    assert_eq!(
+        (choose.nloc, choose.cyclomatic_complexity, choose.token_count),
+        (3, 2, 9)
+    );
+    assert!(modifier_ruby
+        .function_list
+        .iter()
+        .any(|function| function.name == "main"));
+
     let c_like_source = concat!(
         "class Greeter {\n",
         "  int add(int a, int b) {\n",

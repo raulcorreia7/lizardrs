@@ -46,6 +46,7 @@ pub static READERS: &[&ReaderSpec] = &[
     &kotlin::SPEC,
     &dart::SPEC,
     &php::SPEC,
+    &ruby::SPEC,
 ];
 
 pub fn reader_for_filename(filename: &str) -> Option<&'static ReaderSpec> {
@@ -69,3 +70,4 @@ pub mod swift;
 pub mod kotlin;
 pub mod dart;
 pub mod php;
+pub mod ruby;

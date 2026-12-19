@@ -1,0 +1,99 @@
+use super::common::{is_code, matching_delimiter, next_code};
+use crate::analysis::AnalysisContext;
+use crate::reader::ReaderSpec;
+use crate::token::{tokenize_script, Token};
+
+pub static SPEC: ReaderSpec = ReaderSpec {
+    extensions: &["rb"],
+    language_names: &["ruby"],
+    conditions: &[
+        "if", "unless", "elsif", "elseif", "elif", "while", "until", "for", "case", "when",
+        "&&", "||", "and", "or", "rescue",
+    ],
+    tokenize: tokenize_script,
+    analyze,
+};
+
+struct PendingMethod {
+    name: String,
+    name_index: usize,
+    parameters: Vec<String>,
+    has_parentheses: bool,
+    start_line: i64,
+}
+
+pub fn analyze(
+    _filename: &str,
+    tokens: Vec<Token>,
+    context: &mut AnalysisContext,
+) -> Result<(), String> {
+    let mut pending: Option<PendingMethod> = None;
+
+    for index in 0..tokens.len() {
+        let token = tokens[index].clone();
+        if token.text == "def" {
+            pending = ruby_method(&tokens, index, context.current_line);
+        }
+
+        let starts_line = context.newline;
+        let processed = context.process_token(token);
+        let actual_line = context.current_line;
+        if pending.as_ref().is_some_and(|method| method.name_index == index) {
+            let method = pending.take().expect("pending Ruby method");
+            context.current_line = method.start_line;
+            context.start_function(&method.name);
+            context.current_line = actual_line;
+            if method.has_parentheses {
+                for parameter in method.parameters {
+                    context.parameter(&parameter, None);
+                }
+                context.add_to_long_name(" )");
+            }
+        }
+
+        if let Some(processed) = processed {
+            match processed.text.as_str() {
+                "if" | "unless" | "while" | "until" | "for" | "case" | "begin" => {
+                    if starts_line {
+                        context.add_bare_nesting();
+                    }
+                }
+                "do" => context.add_bare_nesting(),
+                "end" | "}" => context.pop_nesting(),
+                "{" => context.add_bare_nesting(),
+                _ => {}
+            }
+        }
+    }
+    Ok(())
+}
+
+fn ruby_method(tokens: &[Token], keyword: usize, start_line: i64) -> Option<PendingMethod> {
+    let name_index = next_code(tokens, keyword + 1)?;
+    if !is_code(&tokens[name_index]) {
+        return None;
+    }
+    let name = tokens[name_index].text.clone();
+    let after_name = next_code(tokens, name_index + 1);
+    let (parameters, has_parentheses) = if after_name.is_some_and(|index| tokens[index].text == "(") {
+        let open = after_name.expect("Ruby parameter open");
+        let close = matching_delimiter(tokens, open, "(", ")")?;
+        (
+            tokens[open + 1..close]
+                .iter()
+                .filter(|token| is_code(token))
+                .map(|token| token.text.clone())
+                .collect(),
+            true,
+        )
+    } else {
+        (Vec::new(), false)
+    };
+    Some(PendingMethod {
+        name,
+        name_index,
+        parameters,
+        has_parentheses,
+        start_line,
+    })
+}
