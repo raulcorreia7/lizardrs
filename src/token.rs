@@ -682,11 +682,22 @@ fn mark_token_spacing(source: &str, tokens: &mut [Token], javascript: bool) {
             continue;
         };
         let start = position + relative;
-        token.space_before = source[..start]
+        let space_before = source[..start]
             .chars()
             .next_back()
             .is_some_and(char::is_whitespace);
         position = start + token.text.len();
+        let member_key = javascript
+            && matches!(
+                token.text.as_str(),
+                "if" | "elseif" | "for" | "while" | "switch" | "catch" | "case"
+                    | "else" | "do" | "try" | "finally" | "break" | "continue" | "with" | "new"
+            )
+            && source[position..].trim_start().starts_with(':');
+        if member_key {
+            *token = Token::member(token.text.clone());
+        }
+        token.space_before = space_before;
     }
     if !javascript {
         return;
