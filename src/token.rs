@@ -152,15 +152,16 @@ pub fn tokenize_javascript(source: &str) -> Vec<Token> {
         plain_templates: !source.contains("${"),
         ..TokenizeOptions::default()
     };
-    if source.contains('`') && source.contains("${") {
+    let tokens = if source.contains('`') && source.contains("${") {
         crate::template::tokenize_javascript(source, options)
     } else {
         tokenize_with_options(source, options)
-    }
+    };
+    split_nullish_assignments(tokens)
 }
 
 pub fn tokenize_tsx(source: &str) -> Vec<Token> {
-    tokenize_with_options(
+    let tokens = tokenize_with_options(
         source,
         TokenizeOptions {
             regex_literals: true,
@@ -168,7 +169,24 @@ pub fn tokenize_tsx(source: &str) -> Vec<Token> {
             jsx_regex: true,
             ..TokenizeOptions::default()
         },
-    )
+    );
+    split_nullish_assignments(tokens)
+}
+
+fn split_nullish_assignments(tokens: Vec<Token>) -> Vec<Token> {
+    let mut result = Vec::with_capacity(tokens.len());
+    for token in tokens {
+        if token.text == "??=" {
+            let mut coalesce = token;
+            coalesce.text = "??".to_owned();
+            let assign = Token::new("=");
+            result.push(coalesce);
+            result.push(assign);
+        } else {
+            result.push(token);
+        }
+    }
+    result
 }
 
 pub fn tokenize_script(source: &str) -> Vec<Token> {
