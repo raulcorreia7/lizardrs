@@ -15,6 +15,8 @@ MODE=callgrind CORPUS="$PWD/src" benches/profile.sh
 
 The scripts use the existing sibling checkouts `../lizard` and `../crispy-doom`; they do not add submodules. Set `BLAZE`, `HYPERFINE`, `OUT`, or the shown environment variables to override defaults.
 
+Building and running are separate phases: each script builds once with BLAZE, then executes the resulting binary directly. Benchmark loops do not invoke `blaze run`, so compilation and launcher startup are excluded from the reported measurements.
+
 ## Measurements
 
 The checked-in results were produced with BLAZE debug builds, three measured iterations, and one warmup. They are a baseline, not a release-performance claim.

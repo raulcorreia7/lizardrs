@@ -14,7 +14,7 @@ mkdir -p "$OUT"
 run_corpus() {
   label=$1
   shift
-  "$BLAZE" run --bin lizardrs-bench -- \
+  target/debug/lizardrs-bench \
     --label "$label" \
     --iterations "$ITERATIONS" \
     --warmup "$WARMUP" \
