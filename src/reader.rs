@@ -55,6 +55,7 @@ pub static READERS: &[&ReaderSpec] = &[
     &solidity::SPEC,
     &gdscript::SPEC,
     &ttcn::SPEC,
+    &objc::SPEC,
 ];
 
 pub fn reader_for_filename(filename: &str) -> Option<&'static ReaderSpec> {
@@ -87,3 +88,4 @@ pub mod groovy;
 pub mod solidity;
 pub mod gdscript;
 pub mod ttcn;
+pub mod objc;

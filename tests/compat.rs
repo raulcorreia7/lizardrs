@@ -777,6 +777,58 @@ fn main() {
     );
     assert_eq!(add.long_name, "add( integer a , integer b)");
 
+    let objc = analyze_source_code(
+        "sample.m",
+        concat!(
+            "int add(int a, int b) {\n",
+            "  if (a > b && b) { return a; }\n",
+            "  return b;\n",
+            "}\n",
+            "\n",
+            "@implementation Math\n",
+            "- (int)add:(int)a b:(int)b {\n",
+            "  if (a > b && b) { return a; }\n",
+            "  return b;\n",
+            "}\n",
+            "@end\n",
+        ),
+    )
+    .expect("Objective-C analysis should succeed");
+    assert_eq!(objc.function_list.len(), 2);
+    let c_add = objc
+        .function_list
+        .iter()
+        .find(|function| function.name == "add")
+        .expect("Objective-C C function");
+    assert_eq!(
+        (
+            c_add.nloc,
+            c_add.cyclomatic_complexity,
+            c_add.token_count,
+            c_add.parameter_count(),
+            c_add.length(),
+        ),
+        (4, 3, 26, 2, 4)
+    );
+    assert_eq!(c_add.long_name, "add( int a , int b)");
+    let method = objc
+        .function_list
+        .iter()
+        .find(|function| function.name == "add: b:")
+        .expect("Objective-C selector method");
+    assert_eq!(
+        (
+            method.nloc,
+            method.cyclomatic_complexity,
+            method.token_count,
+            method.parameter_count(),
+            method.length(),
+        ),
+        (4, 3, 30, 0, 4)
+    );
+    assert_eq!(method.long_name, "add:( int ) b:( int )");
+    assert_eq!((method.start_line, method.end_line), (7, 10));
+
     let c_like_source = concat!(
         "class Greeter {\n",
         "  int add(int a, int b) {\n",
