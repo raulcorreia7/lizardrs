@@ -173,6 +173,11 @@ impl<'a> CognitiveCounter<'a> {
     fn run(mut self, tokens: &[SourceToken]) -> i64 {
         for index in 0..tokens.len() {
             let token = &tokens[index];
+            if token.formal_end {
+                self.frames.clear();
+                self.logical.clear();
+                continue;
+            }
             let text = token.text.as_str();
             if !self.body_started {
                 if text == "{" {

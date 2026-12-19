@@ -40,6 +40,7 @@ struct ParameterList {
 struct PendingFunction {
     name: String,
     open: usize,
+    parameters_end: usize,
     body_open: usize,
     parameters: ParameterList,
     start_line: i64,
@@ -48,12 +49,20 @@ struct PendingFunction {
 struct PendingArrow {
     name: String,
     open: usize,
+    parameters_end: usize,
     arrow: usize,
     body: ArrowBody,
     parameters: ParameterList,
     start_line: i64,
     branch: bool,
     property: bool,
+}
+
+struct FormalEnd {
+    close: usize,
+    name: String,
+    start_line: i64,
+    depth: usize,
 }
 
 struct PendingSingleArrow {
@@ -92,6 +101,7 @@ pub fn analyze(
     let mut awaiting_body: Option<usize> = None;
     let mut expression_arrow: Option<ExpressionArrow> = None;
     let mut expression_arrow_stack = Vec::new();
+    let mut formal_ends = Vec::new();
     let mut type_only_end = None;
     let mut brace_dispositions = Vec::new();
     let mut function_keyword_line = 1_i64;
@@ -235,6 +245,7 @@ pub fn analyze(
 
         let processed = context.process_token(token);
         let actual_line = context.current_line;
+        mark_formal_end(&mut formal_ends, context, index);
 
         if pending_function
             .as_ref()
@@ -245,6 +256,13 @@ pub fn analyze(
             context.current_line = declaration.start_line;
             context.start_function_unqualified(&declaration.name);
             context.current_line = actual_line;
+            track_formal_end(
+                &mut formal_ends,
+                &context,
+                &declaration.name,
+                declaration.start_line,
+                declaration.parameters_end,
+            );
             apply_parameters(context, declaration.parameters);
             awaiting_body = Some(declaration.body_open);
         } else if pending_arrow
@@ -258,6 +276,13 @@ pub fn analyze(
             context.current_line = declaration.start_line;
             context.start_function_unqualified(&declaration.name);
             context.current_line = actual_line;
+            track_formal_end(
+                &mut formal_ends,
+                &context,
+                &declaration.name,
+                declaration.start_line,
+                declaration.parameters_end,
+            );
             apply_parameters(context, declaration.parameters);
             match declaration.body {
                 ArrowBody::Block(body_open) => awaiting_body = Some(body_open),
@@ -291,11 +316,14 @@ pub fn analyze(
             context.current_line = declaration.start_line;
             context.start_function_unqualified(&declaration.name);
             context.current_line = actual_line;
-            apply_anonymous_parameters(
-                context,
-                declaration.parameters,
-                declaration.property,
+            track_formal_end(
+                &mut formal_ends,
+                &context,
+                &declaration.name,
+                declaration.start_line,
+                declaration.parameters_end,
             );
+            apply_parameters(context, declaration.parameters);
             match declaration.body {
                 ArrowBody::Block(body_open) => awaiting_body = Some(body_open),
                 ArrowBody::Expression => {
@@ -777,6 +805,47 @@ fn open_group_depth(tokens: &[Token], end: usize) -> usize {
     groups.len()
 }
 
+fn track_formal_end(
+    formal_ends: &mut Vec<FormalEnd>,
+    context: &AnalysisContext,
+    name: &str,
+    start_line: i64,
+    close: usize,
+) {
+    formal_ends.push(FormalEnd {
+        close,
+        name: name.to_owned(),
+        start_line,
+        depth: context.stacked_functions.len(),
+    });
+}
+
+fn mark_formal_end(
+    formal_ends: &mut Vec<FormalEnd>,
+    context: &mut AnalysisContext,
+    index: usize,
+) {
+    let depth = context.stacked_functions.len();
+    let current_name = context.current_function.name.as_str();
+    let current_line = context.current_function.start_line;
+    formal_ends.retain(|end| {
+        end.depth < depth
+            || (end.depth == depth
+                && end.name.as_str() == current_name
+                && end.start_line == current_line)
+    });
+    let Some(position) = formal_ends.iter().position(|end| {
+        end.close == index
+            && end.depth == depth
+            && end.name.as_str() == current_name
+            && end.start_line == current_line
+    }) else {
+        return;
+    };
+    context.mark_formal_end();
+    formal_ends.remove(position);
+}
+
 fn start_expression_arrow(
     current: &mut Option<ExpressionArrow>,
     stack: &mut Vec<ExpressionArrow>,
@@ -1004,6 +1073,7 @@ fn anonymous_arrow_declaration(
     Some(PendingArrow {
         name: "(anonymous)".to_owned(),
         open,
+        parameters_end: close,
         arrow,
         body: if tokens[body].text == "{" {
             ArrowBody::Block(body)
@@ -1087,6 +1157,7 @@ fn javascript_method_declaration(
     Some(PendingFunction {
         name,
         open,
+        parameters_end: close,
         body_open,
         parameters: javascript_parameter_tokens(&tokens[open + 1..close]),
         start_line,
@@ -1177,6 +1248,7 @@ fn javascript_declaration(
     Some(PendingFunction {
         name,
         open,
+        parameters_end: close,
         body_open,
         parameters: javascript_parameter_tokens(&tokens[open + 1..close]),
         start_line,
@@ -1200,6 +1272,7 @@ fn parenthesized_arrow(
     Some(PendingArrow {
         name,
         open,
+        parameters_end: close,
         arrow,
         body,
         parameters: javascript_parameter_tokens(&tokens[open + 1..close]),

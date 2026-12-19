@@ -141,9 +141,18 @@ impl AnalysisContext {
             ignored_condition: false,
             indent: self.current_indent,
             space_before: false,
+            formal_end: false,
         };
         self.source_tokens.push(token.clone());
         self.current_function.tokens.push(token);
+    }
+
+    pub fn mark_formal_end(&mut self) {
+        if let Some(token) = self.current_function.tokens.last_mut() {
+            if token.text == ")" {
+                token.formal_end = true;
+            }
+        }
     }
 
     fn core_token(&mut self, token: Token) -> Option<Token> {
@@ -192,6 +201,7 @@ impl AnalysisContext {
                     ignored_condition: token.ignored_condition,
                     indent: self.current_indent,
                     space_before: token.space_before,
+                    formal_end: false,
                 };
             self.source_tokens.push(source_token.clone());
             self.current_function.tokens.push(source_token);
@@ -342,6 +352,7 @@ impl AnalysisContext {
                     ignored_condition: token.ignored_condition,
                     indent: self.current_indent,
                     space_before: token.space_before,
+                    formal_end: false,
                 });
             }
             line += token.newline_count();
