@@ -39,6 +39,7 @@ struct PendingFunction {
 struct PendingArrow {
     name: String,
     open: usize,
+    arrow: usize,
     body: ArrowBody,
     parameters: Vec<String>,
     start_line: i64,
@@ -60,6 +61,7 @@ enum ArrowBody {
 struct ExpressionArrow {
     depth: usize,
     arrow_seen: bool,
+    anonymous: bool,
 }
 
 pub fn analyze(
@@ -106,6 +108,10 @@ pub fn analyze(
             {
                 pending_function =
                     javascript_method_declaration(&tokens, index, context.current_line);
+                if pending_function.is_none() {
+                    pending_arrow =
+                        anonymous_arrow_declaration(&tokens, index, context.current_line);
+                }
             }
         }
         if token.text == "=>" && pending_arrow.is_none() {
@@ -132,7 +138,9 @@ pub fn analyze(
             awaiting_body = Some(declaration.body_open);
         } else if pending_arrow
             .as_ref()
-            .is_some_and(|declaration| declaration.open == index)
+            .is_some_and(|declaration| {
+                declaration.open == index && declaration.name != "(anonymous)"
+            })
         {
             let declaration = pending_arrow.take().expect("pending JavaScript arrow");
             context.current_line = declaration.start_line;
@@ -149,6 +157,28 @@ pub fn analyze(
                     expression_arrow = Some(ExpressionArrow {
                         depth: 0,
                         arrow_seen: false,
+                        anonymous: false,
+                    });
+                }
+            }
+        } else if pending_arrow
+            .as_ref()
+            .is_some_and(|declaration| {
+                declaration.name == "(anonymous)" && declaration.arrow == index
+            })
+        {
+            let declaration = pending_arrow.take().expect("pending anonymous arrow");
+            context.current_line = declaration.start_line;
+            context.start_function(&declaration.name);
+            context.current_line = actual_line;
+            context.current_function.full_parameters = declaration.parameters;
+            match declaration.body {
+                ArrowBody::Block(body_open) => awaiting_body = Some(body_open),
+                ArrowBody::Expression => {
+                    expression_arrow = Some(ExpressionArrow {
+                        depth: 0,
+                        arrow_seen: true,
+                        anonymous: true,
                     });
                 }
             }
@@ -164,9 +194,11 @@ pub fn analyze(
             expression_arrow = Some(ExpressionArrow {
                 depth: 0,
                 arrow_seen: true,
+                anonymous: false,
             });
         }
 
+        let mut finish_anonymous = false;
         if let Some(state) = expression_arrow.as_mut() {
             if !state.arrow_seen
                 && processed
@@ -182,8 +214,18 @@ pub fn analyze(
                         ")" | "]" | "}" => state.depth = state.depth.saturating_sub(1),
                         _ => {}
                     }
+                    if state.anonymous
+                        && state.depth == 0
+                        && matches!(token.text.as_str(), ")" | "]")
+                    {
+                        finish_anonymous = true;
+                    }
                 }
             }
+        }
+        if finish_anonymous {
+            context.pop_nesting();
+            expression_arrow = None;
         }
 
         if let Some(processed) = processed {
@@ -310,6 +352,70 @@ fn type_line_end(tokens: &[Token], mut index: usize) -> Option<usize> {
     None
 }
 
+fn anonymous_arrow_declaration(
+    tokens: &[Token],
+    open: usize,
+    start_line: i64,
+) -> Option<PendingArrow> {
+    let previous = previous_code(tokens, open)?;
+    if !matches!(tokens[previous].text.as_str(), "[" | "(" | ",")
+        || inside_angle_brackets(tokens, open)
+    {
+        return None;
+    }
+    let close = matching_delimiter(tokens, open, "(", ")")?;
+    let arrow = arrow_after_parameters(tokens, close)?;
+    let body = next_code(tokens, arrow + 1)?;
+    if is_type_arrow_body(tokens, body) {
+        return None;
+    }
+    Some(PendingArrow {
+        name: "(anonymous)".to_owned(),
+        open,
+        arrow,
+        body: if tokens[body].text == "{" {
+            ArrowBody::Block(body)
+        } else {
+            ArrowBody::Expression
+        },
+        parameters: javascript_parameter_tokens(&tokens[open + 1..close]),
+        start_line,
+    })
+}
+
+fn is_type_arrow_body(tokens: &[Token], body: usize) -> bool {
+    if tokens[body].text == "{" {
+        return false;
+    }
+    let Some(next) = next_code(tokens, body + 1) else {
+        return false;
+    };
+    matches!(
+        tokens[body].text.as_str(),
+        "void" | "boolean" | "string" | "number" | "unknown" | "any" | "object"
+            | "Object" | "Array" | "Map" | "Promise"
+    ) && matches!(
+        tokens[next].text.as_str(),
+        ">" | ")" | "]" | "," | ";"
+    )
+}
+
+fn inside_angle_brackets(tokens: &[Token], open: usize) -> bool {
+    let mut depth = 0_usize;
+    for token in &tokens[..open] {
+        if !is_code(token) {
+            continue;
+        }
+        match token.text.as_str() {
+            ";" => depth = 0,
+            "<" => depth += 1,
+            ">" => depth = depth.saturating_sub(1),
+            _ => {}
+        }
+    }
+    depth > 0
+}
+
 fn javascript_method_declaration(
     tokens: &[Token],
     open: usize,
@@ -410,6 +516,7 @@ fn parenthesized_arrow(
     Some(PendingArrow {
         name,
         open,
+        arrow,
         body,
         parameters: javascript_parameter_tokens(&tokens[open + 1..close]),
         start_line,
