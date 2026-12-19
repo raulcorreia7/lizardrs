@@ -160,7 +160,7 @@ pub fn tokenize_javascript(source: &str) -> Vec<Token> {
     } else {
         tokenize_with_options(source, options)
     };
-    split_nullish_assignments(tokens)
+    finish_javascript_tokens(tokens)
 }
 
 pub fn tokenize_tsx(source: &str) -> Vec<Token> {
@@ -174,7 +174,13 @@ pub fn tokenize_tsx(source: &str) -> Vec<Token> {
             ..TokenizeOptions::default()
         },
     );
-    split_nullish_assignments(tokens)
+    finish_javascript_tokens(tokens)
+}
+
+fn finish_javascript_tokens(tokens: Vec<Token>) -> Vec<Token> {
+    let mut tokens = combine_javascript_optional_names(split_nullish_assignments(tokens));
+    mark_spaced_javascript_optional_tokens(&mut tokens);
+    tokens
 }
 
 fn javascript_number_end(source: &str) -> usize {
@@ -431,6 +437,45 @@ pub fn tokenize_with_options(source: &str, options: TokenizeOptions) -> Vec<Toke
     }
     mark_token_spacing(source, &mut tokens, options.javascript_numbers);
     tokens
+}
+
+fn combine_javascript_optional_names(tokens: Vec<Token>) -> Vec<Token> {
+    let capacity = tokens.len();
+    let mut tokens = tokens.into_iter().peekable();
+    let mut result: Vec<Token> = Vec::with_capacity(capacity);
+    while let Some(token) = tokens.next() {
+        let adjacent_name = token.text == "?"
+            && !token.space_before
+            && !result.is_empty()
+            && {
+                let previous = result.last_mut().expect("nonempty result");
+                let name = !previous.text.is_empty()
+                    && previous.text.chars().all(|character| {
+                        character.is_alphanumeric() || character == '_'
+                    });
+                name || previous.text.starts_with('\"') || previous.text.starts_with('\'')
+            };
+        if adjacent_name {
+            let mut pending = Vec::new();
+            while tokens.peek().is_some_and(|next| {
+                next.is_whitespace() || next.is_newline()
+            }) {
+                pending.push(tokens.next().expect("peeked token"));
+            }
+            if tokens.peek().is_none_or(|next| {
+                matches!(next.text.as_str(), ":" | "," | ")")
+            }) {
+                result.last_mut().expect("nonempty result").text.push('?');
+                result.append(&mut pending);
+                continue;
+            }
+            result.push(token);
+            result.append(&mut pending);
+            continue;
+        }
+        result.push(token);
+    }
+    result
 }
 
 fn regex_allowed(tokens: &[Token], jsx: bool) -> bool {
@@ -734,6 +779,29 @@ fn mark_token_spacing(source: &str, tokens: &mut [Token], javascript: bool) {
                 .chars()
                 .all(|character| character.is_ascii_digit() || character == '_');
         newline_since_code = false;
+    }
+}
+
+fn mark_spaced_javascript_optional_tokens(tokens: &mut [Token]) {
+    for index in 0..tokens.len() {
+        if tokens[index].text != "?" || !tokens[index].is_code() {
+            continue;
+        }
+        let Some(previous) = previous_code_index(tokens, index) else {
+            continue;
+        };
+        let name = tokens[previous].text.chars().next().is_some_and(is_identifier_start)
+            && tokens[previous].text.chars().all(is_identifier_continue);
+        let quoted = tokens[previous].text.starts_with(['\"', '\'']);
+        if !name && !quoted {
+            continue;
+        }
+        let next = (index + 1..tokens.len()).find(|next| {
+            tokens[*next].is_code() && !tokens[*next].text.trim().is_empty()
+        });
+        if next.is_none_or(|next| matches!(tokens[next].text.as_str(), ":" | "," | ")")) {
+            tokens[index].optional = true;
+        }
     }
 }
 
