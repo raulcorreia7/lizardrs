@@ -482,6 +482,95 @@ fn main() {
         .iter()
         .any(|function| function.name == "main"));
 
+    let lua = analyze_source_code(
+        "sample.lua",
+        concat!(
+            "function add(a, b)\n",
+            "  if a > b and b then\n",
+            "    return a\n",
+            "  end\n",
+            "  return b\n",
+            "end\n",
+            "\n",
+            "function main()\n",
+            "  return add(1, 2)\n",
+            "end\n",
+        ),
+    )
+    .expect("Lua analysis should succeed");
+    assert_eq!(lua.function_list.len(), 2);
+    let add = lua
+        .function_list
+        .iter()
+        .find(|function| function.name == "add")
+        .expect("Lua add function");
+    assert_eq!(
+        (
+            add.nloc,
+            add.cyclomatic_complexity,
+            add.token_count,
+            add.parameter_count(),
+            add.length(),
+        ),
+        (6, 3, 19, 2, 6)
+    );
+    assert_eq!(add.long_name, "add a , b )");
+    let main = lua
+        .function_list
+        .iter()
+        .find(|function| function.name == "main")
+        .expect("Lua main function");
+    assert_eq!(
+        (main.nloc, main.cyclomatic_complexity, main.token_count, main.parameter_count()),
+        (3, 1, 11, 0)
+    );
+    assert_eq!((main.start_line, main.end_line), (8, 10));
+    assert_eq!(main.long_name, "main )");
+
+    let perl = analyze_source_code(
+        "sample.pl",
+        concat!(
+            "sub add {\n",
+            "  if (1 && 0) {\n",
+            "    return 1;\n",
+            "  }\n",
+            "  return 0;\n",
+            "}\n",
+            "sub main {\n",
+            "  return add(1, 2);\n",
+            "}\n",
+        ),
+    )
+    .expect("Perl analysis should succeed");
+    assert_eq!(perl.function_list.len(), 2);
+    let add = perl
+        .function_list
+        .iter()
+        .find(|function| function.name == "add")
+        .expect("Perl add function");
+    assert_eq!(
+        (
+            add.nloc,
+            add.cyclomatic_complexity,
+            add.token_count,
+            add.parameter_count(),
+            add.length(),
+        ),
+        (6, 3, 16, 0, 6)
+    );
+    assert_eq!(add.long_name, "add");
+    let main = perl
+        .function_list
+        .iter()
+        .find(|function| function.name == "main")
+        .expect("Perl main function");
+    assert_eq!(
+        (main.nloc, main.cyclomatic_complexity, main.token_count, main.parameter_count()),
+        (3, 1, 10, 0)
+    );
+    assert_eq!((main.start_line, main.end_line), (7, 9));
+    assert_eq!(main.long_name, "main");
+
     let c_like_source = concat!(
         "class Greeter {\n",
         "  int add(int a, int b) {\n",
