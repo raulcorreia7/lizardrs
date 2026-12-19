@@ -69,7 +69,7 @@ pub fn analyze(
     Ok(())
 }
 
-fn function_body_open(tokens: &[Token], close: usize) -> Option<usize> {
+pub(crate) fn function_body_open(tokens: &[Token], close: usize) -> Option<usize> {
     let mut index = next_code(tokens, close + 1)?;
     let mut parentheses = 0usize;
     let mut brackets = 0usize;

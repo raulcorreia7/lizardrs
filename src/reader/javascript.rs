@@ -1,0 +1,391 @@
+use super::brace::function_body_open;
+use super::common::{is_code, matching_delimiter, next_code, previous_code};
+use crate::analysis::AnalysisContext;
+use crate::reader::ReaderSpec;
+use crate::token::{tokenize_c_like, Token};
+
+pub static SPEC: ReaderSpec = ReaderSpec {
+    extensions: &["js", "cjs", "mjs"],
+    language_names: &["javascript", "js"],
+    conditions: &["if", "for", "while", "catch", "&&", "||", "case", "?"],
+    tokenize: tokenize_c_like,
+    analyze,
+};
+
+pub static TYPESCRIPT_SPEC: ReaderSpec = ReaderSpec {
+    extensions: &["ts"],
+    language_names: &["typescript", "ts"],
+    conditions: &["if", "for", "while", "catch", "&&", "||", "case", "?"],
+    tokenize: tokenize_c_like,
+    analyze,
+};
+
+pub static TSX_SPEC: ReaderSpec = ReaderSpec {
+    extensions: &["tsx", "jsx"],
+    language_names: &["tsx", "jsx"],
+    conditions: &["if", "for", "while", "catch", "&&", "||", "case", "?"],
+    tokenize: tokenize_c_like,
+    analyze,
+};
+
+struct PendingFunction {
+    name: String,
+    open: usize,
+    body_open: usize,
+    parameters: Vec<String>,
+    start_line: i64,
+}
+
+struct PendingArrow {
+    name: String,
+    open: usize,
+    body: ArrowBody,
+    parameters: Vec<String>,
+    start_line: i64,
+}
+
+struct PendingSingleArrow {
+    name: String,
+    parameter: String,
+    body_start: usize,
+    start_line: i64,
+}
+
+#[derive(Clone, Copy)]
+enum ArrowBody {
+    Block(usize),
+    Expression,
+}
+
+struct ExpressionArrow {
+    depth: usize,
+    arrow_seen: bool,
+}
+
+pub fn analyze(
+    _filename: &str,
+    tokens: Vec<Token>,
+    context: &mut AnalysisContext,
+) -> Result<(), String> {
+    let mut pending_function: Option<PendingFunction> = None;
+    let mut pending_arrow: Option<PendingArrow> = None;
+    let mut pending_single: Option<PendingSingleArrow> = None;
+    let mut awaiting_body: Option<usize> = None;
+    let mut expression_arrow: Option<ExpressionArrow> = None;
+
+    for index in 0..tokens.len() {
+        let token = tokens[index].clone();
+        if token.text == "function" {
+            pending_function = javascript_declaration(&tokens, index, context.current_line);
+        }
+        if token.text == "(" && pending_arrow.is_none() {
+            pending_arrow = parenthesized_arrow(&tokens, index, context.current_line);
+        }
+        if token.text == "=>" && pending_arrow.is_none() {
+            pending_single = single_arrow(&tokens, index, context.current_line);
+        }
+
+        let processed = context.process_token(token);
+        let actual_line = context.current_line;
+
+        if pending_function
+            .as_ref()
+            .is_some_and(|declaration| declaration.open == index)
+        {
+            let declaration = pending_function.take().expect("pending JavaScript function");
+            // Declaration keywords and names remain in global metrics.
+            context.current_line = declaration.start_line;
+            context.start_function(&declaration.name);
+            context.current_line = actual_line;
+            context.add_to_long_name(" (");
+            for parameter in declaration.parameters {
+                context.parameter(&parameter, None);
+            }
+            context.add_to_long_name(" )");
+            awaiting_body = Some(declaration.body_open);
+        } else if pending_arrow
+            .as_ref()
+            .is_some_and(|declaration| declaration.open == index)
+        {
+            let declaration = pending_arrow.take().expect("pending JavaScript arrow");
+            context.current_line = declaration.start_line;
+            context.start_function(&declaration.name);
+            context.current_line = actual_line;
+            context.add_to_long_name(" (");
+            for parameter in declaration.parameters {
+                context.parameter(&parameter, None);
+            }
+            context.add_to_long_name(" )");
+            match declaration.body {
+                ArrowBody::Block(body_open) => awaiting_body = Some(body_open),
+                ArrowBody::Expression => {
+                    expression_arrow = Some(ExpressionArrow {
+                        depth: 0,
+                        arrow_seen: false,
+                    });
+                }
+            }
+        } else if pending_single
+            .as_ref()
+            .is_some_and(|declaration| declaration.body_start == index)
+        {
+            let declaration = pending_single.take().expect("pending single-parameter arrow");
+            context.current_line = declaration.start_line;
+            context.start_function(&declaration.name);
+            context.current_line = actual_line;
+            context.current_function.full_parameters.push(declaration.parameter);
+            expression_arrow = Some(ExpressionArrow {
+                depth: 0,
+                arrow_seen: true,
+            });
+        }
+
+        if let Some(state) = expression_arrow.as_mut() {
+            if !state.arrow_seen
+                && processed
+                    .as_ref()
+                    .is_some_and(|token| token.text == "=>")
+            {
+                state.arrow_seen = true;
+            }
+            if state.arrow_seen {
+                if let Some(token) = processed.as_ref() {
+                    match token.text.as_str() {
+                        "(" | "[" | "{" => state.depth += 1,
+                        ")" | "]" | "}" => state.depth = state.depth.saturating_sub(1),
+                        _ => {}
+                    }
+                }
+            }
+        }
+
+        if let Some(processed) = processed {
+            match processed.text.as_str() {
+                "{" => {
+                    if awaiting_body == Some(index) {
+                        awaiting_body = None;
+                    } else {
+                        context.add_bare_nesting();
+                    }
+                }
+                "}" => context.pop_nesting(),
+                ";" => {
+                    pending_function = None;
+                    if expression_arrow.as_ref().is_some_and(|state| {
+                        state.arrow_seen && state.depth == 0
+                    }) {
+                        context.pop_nesting();
+                        expression_arrow = None;
+                    }
+                }
+                _ => {}
+            }
+        }
+    }
+    Ok(())
+}
+
+fn javascript_declaration(
+    tokens: &[Token],
+    keyword: usize,
+    start_line: i64,
+) -> Option<PendingFunction> {
+    let name_index = next_code(tokens, keyword + 1)?;
+    if !is_code(&tokens[name_index]) || tokens[name_index].text == "(" {
+        return None;
+    }
+    let name = tokens[name_index].text.clone();
+    let open = next_code(tokens, name_index + 1)?;
+    if tokens[open].text != "(" {
+        return None;
+    }
+    let close = matching_delimiter(tokens, open, "(", ")")?;
+    let body_open = function_body_open(tokens, close)?;
+    Some(PendingFunction {
+        name,
+        open,
+        body_open,
+        parameters: javascript_parameter_tokens(&tokens[open + 1..close]),
+        start_line,
+    })
+}
+
+fn parenthesized_arrow(
+    tokens: &[Token],
+    open: usize,
+    start_line: i64,
+) -> Option<PendingArrow> {
+    let name = arrow_assignment_name(tokens, open)?;
+    let close = matching_delimiter(tokens, open, "(", ")")?;
+    let arrow = arrow_after_parameters(tokens, close)?;
+    let body_start = next_code(tokens, arrow + 1)?;
+    let body = if tokens[body_start].text == "{" {
+        ArrowBody::Block(body_start)
+    } else {
+        ArrowBody::Expression
+    };
+    Some(PendingArrow {
+        name,
+        open,
+        body,
+        parameters: javascript_parameter_tokens(&tokens[open + 1..close]),
+        start_line,
+    })
+}
+
+fn single_arrow(tokens: &[Token], arrow: usize, start_line: i64) -> Option<PendingSingleArrow> {
+    let parameter_index = previous_code(tokens, arrow)?;
+    if !is_code(&tokens[parameter_index]) || !is_identifier(&tokens[parameter_index].text) {
+        return None;
+    }
+    let equal = previous_code(tokens, parameter_index)?;
+    if tokens[equal].text != "=" {
+        return None;
+    }
+    let name_index = previous_code(tokens, equal)?;
+    if !is_code(&tokens[name_index]) || !is_identifier(&tokens[name_index].text) {
+        return None;
+    }
+    Some(PendingSingleArrow {
+        name: tokens[name_index].text.clone(),
+        parameter: tokens[parameter_index].text.clone(),
+        body_start: next_code(tokens, arrow + 1)?,
+        start_line,
+    })
+}
+
+fn arrow_assignment_name(tokens: &[Token], open: usize) -> Option<String> {
+    let equal = previous_code(tokens, open)?;
+    if tokens[equal].text != "=" {
+        return None;
+    }
+    let name_index = previous_code(tokens, equal)?;
+    if !is_code(&tokens[name_index]) || !is_identifier(&tokens[name_index].text) {
+        return None;
+    }
+    Some(tokens[name_index].text.clone())
+}
+
+fn is_identifier(token: &str) -> bool {
+    let mut characters = token.chars();
+    characters
+        .next()
+        .is_some_and(|character| character.is_alphabetic() || character == '_' || character == '$')
+        && characters.all(|character| {
+            character.is_alphanumeric() || character == '_' || character == '$'
+        })
+}
+
+fn arrow_after_parameters(tokens: &[Token], close: usize) -> Option<usize> {
+    let mut index = next_code(tokens, close + 1)?;
+    if tokens[index].text == "=>" {
+        return Some(index);
+    }
+    if tokens[index].text != ":" {
+        return None;
+    }
+
+    let type_start = next_code(tokens, index + 1)?;
+    if tokens[type_start].text == "{" {
+        let type_close = matching_delimiter(tokens, type_start, "{", "}")?;
+        let arrow = next_code(tokens, type_close + 1)?;
+        return (tokens[arrow].text == "=>").then_some(arrow);
+    }
+
+    let mut depth = 0usize;
+    while index < tokens.len() {
+        if !is_code(&tokens[index]) {
+            index += 1;
+            continue;
+        }
+        match tokens[index].text.as_str() {
+            "=>" if depth == 0 => return Some(index),
+            ";" | "{" | "}" if depth == 0 => return None,
+            "(" | "[" | "<" => depth += 1,
+            ")" | "]" | ">" => depth = depth.saturating_sub(1),
+            _ => {}
+        }
+        index += 1;
+    }
+    None
+}
+
+fn javascript_parameter_tokens(tokens: &[Token]) -> Vec<String> {
+    let mut result = Vec::new();
+    let mut segment_start = 0;
+    let mut index = 0;
+    let mut depth = 0usize;
+
+    while index <= tokens.len() {
+        let at_end = index == tokens.len();
+        if !at_end && !is_code(&tokens[index]) {
+            index += 1;
+            continue;
+        }
+        if !at_end {
+            match tokens[index].text.as_str() {
+                "(" | "[" | "{" | "<" => depth += 1,
+                ")" | "]" | "}" | ">" => depth = depth.saturating_sub(1),
+                "," if depth == 0 => {
+                    append_parameter(&tokens[segment_start..index], &mut result);
+                    result.push(",".to_owned());
+                    segment_start = index + 1;
+                }
+                _ => {}
+            }
+        }
+        if at_end {
+            append_parameter(&tokens[segment_start..index], &mut result);
+        }
+        index += 1;
+    }
+    result
+}
+
+fn append_parameter(tokens: &[Token], output: &mut Vec<String>) {
+    let mut depth = 0usize;
+    let mut colon = None;
+    let mut default_equal = None;
+    for (index, token) in tokens.iter().enumerate() {
+        if !is_code(token) {
+            continue;
+        }
+        if depth == 0 {
+            if token.text == "=" && default_equal.is_none() {
+                default_equal = Some(index);
+            } else if token.text == ":" && default_equal.is_none() && colon.is_none() {
+                colon = Some(index);
+            }
+        }
+        match token.text.as_str() {
+            "(" | "[" | "{" | "<" => depth += 1,
+            ")" | "]" | "}" | ">" => depth = depth.saturating_sub(1),
+            _ => {}
+        }
+    }
+
+    let Some(colon) = colon else {
+        output.extend(
+            tokens
+                .iter()
+                .filter(|token| is_code(token))
+                .map(|token| token.text.clone()),
+        );
+        return;
+    };
+
+    output.extend(
+        tokens[..colon]
+            .iter()
+            .filter(|token| is_code(token))
+            .map(|token| token.text.clone()),
+    );
+    if let Some(equal) = default_equal.filter(|equal| *equal > colon) {
+        output.extend(
+            tokens[equal..]
+                .iter()
+                .filter(|token| is_code(token))
+                .map(|token| token.text.clone()),
+        );
+    }
+}

@@ -100,6 +100,139 @@ fn main() {
     assert_eq!((main.nloc, main.token_count, main.start_line, main.end_line), (2, 11, 6, 7));
     assert_eq!(main.long_name, "main( )");
 
+    for (filename, source, add_tokens, main_tokens) in [
+        (
+            "sample.js",
+            concat!(
+                "function add(a, b) {\n",
+                "  if (a > b && b) {\n",
+                "    return a;\n",
+                "  }\n",
+                "  return b;\n",
+                "}\n",
+                "function main() { return add(1, 2); }\n",
+            ),
+            23,
+            12,
+        ),
+        (
+            "sample.ts",
+            concat!(
+                "function add(a: number, b: number): number {\n",
+                "  if (a > b && b > 0) {\n",
+                "    return a;\n",
+                "  }\n",
+                "  return b;\n",
+                "}\n",
+                "function main(): void { add(1, 2); }\n",
+            ),
+            31,
+            13,
+        ),
+    ] {
+        let file = analyze_source_code(filename, source).expect("JS/TS analysis should succeed");
+        assert_eq!(file.function_list.len(), 2);
+        let add = file
+            .function_list
+            .iter()
+            .find(|function| function.name == "add")
+            .expect("JS/TS add function");
+        assert_eq!(
+            (
+                add.nloc,
+                add.cyclomatic_complexity,
+                add.token_count,
+                add.parameter_count(),
+                add.length(),
+            ),
+            (6, 3, add_tokens, 2, 6)
+        );
+        assert_eq!(add.long_name, "add ( a , b )");
+        let main = file
+            .function_list
+            .iter()
+            .find(|function| function.name == "main")
+            .expect("JS/TS main function");
+        assert_eq!(
+            (main.nloc, main.token_count, main.start_line, main.end_line),
+            (1, main_tokens, 7, 7)
+        );
+        assert_eq!(main.long_name, "main ( )");
+    }
+
+    for (filename, source, add_tokens, function_count) in [
+        (
+            "arrow.js",
+            concat!(
+                "const add = (a, b) => {\n",
+                "  if (a > b && b) {\n",
+                "    return a;\n",
+                "  }\n",
+                "  return b;\n",
+                "};\n",
+                "const main = () => add(1, 2);\n",
+                "const inc = x => x + 1;\n",
+            ),
+            24,
+            3,
+        ),
+        (
+            "arrow.ts",
+            concat!(
+                "const add = (a: number, b: number): number => {\n",
+                "  if (a > b && b > 0) {\n",
+                "    return a;\n",
+                "  }\n",
+                "  return b;\n",
+                "};\n",
+                "const main = () => add(1, 2);\n",
+            ),
+            32,
+            2,
+        ),
+    ] {
+        let file = analyze_source_code(filename, source).expect("arrow analysis should succeed");
+        assert_eq!(file.function_list.len(), function_count);
+        let add = file
+            .function_list
+            .iter()
+            .find(|function| function.name == "add")
+            .expect("arrow add function");
+        assert_eq!(
+            (
+                add.nloc,
+                add.cyclomatic_complexity,
+                add.token_count,
+                add.parameter_count(),
+                add.length(),
+            ),
+            (6, 3, add_tokens, 2, 6)
+        );
+        assert_eq!(add.long_name, "add ( a , b )");
+        let main = file
+            .function_list
+            .iter()
+            .find(|function| function.name == "main")
+            .expect("arrow main function");
+        assert_eq!(
+            (main.nloc, main.cyclomatic_complexity, main.token_count, main.parameter_count()),
+            (1, 1, 10, 0)
+        );
+        assert_eq!(main.long_name, "main ( )");
+        if filename == "arrow.js" {
+            let inc = file
+                .function_list
+                .iter()
+                .find(|function| function.name == "inc")
+                .expect("single-parameter arrow");
+            assert_eq!(
+                (inc.nloc, inc.cyclomatic_complexity, inc.token_count, inc.parameter_count()),
+                (1, 1, 4, 1)
+            );
+            assert_eq!(inc.long_name, "inc");
+        }
+    }
+
     let c_like_source = concat!(
         "class Greeter {\n",
         "  int add(int a, int b) {\n",

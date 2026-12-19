@@ -39,6 +39,9 @@ pub static READERS: &[&ReaderSpec] = &[
     &go::SPEC,
     &rust::SPEC,
     &python::SPEC,
+    &javascript::SPEC,
+    &javascript::TYPESCRIPT_SPEC,
+    &javascript::TSX_SPEC,
 ];
 
 pub fn reader_for_filename(filename: &str) -> Option<&'static ReaderSpec> {
@@ -55,5 +58,6 @@ pub mod common;
 pub mod csharp;
 pub mod go;
 pub mod java;
+pub mod javascript;
 pub mod python;
 pub mod rust;
