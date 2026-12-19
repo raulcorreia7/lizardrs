@@ -179,7 +179,7 @@ pub fn analyze(
             .as_ref()
             .is_some_and(|declaration| {
                 declaration.body_start == index
-                    && declaration.branch
+                    && (declaration.branch || declaration.name == "(anonymous)")
                     && tokens[index].text != "{"
             })
         {
@@ -196,7 +196,7 @@ pub fn analyze(
                     depth: 0,
                     braces: 0,
                     arrow_seen: true,
-                    anonymous: false,
+                    anonymous: declaration.name == "(anonymous)",
                     branch: declaration.branch,
                     ternary_depth: usize::from(declaration.branch),
                 },
@@ -294,7 +294,7 @@ pub fn analyze(
                     depth: 0,
                     braces: 0,
                     arrow_seen: true,
-                    anonymous: false,
+                    anonymous: declaration.name == "(anonymous)",
                     branch: declaration.branch,
                     ternary_depth: usize::from(declaration.branch),
                 },
@@ -811,6 +811,8 @@ fn single_arrow(
                 .unwrap_or_else(|| "(anonymous)".to_owned()),
             true,
         )
+    } else if tokens[equal].text == "(" {
+        ("(anonymous)".to_owned(), false)
     } else {
         if tokens[equal].text != "=" {
             return None;
