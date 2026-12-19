@@ -53,6 +53,7 @@ struct PendingArrow {
     parameters: ParameterList,
     start_line: i64,
     branch: bool,
+    property: bool,
 }
 
 struct PendingSingleArrow {
@@ -279,6 +280,43 @@ pub fn analyze(
         } else if pending_arrow
             .as_ref()
             .is_some_and(|declaration| {
+                declaration.open == index
+                    && declaration.name == "(anonymous)"
+                    && declaration.property
+                    && declaration.parameters.legacy.is_none()
+            })
+        {
+            let declaration = pending_arrow.take().expect("pending quoted property arrow");
+            let branch = declaration.branch;
+            context.current_line = declaration.start_line;
+            context.start_function_unqualified(&declaration.name);
+            context.current_line = actual_line;
+            apply_anonymous_parameters(
+                context,
+                declaration.parameters,
+                declaration.property,
+            );
+            match declaration.body {
+                ArrowBody::Block(body_open) => awaiting_body = Some(body_open),
+                ArrowBody::Expression => {
+                    start_expression_arrow(
+                        &mut expression_arrow,
+                        &mut expression_arrow_stack,
+                        ExpressionArrow {
+                            depth: 0,
+                            braces: 0,
+                            arrow_seen: false,
+                            anonymous: true,
+                            branch,
+                            ternary_depth: usize::from(branch),
+                            start: index,
+                        },
+                    );
+                }
+            }
+        } else if pending_arrow
+            .as_ref()
+            .is_some_and(|declaration| {
                 declaration.name == "(anonymous)" && declaration.arrow == index
             })
         {
@@ -296,7 +334,11 @@ pub fn analyze(
                     context.current_line = declaration.start_line;
                     context.start_function_unqualified(&declaration.name);
                     context.current_line = actual_line;
-                    apply_anonymous_parameters(context, declaration.parameters);
+                    apply_anonymous_parameters(
+                        context,
+                        declaration.parameters,
+                        declaration.property,
+                    );
                     start_expression_arrow(
                         &mut expression_arrow,
                         &mut expression_arrow_stack,
@@ -411,7 +453,11 @@ pub fn analyze(
                             context.current_line = declaration.start_line;
                             context.start_function_unqualified(&declaration.name);
                             context.current_line = actual_line;
-                            apply_anonymous_parameters(context, declaration.parameters);
+                            apply_anonymous_parameters(
+                                context,
+                                declaration.parameters,
+                                declaration.property,
+                            );
                         }
                     }
                     let ignored = !function_body && is_js_ignored_scope(&tokens, index);
@@ -967,6 +1013,7 @@ fn anonymous_arrow_declaration(
         parameters: javascript_parameter_tokens(&tokens[open + 1..close]),
         start_line,
         branch: is_branch_arrow(tokens, open),
+        property: quoted_property_arrow(tokens, open),
     })
 }
 
@@ -1158,6 +1205,7 @@ fn parenthesized_arrow(
         parameters: javascript_parameter_tokens(&tokens[open + 1..close]),
         start_line,
         branch: is_branch_arrow(tokens, open),
+        property: quoted_property_arrow(tokens, open),
     })
 }
 
@@ -1777,13 +1825,47 @@ fn apply_parameters(context: &mut AnalysisContext, parameters: ParameterList) {
     context.add_to_long_name(" )");
 }
 
-fn apply_anonymous_parameters(context: &mut AnalysisContext, parameters: ParameterList) {
+fn apply_anonymous_parameters(
+    context: &mut AnalysisContext,
+    parameters: ParameterList,
+    property: bool,
+) {
+    if property {
+        context.add_to_long_name(" (");
+        if let Some(legacy) = &parameters.legacy {
+            for parameter in legacy {
+                context.parameter(parameter, None);
+            }
+        } else {
+            for token in &parameters.display {
+                context.add_to_long_name(&format!(" {token}"));
+            }
+        }
+        context.add_to_long_name(" )");
+    }
     if let Some(legacy) = parameters.legacy {
         context.current_function.full_parameters = legacy;
     } else {
         context.current_function.full_parameters = parameters.full;
         context.add_condition(parameters.conditions + parameters.defaults);
     }
+}
+
+fn quoted_property_arrow(tokens: &[Token], open: usize) -> bool {
+    let Some(colon) = previous_code(tokens, open) else {
+        return false;
+    };
+    if tokens[colon].text != ":" {
+        return false;
+    }
+    let Some(key) = previous_code(tokens, colon) else {
+        return false;
+    };
+    let Some(before_key) = previous_code(tokens, key) else {
+        return false;
+    };
+    matches!(tokens[before_key].text.as_str(), "{" | ",")
+        && !is_identifier(&tokens[key].text)
 }
 
 fn legacy_parameter_tokens(tokens: &[Token]) -> Vec<String> {
