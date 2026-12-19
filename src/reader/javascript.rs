@@ -72,9 +72,28 @@ pub fn analyze(
     let mut pending_single: Option<PendingSingleArrow> = None;
     let mut awaiting_body: Option<usize> = None;
     let mut expression_arrow: Option<ExpressionArrow> = None;
+    let mut type_only_end = None;
 
     for index in 0..tokens.len() {
         let token = tokens[index].clone();
+        if type_only_end.is_none() {
+            if let Some(end) = type_only_region(&tokens, index) {
+                type_only_end = Some(end);
+                pending_function = None;
+                pending_arrow = None;
+                pending_single = None;
+                awaiting_body = None;
+                expression_arrow = None;
+            }
+        }
+        if let Some(end) = type_only_end {
+            let _ = context.process_token(token);
+            if end == index {
+                context.abandon_declaration();
+                type_only_end = None;
+            }
+            continue;
+        }
         if token.text == "function" {
             pending_function = javascript_declaration(&tokens, index, context.current_line);
         }
@@ -183,6 +202,96 @@ pub fn analyze(
         }
     }
     Ok(())
+}
+
+fn type_only_region(tokens: &[Token], index: usize) -> Option<usize> {
+    match tokens[index].text.as_str() {
+        "interface" => {
+            let name = next_code(tokens, index + 1)?;
+            if !is_code(&tokens[name]) || !is_identifier(&tokens[name].text) {
+                return None;
+            }
+            let open = (name + 1..tokens.len()).find(|index| {
+                is_code(&tokens[*index]) && tokens[*index].text == "{"
+            })?;
+            matching_delimiter(tokens, open, "{", "}")
+        }
+        "type" => {
+            let name = next_code(tokens, index + 1)?;
+            if !is_code(&tokens[name]) || !is_identifier(&tokens[name].text) {
+                return None;
+            }
+            let mut cursor = next_code(tokens, name + 1)?;
+            if tokens[cursor].text == "<" {
+                cursor = matching_delimiter(tokens, cursor, "<", ">")?;
+                cursor = next_code(tokens, cursor + 1)?;
+            }
+            if tokens[cursor].text != "=" {
+                return None;
+            }
+            let body = next_code(tokens, cursor + 1)?;
+            if tokens[body].text == "{" {
+                matching_delimiter(tokens, body, "{", "}")
+            } else {
+                type_line_end(tokens, cursor)
+            }
+        }
+        "declare" => {
+            let function = next_code(tokens, index + 1)?;
+            if tokens[function].text != "function" {
+                return None;
+            }
+            type_line_end(tokens, function)
+        }
+        "abstract" => {
+            let name = next_code(tokens, index + 1)?;
+            if !is_code(&tokens[name]) || !is_identifier(&tokens[name].text) {
+                return None;
+            }
+            let open = next_code(tokens, name + 1)?;
+            if tokens[open].text != "(" {
+                return None;
+            }
+            type_line_end(tokens, open)
+        }
+        _ => None,
+    }
+}
+
+fn type_line_end(tokens: &[Token], mut index: usize) -> Option<usize> {
+    let mut parentheses = 0_usize;
+    let mut brackets = 0_usize;
+    let mut braces = 0_usize;
+    let mut angles = 0_usize;
+    while index < tokens.len() {
+        let token = &tokens[index];
+        if token.is_newline()
+            && parentheses == 0
+            && brackets == 0
+            && braces == 0
+            && angles == 0
+        {
+            return Some(index);
+        }
+        if is_code(token) {
+            match token.text.as_str() {
+                "(" => parentheses += 1,
+                ")" => parentheses = parentheses.saturating_sub(1),
+                "[" => brackets += 1,
+                "]" => brackets = brackets.saturating_sub(1),
+                "{" => braces += 1,
+                "}" if braces > 0 => braces -= 1,
+                "<" => angles += 1,
+                ">" => angles = angles.saturating_sub(1),
+                "}" | ";" if parentheses == 0 && brackets == 0 && braces == 0 && angles == 0 => {
+                    return Some(index);
+                }
+                _ => {}
+            }
+        }
+        index += 1;
+    }
+    None
 }
 
 fn javascript_declaration(
