@@ -14,9 +14,19 @@ name = "lizardrs"
 path = "src/main.rs"
 test = false
 
+[[bin]]
+name = "lizardrs-bench"
+path = "src/bin/bench.rs"
+test = false
+
 [dependencies]
 
 [[test]]
 name = "compat"
 path = "tests/compat.rs"
+harness = false
+
+[[test]]
+name = "benchmark"
+path = "tests/benchmark.rs"
 harness = false

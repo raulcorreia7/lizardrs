@@ -1,5 +1,6 @@
 pub mod analysis;
 pub mod analyzer;
+pub mod benchmark;
 pub mod cli;
 pub mod discovery;
 pub mod extension;

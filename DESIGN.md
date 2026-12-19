@@ -165,9 +165,13 @@ Duplicate detection ports the reference's scope-aware identifier/constant normal
 
 ## Performance and determinism
 
-Tokenization and processor chaining use iterators with bounded reader lookahead; source files are read one at a time. Workers process independent files with `-t` (default 1), and results are stored by input index rather than completion order. No randomized hash ordering, global mutable extension state, or completion-order output is allowed. Stable hashes and sorted maps make duplicate and extension aggregation repeatable.
+Tokenization and processor chaining use iterators with bounded reader lookahead; source files are read one at a time. Current analysis is serial. `-t 1` is supported, while `-t > 1` returns an explicit error: BLAZE 2026-10-27 cannot compile its `std::thread::{scope,spawn}` implementation because `library/std/src/thread/lifecycle.rs` reaches an unsupported writable `static MIN`. This is a toolchain limitation, not a silent fallback or a compatibility claim. The target parallel contract remains ordered input chunks, ordered joins, one cross-file extension pass, and identical normalized serial/parallel results when a supported toolchain is available. No randomized hash ordering, global mutable extension state, or completion-order output is allowed. Stable hashes and sorted maps make duplicate and extension aggregation repeatable.
 
-HTML rendering receives a clock so tests can fix its timestamp. The word-count browser visualization uses a fixed seed for reproducible layout; its identifier counts remain the compatibility data. Parallel and serial runs must produce identical normalized results.
+HTML rendering receives a clock so tests can fix its timestamp. The word-count browser visualization uses a fixed seed for reproducible layout; its identifier counts remain the compatibility data.
+
+## Benchmarking
+
+Use `benches/hyperfine.sh` for complete CLI wall-time and peak-RSS comparisons with CSV, JSON, and Markdown exports. Use `benches/library.sh` for repeated std-only library analysis on small, medium, and big local corpora. `BENCHMARKING.md` defines the metrics and records the debug-build baseline. `benches/profile.sh` optionally invokes Linux perf or Valgrind Callgrind; these external tools do not add crate dependencies.
 
 ## Migration and empirical compatibility
 
@@ -176,9 +180,9 @@ HTML rendering receives a clock so tests can fix its timestamp. The word-count b
 3. Port readers by family, reusing shared machinery but checking each language against the Python oracle.
 4. Port extensions in dependency order, then duplicate detection and cross-file aggregation.
 5. Add XML, CSV, HTML, and Checkstyle renderers and output-file inference.
-6. Add parallel execution and performance checks; finish with the full language/option matrix.
+6. Add parallel execution when the selected toolchain supports it, then finish performance checks and the full language/option matrix.
 
-Golden fixtures come from the original Python implementation, not hand-written expected metrics. A shared corpus covers every reader and important lexical edge cases; focused tests cover regressions rather than duplicating the entire Python suite. For each slice, run both tools with identical arguments and compare:
+Compatibility fixtures must be generated or compared against the original Python implementation; focused Rust assertions supplement them rather than replacing the oracle. A shared corpus covers every reader and important lexical edge cases; focused tests cover regressions rather than duplicating the entire Python suite. For each slice, run both tools with identical arguments and compare:
 
 - normalized file/function metrics, names, signatures, locations, parameters, and extension fields;
 - exact text/CSV/XML/Checkstyle output and stderr/exit status for fixed fixtures;

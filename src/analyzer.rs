@@ -63,6 +63,13 @@ pub fn analyze_files_with_extensions(
     files: Vec<String>,
     extensions: &[Arc<dyn Extension>],
 ) -> Vec<FileInformation> {
+    analyze_files_with_extensions_ref(&files, extensions)
+}
+
+pub(crate) fn analyze_files_with_extensions_ref(
+    files: &[String],
+    extensions: &[Arc<dyn Extension>],
+) -> Vec<FileInformation> {
     let mut result: Vec<FileInformation> = files
         .iter()
         .map(|filename| analyze_one(filename, extensions))
