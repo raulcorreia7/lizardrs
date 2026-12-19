@@ -125,7 +125,11 @@ pub fn analyze(
                             &tokens[declaration.start_index..=index],
                         );
                         context.current_line = declaration.start_line;
-                        context.start_function(&declaration.name);
+                        context.start_function_with_tokens(
+                            &declaration.name,
+                            &tokens[declaration.start_index..=index],
+                            declaration.start_line,
+                        );
                         context.set_declaration_token_count(declaration_tokens);
                         context.current_line = actual_line;
                         context.add_to_long_name("(");
