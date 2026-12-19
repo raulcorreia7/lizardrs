@@ -1121,6 +1121,40 @@ fn main() {
     assert_eq!(scenario.long_name, "Scenario: add");
     assert_eq!((scenario.start_line, scenario.end_line), (2, 5));
 
+    for (filename, source, name, expected, long_name) in [
+        (
+            "macro.twig",
+            "{% macro add(a, b) %}\n  {{ a + b }}\n{% endmacro %}\n",
+            "add",
+            (3, 1, 15, 2, 3),
+            "add a , b",
+        ),
+        (
+            "block.twig",
+            "{% block content %}\n  Hello\n{% endblock %}\n",
+            "content",
+            (3, 1, 6, 0, 3),
+            "content",
+        ),
+    ] {
+        let file = analyze_source_code(filename, source).expect("Twig analysis should succeed");
+        assert_eq!(file.function_list.len(), 1);
+        let function = &file.function_list[0];
+        assert_eq!(function.name, name);
+        assert_eq!(
+            (
+                function.nloc,
+                function.cyclomatic_complexity,
+                function.token_count,
+                function.parameter_count(),
+                function.length(),
+            ),
+            expected
+        );
+        assert_eq!(function.long_name, long_name);
+        assert_eq!((function.start_line, function.end_line), (1, 3));
+    }
+
     let c_like_source = concat!(
         "class Greeter {\n",
         "  int add(int a, int b) {\n",

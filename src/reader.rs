@@ -65,6 +65,7 @@ pub static READERS: &[&ReaderSpec] = &[
     &ocaml::SPEC,
     &fsharp::SPEC,
     &gherkin::SPEC,
+    &twig::SPEC,
 ];
 
 pub fn reader_for_filename(filename: &str) -> Option<&'static ReaderSpec> {
@@ -108,3 +109,4 @@ pub mod cobol;
 pub mod ocaml;
 pub mod fsharp;
 pub mod gherkin;
+pub mod twig;
