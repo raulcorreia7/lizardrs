@@ -1,0 +1,223 @@
+use crate::model::{FileInformation, FunctionInfo};
+use crate::token::Token;
+use std::collections::BTreeSet;
+
+#[derive(Clone, Debug)]
+pub enum Nesting {
+    Bare,
+    Namespace(String),
+    Function(String),
+}
+
+impl Nesting {
+    fn name_in_space(&self) -> String {
+        match self {
+            Self::Bare => String::new(),
+            Self::Function(name) => format!("{name}."),
+            Self::Namespace(name) if name.is_empty() => String::new(),
+            Self::Namespace(name) => format!("{name}::"),
+        }
+    }
+}
+
+pub struct AnalysisContext {
+    pub fileinfo: FileInformation,
+    pub current_line: i64,
+    pub forgive: bool,
+    pub forgive_global: bool,
+    pub newline: bool,
+    pub global_pseudo_function: FunctionInfo,
+    pub current_function: FunctionInfo,
+    pub stacked_functions: Vec<FunctionInfo>,
+    pub nesting_stack: Vec<Nesting>,
+    pub conditions: BTreeSet<String>,
+    pub language_names: Vec<String>,
+    pub generated_code: bool,
+}
+
+impl AnalysisContext {
+    pub fn new(filename: &str, language_names: &[&str], conditions: &[&str]) -> Self {
+        let global = FunctionInfo::new("*global*", filename, 0);
+        Self {
+            fileinfo: FileInformation::new(filename, 0),
+            current_line: 1,
+            forgive: false,
+            forgive_global: false,
+            newline: true,
+            global_pseudo_function: global.clone(),
+            current_function: global,
+            stacked_functions: Vec::new(),
+            nesting_stack: Vec::new(),
+            conditions: conditions.iter().map(|condition| (*condition).to_owned()).collect(),
+            language_names: language_names
+                .iter()
+                .map(|name| (*name).to_owned())
+                .collect(),
+            generated_code: false,
+        }
+    }
+
+    pub fn process_token(&mut self, token: Token) -> Option<Token> {
+        if self.generated_code {
+            return None;
+        }
+        if token.is_comment() {
+            self.handle_comment(&token.text);
+            if self.generated_code {
+                return None;
+            }
+            for _ in token.text.lines().skip(1) {
+                self.consume_newline();
+            }
+            return None;
+        }
+        if token.is_whitespace() {
+            return None;
+        }
+        if token.is_newline() {
+            self.consume_newline();
+            return None;
+        }
+
+        let newlines = token.newline_count();
+        self.current_line += newlines;
+        let count = newlines + i64::from(self.newline);
+        self.add_nloc(count);
+        self.newline = false;
+        self.fileinfo.token_count += 1;
+        self.current_function.token_count += 1;
+        if self.conditions.contains(&token.text) && !token.member_name {
+            self.add_condition(1);
+        }
+        Some(token)
+    }
+
+    fn consume_newline(&mut self) {
+        self.current_line += 1;
+        self.newline = true;
+    }
+
+    fn handle_comment(&mut self, comment: &str) {
+        let stripped = comment.trim();
+        let body = stripped
+            .strip_prefix("//")
+            .or_else(|| stripped.strip_prefix("/*"))
+            .unwrap_or(stripped)
+            .trim();
+        if body.starts_with("#lizard forgive global") {
+            self.forgive_global = true;
+        } else if body.starts_with("#lizard forgives(") {
+            if let Some(start) = body.find('(') {
+                if let Some(end) = body[start..].find(')') {
+                    let metrics = &body[start + 1..start + end];
+                    self.current_function.forgiven_metrics.extend(
+                        metrics
+                            .split(',')
+                            .map(str::trim)
+                            .filter(|metric| !metric.is_empty())
+                            .map(str::to_owned),
+                    );
+                }
+            }
+        } else if body.starts_with("#lizard forgive") {
+            self.forgive = true;
+        }
+        if comment.contains("GENERATED CODE") {
+            self.generated_code = true;
+        }
+    }
+
+    pub fn add_nloc(&mut self, count: i64) {
+        self.fileinfo.nloc += count;
+        self.current_function.nloc += count;
+        self.current_function.end_line = self.current_line;
+        self.newline = count > 0;
+    }
+
+    pub fn with_namespace(&self, name: &str) -> String {
+        let mut names = vec![name.to_owned()];
+        for nesting in self.nesting_stack.iter().rev() {
+            names.push(nesting.name_in_space());
+            if matches!(nesting, Nesting::Function(_)) {
+                break;
+            }
+        }
+        names.reverse();
+        names.concat()
+    }
+
+    pub fn add_bare_nesting(&mut self) {
+        self.nesting_stack.push(Nesting::Bare);
+    }
+
+    pub fn add_namespace(&mut self, name: &str) {
+        self.nesting_stack.push(Nesting::Namespace(name.to_owned()));
+    }
+
+    pub fn start_function(&mut self, name: &str) {
+        let enclosing_is_global = self.current_function.name == "*global*";
+        let qualified_name = self.with_namespace(name);
+        let start_line = self.current_line;
+        let filename = self.fileinfo.filename.clone();
+        let enclosing = std::mem::replace(
+            &mut self.current_function,
+            FunctionInfo::new(qualified_name, filename, start_line),
+        );
+        self.current_function.defined_in_function = !enclosing_is_global;
+        self.current_function.top_nesting_level = self.nesting_stack.len() as i64;
+        self.stacked_functions.push(enclosing);
+        let function_name = self.current_function.name.clone();
+        self.nesting_stack.push(Nesting::Function(function_name));
+    }
+
+    pub fn set_declaration_token_count(&mut self, count: usize) {
+        self.current_function.token_count = count as i64;
+    }
+
+    pub fn pop_nesting(&mut self) {
+        let Some(nesting) = self.nesting_stack.pop() else {
+            return;
+        };
+        if !matches!(nesting, Nesting::Function(_)) {
+            return;
+        }
+
+        let end_line = self.current_function.end_line;
+        let enclosing = self
+            .stacked_functions
+            .pop()
+            .unwrap_or_else(|| self.global_pseudo_function.clone());
+        let finished = std::mem::replace(&mut self.current_function, enclosing);
+        self.current_function.end_line = end_line;
+        if !self.forgive && (finished.name != "*global*" || !self.forgive_global) {
+            self.fileinfo.function_list.push(finished);
+        }
+        self.forgive = false;
+    }
+
+    pub fn add_condition(&mut self, increment: i64) {
+        self.current_function.cyclomatic_complexity += increment;
+    }
+
+    pub fn add_to_long_name(&mut self, suffix: &str) {
+        self.current_function.add_to_long_name(suffix);
+    }
+
+    pub fn parameter(&mut self, token: &str, name: Option<&str>) {
+        self.current_function.add_parameter(token, name);
+    }
+
+    pub fn finish(mut self) -> FileInformation {
+        if self.current_function.name != "*global*" {
+            let enclosing = self
+                .stacked_functions
+                .pop()
+                .unwrap_or_else(|| self.global_pseudo_function.clone());
+            let finished = std::mem::replace(&mut self.current_function, enclosing);
+            if !self.forgive {
+                self.fileinfo.function_list.push(finished);
+            }
+        }
+        self.fileinfo
+    }
+}

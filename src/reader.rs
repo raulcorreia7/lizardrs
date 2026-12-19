@@ -1,0 +1,47 @@
+use crate::analysis::AnalysisContext;
+use crate::token::Token;
+
+pub type TokenizeFn = fn(&str) -> Vec<Token>;
+pub type AnalyzeFn = fn(&str, Vec<Token>, &mut AnalysisContext) -> Result<(), String>;
+
+#[derive(Clone, Copy, Debug)]
+pub struct ReaderSpec {
+    pub extensions: &'static [&'static str],
+    pub language_names: &'static [&'static str],
+    pub conditions: &'static [&'static str],
+    pub tokenize: TokenizeFn,
+    pub analyze: AnalyzeFn,
+}
+
+impl ReaderSpec {
+    pub fn matches(&self, filename: &str) -> bool {
+        let lowercase = filename.to_lowercase();
+        self.extensions.iter().any(|extension| {
+            lowercase
+                .rsplit_once('.')
+                .is_some_and(|(_, actual)| actual == extension.to_lowercase())
+        })
+    }
+
+    pub fn supports_language(&self, languages: &[String]) -> bool {
+        languages.is_empty()
+            || self
+                .language_names
+                .iter()
+                .any(|name| languages.iter().any(|requested| requested == name))
+    }
+}
+
+pub static READERS: &[&ReaderSpec] = &[&clike::SPEC, &rust::SPEC];
+
+pub fn reader_for_filename(filename: &str) -> Option<&'static ReaderSpec> {
+    READERS.iter().copied().find(|reader| reader.matches(filename))
+}
+
+pub fn fallback_reader() -> &'static ReaderSpec {
+    &clike::SPEC
+}
+
+pub mod clike;
+pub mod common;
+pub mod rust;
