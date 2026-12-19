@@ -5,13 +5,22 @@ use crate::model::FunctionInfo;
 use crate::token::{tokenize_c_like, tokenize_javascript, tokenize_tsx, Token};
 
 pub(crate) fn tokenize(source: &str) -> Vec<Token> {
+    tokenize_markup(source, false)
+}
+
+pub(crate) fn tokenize_svelte(source: &str) -> Vec<Token> {
+    tokenize_markup(source, true)
+}
+
+fn tokenize_markup(source: &str, svelte: bool) -> Vec<Token> {
     let mut result = Vec::new();
     let mut position = 0;
+    let mut raw_style = false;
     while let Some(relative_start) = source[position..].find("<script") {
         let start = position + relative_start;
-        emit_markup_newlines(&source[position..start], &mut result);
+        emit_markup(&source[position..start], &mut result, svelte, &mut raw_style);
         let Some(tag_end) = source[start..].find('>') else {
-            emit_markup_newlines(&source[start..], &mut result);
+            emit_markup(&source[start..], &mut result, svelte, &mut raw_style);
             break;
         };
         let code_start = start + tag_end + 1;
@@ -44,7 +53,7 @@ pub(crate) fn tokenize(source: &str) -> Vec<Token> {
         position = code_end + "</script>".len();
     }
     if position < source.len() {
-        emit_markup_newlines(&source[position..], &mut result);
+        emit_markup(&source[position..], &mut result, svelte, &mut raw_style);
     }
     result
 }
@@ -55,8 +64,12 @@ pub(crate) fn analyze(
     svelte: bool,
 ) -> Result<(), String> {
     let mut script: Option<(Vec<Token>, bool)> = None;
+    let mut script_seen = false;
+    let mut markup_start = None;
+    let mut markup_end = 0;
     for token in tokens {
         if token.text.starts_with("<script") {
+            script_seen = true;
             script = Some((Vec::new(), is_module_script(&token.text)));
             continue;
         }
@@ -69,13 +82,40 @@ pub(crate) fn analyze(
         if let Some((tokens, _)) = script.as_mut() {
             tokens.push(token);
         } else {
+            let code = is_code(&token) && !token.text.trim().is_empty();
             let _ = context.process_token(token);
+            if svelte && code {
+                markup_start.get_or_insert(context.current_line);
+                markup_end = context.current_line;
+            }
         }
     }
     if let Some((tokens, module)) = script.take() {
         analyze_script(tokens, module, context, svelte)?;
     }
+    if svelte && !script_seen {
+        if let Some(start) = markup_start {
+            add_markup_component(context, start, markup_end);
+        }
+    }
     Ok(())
+}
+
+fn add_markup_component(context: &mut AnalysisContext, start_line: i64, end_line: i64) {
+    let metrics = context.current_function.clone();
+    if metrics.token_count <= 1 {
+        return;
+    }
+    let mut component = FunctionInfo::new(
+        "(component)",
+        context.fileinfo.filename.clone(),
+        start_line,
+    );
+    component.nloc = (metrics.nloc - 1).max(0);
+    component.token_count = metrics.token_count - 1;
+    component.cyclomatic_complexity = metrics.cyclomatic_complexity;
+    component.end_line = end_line;
+    context.fileinfo.function_list.push(component);
 }
 
 fn analyze_script(
@@ -222,12 +262,93 @@ fn add_component(
     context.fileinfo.function_list.push(component);
 }
 
-fn emit_markup_newlines(text: &str, result: &mut Vec<Token>) {
+fn emit_markup(text: &str, result: &mut Vec<Token>, svelte: bool, raw_style: &mut bool) {
     for ending in text.split_inclusive('\n') {
+        let content = ending.strip_suffix('\n').unwrap_or(ending);
+        let content = content.strip_suffix('\r').unwrap_or(content);
+        if svelte {
+            emit_expressions(content, result, raw_style);
+        }
         if ending.ends_with('\n') {
             result.extend(tokenize_c_like("\n"));
         } else if ending.ends_with('\r') {
             result.extend(tokenize_c_like("\r"));
         }
     }
+}
+
+fn emit_expressions(text: &str, result: &mut Vec<Token>, raw_style: &mut bool) {
+    let mut position = 0;
+    while position < text.len() {
+        if *raw_style {
+            let Some(end) = text[position..].find("</style>") else {
+                return;
+            };
+            *raw_style = false;
+            position += end + "</style>".len();
+            continue;
+        }
+        let style = text[position..].find("<style");
+        let brace = text[position..].find('{');
+        match (style, brace) {
+            (Some(style), Some(brace)) if style < brace => {
+                *raw_style = true;
+                position += style + "<style".len();
+            }
+            (Some(style), _) => {
+                *raw_style = true;
+                position += style + "<style".len();
+            }
+            (None, Some(brace)) => {
+                let start = position + brace;
+                let Some(end) = markup_expression_end(text, start) else {
+                    return;
+                };
+                let inner = &text[start + 1..end];
+                if !inner.trim().is_empty() {
+                    result.extend(tokenize_javascript(inner));
+                    result.push(Token::new(";"));
+                }
+                position = end + 1;
+            }
+            _ => return,
+        }
+    }
+}
+
+fn markup_expression_end(text: &str, start: usize) -> Option<usize> {
+    let mut depth = 0_usize;
+    let mut quote = None;
+    let mut escaped = false;
+    for (relative, character) in text[start..].char_indices() {
+        if escaped {
+            escaped = false;
+            continue;
+        }
+        if character == '\\' {
+            escaped = true;
+            continue;
+        }
+        if let Some(delimiter) = quote {
+            if character == delimiter {
+                quote = None;
+            }
+            continue;
+        }
+        if matches!(character, '"' | '\'') {
+            quote = Some(character);
+            continue;
+        }
+        match character {
+            '{' => depth += 1,
+            '}' => {
+                depth = depth.saturating_sub(1);
+                if depth == 0 {
+                    return Some(start + relative);
+                }
+            }
+            _ => {}
+        }
+    }
+    None
 }

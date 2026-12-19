@@ -5,8 +5,8 @@ use crate::token::Token;
 pub static SPEC: ReaderSpec = ReaderSpec {
     extensions: &["svelte"],
     language_names: &["svelte"],
-    conditions: &["if", "for", "while", "catch", "&&", "||", "case", "?"],
-    tokenize: super::markup::tokenize,
+    conditions: &["if", "for", "while", "catch", "&&", "||", "??", "case", "?"],
+    tokenize: super::markup::tokenize_svelte,
     analyze,
 };
 
