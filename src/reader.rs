@@ -61,6 +61,7 @@ pub static READERS: &[&ReaderSpec] = &[
     &st::SPEC,
     &r::SPEC,
     &plsql::SPEC,
+    &cobol::SPEC,
 ];
 
 pub fn reader_for_filename(filename: &str) -> Option<&'static ReaderSpec> {
@@ -99,3 +100,4 @@ pub mod fortran;
 pub mod st;
 pub mod r;
 pub mod plsql;
+pub mod cobol;

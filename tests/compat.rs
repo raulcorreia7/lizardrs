@@ -1037,6 +1037,34 @@ fn main() {
     );
     assert_eq!((procedure.start_line, procedure.end_line), (1, 10));
 
+    let cobol = analyze_source_code(
+        "sample.cbl",
+        concat!(
+            "000100 IDENTIFICATION DIVISION.\n",
+            "000200 PROGRAM-ID. HELLO.\n",
+            "000300 PROCEDURE DIVISION.\n",
+            "000400 MAIN.\n",
+            "000500     MOVE \"HI\" TO WS-MSG.\n",
+            "000600     GOBACK.\n",
+        ),
+    )
+    .expect("COBOL analysis should succeed");
+    assert_eq!(cobol.function_list.len(), 1);
+    let main = &cobol.function_list[0];
+    assert_eq!(
+        (
+            main.nloc,
+            main.cyclomatic_complexity,
+            main.token_count,
+            main.parameter_count(),
+            main.length(),
+        ),
+        (3, 1, 8, 0, 3)
+    );
+    assert_eq!(main.name, "MAIN");
+    assert_eq!(main.long_name, "MAIN");
+    assert_eq!((main.start_line, main.end_line), (4, 6));
+
     let c_like_source = concat!(
         "class Greeter {\n",
         "  int add(int a, int b) {\n",
