@@ -22,6 +22,13 @@ impl Extension for Cognitive {
         let match_language = indented_language
             || file.language_names.iter().any(|name| name == "rust");
         let when_language = file.language_names.iter().any(|name| name == "kotlin");
+        let gated = file.language_names.iter().any(|name| {
+            matches!(
+                name.as_str(),
+                "cpp" | "java" | "csharp" | "objectivec" | "objective-c" | "objc" | "ttcn"
+                    | "swift"
+            )
+        });
         let goto_language = file.language_names.iter().any(|name| {
             matches!(
                 name.as_str(),
@@ -38,6 +45,7 @@ impl Extension for Cognitive {
                 match_language,
                 when_language,
                 goto_language,
+                gated,
             )
             .run(&function.tokens);
             function.extra.insert(
@@ -133,6 +141,7 @@ impl<'a> CognitiveCounter<'a> {
         match_language: bool,
         when_language: bool,
         goto_language: bool,
+        gated: bool,
     ) -> Self {
         Self {
             function_name,
@@ -151,7 +160,7 @@ impl<'a> CognitiveCounter<'a> {
             logical: BTreeMap::new(),
             previous: None,
             previous2: None,
-            body_started: !brace_language,
+            body_started: indented_language || !gated,
             pending_else_if: false,
             do_tail: false,
             recursed: false,
