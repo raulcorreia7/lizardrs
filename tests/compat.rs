@@ -915,6 +915,49 @@ fn main() {
     assert_eq!((main.start_line, main.end_line), (7, 9));
     assert_eq!(main.long_name, "main( )");
 
+    let st = analyze_source_code(
+        "sample.st",
+        concat!(
+            "FUNCTION Add\n",
+            "  IF 1 > 0 AND 1 THEN\n",
+            "    1;\n",
+            "  END_IF\n",
+            "END_FUNCTION\n",
+            "FUNCTION Main\n",
+            "  1;\n",
+            "END_FUNCTION\n",
+        ),
+    )
+    .expect("Structured Text analysis should succeed");
+    assert_eq!(st.function_list.len(), 2);
+    let add = st
+        .function_list
+        .iter()
+        .find(|function| function.name == "Add")
+        .expect("Structured Text Add function");
+    assert_eq!(
+        (
+            add.nloc,
+            add.cyclomatic_complexity,
+            add.token_count,
+            add.parameter_count(),
+            add.length(),
+        ),
+        (5, 3, 12, 0, 5)
+    );
+    assert_eq!(add.long_name, "Add");
+    let main = st
+        .function_list
+        .iter()
+        .find(|function| function.name == "Main")
+        .expect("Structured Text Main function");
+    assert_eq!(
+        (main.nloc, main.cyclomatic_complexity, main.token_count, main.parameter_count()),
+        (3, 1, 4, 0)
+    );
+    assert_eq!((main.start_line, main.end_line), (6, 8));
+    assert_eq!(main.long_name, "Main");
+
     let c_like_source = concat!(
         "class Greeter {\n",
         "  int add(int a, int b) {\n",
