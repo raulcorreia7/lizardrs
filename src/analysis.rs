@@ -51,6 +51,7 @@ pub struct AnalysisContext {
     pub extensions: Vec<Arc<dyn Extension>>,
     pub record_tokens: bool,
     pub source_tokens: Vec<SourceToken>,
+    pub component_lines: Option<BTreeSet<i64>>,
     pub discard_unclosed_function: bool,
     pub current_indent: usize,
 }
@@ -80,6 +81,7 @@ impl AnalysisContext {
             extensions: Vec::new(),
             record_tokens: false,
             source_tokens: Vec::new(),
+            component_lines: None,
             discard_unclosed_function: false,
             current_indent: 0,
         }
@@ -171,6 +173,11 @@ impl AnalysisContext {
         let count = newlines + i64::from(self.newline);
         self.add_nloc(count);
         self.newline = false;
+        if self.current_function.name == "(component)" {
+            if let Some(lines) = &mut self.component_lines {
+                lines.insert(self.current_line);
+            }
+        }
         self.fileinfo.token_count += 1;
         self.current_function.token_count += 1;
         if self.conditions.contains(&token.text) && !token.member_name && !token.ignored_condition {

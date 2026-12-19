@@ -26,22 +26,58 @@ pub fn analyze(
     component.token_count = 0;
     component.end_line = 0;
     let mut owner_module = false;
+    context.component_lines = Some(std::collections::BTreeSet::new());
     set_owner(context, &component);
     let mut script: Option<(Vec<Token>, bool, i64)> = None;
     let mut markup = Vec::new();
     let mut line = 1_i64;
+    let mut shared_component_line = None;
+    let mut last_code_line = 0_i64;
+    let mut last_code_owner_module = false;
 
     for token in tokens {
         let token_line = line;
         line += token.newline_count();
-        if component.start_line == 0
-            && !owner_module
-            && token.is_code()
+        let code = token.is_code()
             && !token.text.trim().is_empty()
             && !token.text.starts_with("<script")
-            && token.text != "</script>"
-        {
+            && token.text != "</script>";
+        if let Some(shared_line) = shared_component_line {
+            if code && !owner_module {
+                if token_line == shared_line {
+                    if component.start_line == 0 {
+                        set_component_start(context, &mut component, token_line);
+                    }
+                    let already_counted = context
+                        .component_lines
+                        .as_ref()
+                        .is_some_and(|lines| lines.contains(&shared_line));
+                    if !already_counted {
+                        if component.nloc == 0 {
+                            component.nloc = 1;
+                        } else {
+                            component.nloc += 1;
+                        }
+                        if let Some(lines) = &mut context.component_lines {
+                            lines.insert(shared_line);
+                        }
+                    }
+                    sync_component(context, &component);
+                }
+                shared_component_line = None;
+            } else if token.is_newline()
+                || token.text.starts_with("<script")
+                || token.text == "</script>"
+            {
+                shared_component_line = None;
+            }
+        }
+        if component.start_line == 0 && !owner_module && code {
             set_component_start(context, &mut component, token_line);
+        }
+        if code {
+            last_code_line = token_line;
+            last_code_owner_module = owner_module;
         }
         if token.text.starts_with("<script") {
             if !markup.is_empty() {
@@ -87,6 +123,9 @@ pub fn analyze(
                     &mut component,
                     &mut owner_module,
                 );
+                if module_script && last_code_owner_module && last_code_line == token_line {
+                    shared_component_line = Some(last_code_line);
+                }
             }
             emit_tag_newlines(context, token.newline_count());
             continue;
@@ -172,6 +211,20 @@ fn set_component_start(
         .find(|function| function.name == "(component)")
     {
         enclosing.start_line = line;
+    }
+}
+
+fn sync_component(context: &mut AnalysisContext, component: &FunctionInfo) {
+    if context.current_function.name == "(component)" {
+        context.current_function = component.clone();
+    }
+    if context.global_pseudo_function.name == "(component)" {
+        context.global_pseudo_function = component.clone();
+    }
+    for function in &mut context.stacked_functions {
+        if function.name == "(component)" {
+            *function = component.clone();
+        }
     }
 }
 
