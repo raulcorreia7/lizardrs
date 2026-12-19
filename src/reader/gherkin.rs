@@ -44,6 +44,9 @@ pub fn analyze(
         }
         let _ = context.process_token(token);
     }
+    if in_function {
+        context.pop_nesting();
+    }
     Ok(())
 }
 

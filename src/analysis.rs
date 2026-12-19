@@ -1,6 +1,6 @@
 use crate::extension::Extension;
 use crate::model::{FileInformation, FunctionInfo, SourceToken};
-use crate::token::Token;
+use crate::token::{Token, TokenKind};
 use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Arc;
 
@@ -34,11 +34,14 @@ pub struct AnalysisContext {
     pub nesting_stack: Vec<Nesting>,
     pub conditions: BTreeSet<String>,
     pub extension_counters: BTreeMap<String, i64>,
+    pub extension_text: BTreeMap<String, String>,
+    pub extension_lists: BTreeMap<String, Vec<String>>,
     pub language_names: Vec<String>,
     pub generated_code: bool,
     pub extensions: Vec<Arc<dyn Extension>>,
     pub record_tokens: bool,
     pub source_tokens: Vec<SourceToken>,
+    pub discard_unclosed_function: bool,
 }
 
 impl AnalysisContext {
@@ -56,6 +59,8 @@ impl AnalysisContext {
             nesting_stack: Vec::new(),
             conditions: conditions.iter().map(|condition| (*condition).to_owned()).collect(),
             extension_counters: BTreeMap::new(),
+            extension_text: BTreeMap::new(),
+            extension_lists: BTreeMap::new(),
             language_names: language_names
                 .iter()
                 .map(|name| (*name).to_owned())
@@ -64,11 +69,25 @@ impl AnalysisContext {
             extensions: Vec::new(),
             record_tokens: false,
             source_tokens: Vec::new(),
+            discard_unclosed_function: false,
         }
     }
 
     pub fn process_token(&mut self, token: Token) -> Option<Token> {
         if self.generated_code {
+            return None;
+        }
+        if token.kind == TokenKind::Preprocessor {
+            let name = token
+                .text
+                .trim_start_matches('#')
+                .trim_start()
+                .split(|character: char| !character.is_alphanumeric() && character != '_')
+                .next()
+                .unwrap_or("");
+            if matches!(name, "if" | "ifdef" | "elif") {
+                self.add_condition(1);
+            }
             return None;
         }
         let extensions = std::mem::take(&mut self.extensions);
@@ -122,15 +141,19 @@ impl AnalysisContext {
         self.newline = false;
         self.fileinfo.token_count += 1;
         self.current_function.token_count += 1;
-        if self.conditions.contains(&token.text) && !token.member_name {
+        if self.conditions.contains(&token.text) && !token.member_name && !token.ignored_condition {
             self.add_condition(1);
         }
         if self.record_tokens {
-            self.source_tokens.push(SourceToken {
+            let source_token = SourceToken {
                 text: token.text.clone(),
                 line: self.current_line,
                 member_name: token.member_name,
-            });
+                optional: token.optional,
+                ignored_condition: token.ignored_condition,
+            };
+            self.source_tokens.push(source_token.clone());
+            self.current_function.tokens.push(source_token);
         }
         Some(token)
     }
@@ -213,6 +236,30 @@ impl AnalysisContext {
         self.nesting_stack.push(Nesting::Function(function_name));
     }
 
+    pub fn start_function_with_tokens(
+        &mut self,
+        name: &str,
+        tokens: &[Token],
+        start_line: i64,
+    ) {
+        self.start_function(name);
+        let mut line = start_line;
+        let mut captured = Vec::new();
+        for token in tokens {
+            if token.is_code() {
+                captured.push(SourceToken {
+                    text: token.text.clone(),
+                    line,
+                    member_name: token.member_name,
+                    optional: token.optional,
+                    ignored_condition: token.ignored_condition,
+                });
+            }
+            line += token.newline_count();
+        }
+        self.current_function.tokens = captured;
+    }
+
     pub fn set_declaration_token_count(&mut self, count: usize) {
         self.current_function.token_count = count as i64;
     }
@@ -242,6 +289,20 @@ impl AnalysisContext {
         self.current_function.cyclomatic_complexity += increment;
     }
 
+    pub fn add_nd_condition(&mut self, increment: i64) {
+        self.current_function.nesting_depth += increment;
+        self.current_function.max_nesting_depth = self
+            .current_function
+            .max_nesting_depth
+            .max(self.current_function.nesting_depth);
+    }
+
+    pub fn abandon_declaration(&mut self) {
+        if self.current_function.name == "*global*" {
+            self.forgive = false;
+        }
+    }
+
     pub fn add_to_long_name(&mut self, suffix: &str) {
         self.current_function.add_to_long_name(suffix);
     }
@@ -250,8 +311,29 @@ impl AnalysisContext {
         self.current_function.add_parameter(token, name);
     }
 
+    pub fn end_of_function(&mut self) {
+        if !self.forgive
+            && (self.current_function.name != "*global*" || !self.forgive_global)
+        {
+            self.fileinfo
+                .function_list
+                .push(self.current_function.clone());
+        }
+        self.forgive = false;
+        if let Some(enclosing) = self.stacked_functions.pop() {
+            self.current_function = enclosing;
+        } else if self.current_function.name != "*global*" {
+            self.current_function = self.global_pseudo_function.clone();
+        }
+    }
+
     pub fn finish(mut self) -> FileInformation {
-        if self.current_function.name != "*global*" {
+        let function_is_open = self
+            .nesting_stack
+            .iter()
+            .any(|nesting| matches!(nesting, Nesting::Function(_)));
+        let discard_open = self.discard_unclosed_function && function_is_open;
+        if self.current_function.name != "*global*" && !discard_open {
             let enclosing = self
                 .stacked_functions
                 .pop()
@@ -262,6 +344,7 @@ impl AnalysisContext {
             }
         }
         self.fileinfo.tokens = std::mem::take(&mut self.source_tokens);
+        self.fileinfo.language_names = self.language_names.clone();
         self.fileinfo
     }
 }

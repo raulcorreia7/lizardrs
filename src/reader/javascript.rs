@@ -7,7 +7,7 @@ use crate::token::{tokenize_c_like, Token};
 pub static SPEC: ReaderSpec = ReaderSpec {
     extensions: &["js", "cjs", "mjs"],
     language_names: &["javascript", "js"],
-    conditions: &["if", "for", "while", "catch", "&&", "||", "case", "?"],
+    conditions: &["if", "for", "while", "catch", "&&", "||", "??", "case", "?"],
     tokenize: tokenize_c_like,
     analyze,
 };
@@ -15,7 +15,7 @@ pub static SPEC: ReaderSpec = ReaderSpec {
 pub static TYPESCRIPT_SPEC: ReaderSpec = ReaderSpec {
     extensions: &["ts"],
     language_names: &["typescript", "ts"],
-    conditions: &["if", "for", "while", "catch", "&&", "||", "case", "?"],
+    conditions: &["if", "for", "while", "catch", "&&", "||", "??", "case", "?"],
     tokenize: tokenize_c_like,
     analyze,
 };
@@ -23,7 +23,7 @@ pub static TYPESCRIPT_SPEC: ReaderSpec = ReaderSpec {
 pub static TSX_SPEC: ReaderSpec = ReaderSpec {
     extensions: &["tsx", "jsx"],
     language_names: &["tsx", "jsx"],
-    conditions: &["if", "for", "while", "catch", "&&", "||", "case", "?"],
+    conditions: &["if", "for", "while", "catch", "&&", "||", "??", "case", "?"],
     tokenize: tokenize_c_like,
     analyze,
 };

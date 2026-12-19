@@ -62,6 +62,8 @@ pub struct SourceToken {
     pub text: String,
     pub line: i64,
     pub member_name: bool,
+    pub optional: bool,
+    pub ignored_condition: bool,
 }
 
 #[derive(Clone, Debug)]
@@ -77,7 +79,14 @@ pub struct FunctionInfo {
     pub parameter_names: Option<Vec<String>>,
     pub filename: String,
     pub top_nesting_level: i64,
+    pub nesting_depth: i64,
     pub max_nesting_depth: i64,
+    pub max_nested_structures: i64,
+    pub fan_in: i64,
+    pub fan_out: i64,
+    pub general_fan_out: i64,
+    pub complex_tags: Option<Vec<(String, i64)>>,
+    pub tokens: Vec<SourceToken>,
     pub defined_in_function: bool,
     pub forgiven_metrics: BTreeSet<String>,
     pub extra: BTreeMap<String, MetricValue>,
@@ -98,7 +107,14 @@ impl FunctionInfo {
             parameter_names: None,
             filename: filename.into(),
             top_nesting_level: -1,
+            nesting_depth: 0,
             max_nesting_depth: 0,
+            max_nested_structures: 0,
+            fan_in: 0,
+            fan_out: 0,
+            general_fan_out: 0,
+            complex_tags: None,
+            tokens: Vec::new(),
             defined_in_function: false,
             forgiven_metrics: BTreeSet::new(),
             extra: BTreeMap::new(),
@@ -182,6 +198,10 @@ impl FunctionInfo {
             "parameter_count" => Some((self.parameter_count() as i64).into()),
             "length" => Some(self.length().into()),
             "max_nesting_depth" => Some(self.max_nesting_depth.into()),
+            "max_nested_structures" => Some(self.max_nested_structures.into()),
+            "fan_in" => Some(self.fan_in.into()),
+            "fan_out" => Some(self.fan_out.into()),
+            "general_fan_out" => Some(self.general_fan_out.into()),
             "location" => Some(self.location().into()),
             _ => self.extra.get(name).cloned(),
         }
@@ -192,6 +212,11 @@ impl FunctionInfo {
             "nloc" => self.nloc = numeric(value),
             "cyclomatic_complexity" => self.cyclomatic_complexity = numeric(value),
             "token_count" => self.token_count = numeric(value),
+            "max_nesting_depth" => self.max_nesting_depth = numeric(value),
+            "max_nested_structures" => self.max_nested_structures = numeric(value),
+            "fan_in" => self.fan_in = numeric(value),
+            "fan_out" => self.fan_out = numeric(value),
+            "general_fan_out" => self.general_fan_out = numeric(value),
             _ => {
                 self.extra.insert(name.to_owned(), value);
             }
@@ -245,6 +270,7 @@ pub struct FileInformation {
     pub token_count: i64,
     pub extra: BTreeMap<String, MetricValue>,
     pub tokens: Vec<SourceToken>,
+    pub language_names: Vec<String>,
 }
 
 impl FileInformation {
@@ -256,6 +282,7 @@ impl FileInformation {
             token_count: 0,
             extra: BTreeMap::new(),
             tokens: Vec::new(),
+            language_names: Vec::new(),
         }
     }
 
@@ -331,6 +358,7 @@ impl AllResult {
             extra: BTreeMap::new(),
             // Aggregate summaries do not duplicate per-file token streams.
             tokens: Vec::new(),
+            language_names: Vec::new(),
         }
     }
 }

@@ -43,6 +43,9 @@ pub fn analyze(
         }
         let _ = processed;
     }
+    if context.current_function.name != "*global*" {
+        context.end_of_function();
+    }
     Ok(())
 }
 

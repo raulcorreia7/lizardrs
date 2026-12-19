@@ -45,6 +45,10 @@ pub trait Extension: Send + Sync {
 
     fn start_file(&self, _context: &mut AnalysisContext) {}
 
+    fn preprocess_tokens(&self, tokens: Vec<Token>, _context: &mut AnalysisContext) -> Vec<Token> {
+        tokens
+    }
+
     fn needs_tokens(&self) -> bool {
         false
     }
@@ -54,6 +58,8 @@ pub trait Extension: Send + Sync {
     }
 
     fn process_file(&self, _file: &mut FileInformation) {}
+
+    fn end_file(&self, _context: &mut AnalysisContext) {}
 
     fn cross_file(&self, _files: &mut Vec<FileInformation>) {}
 

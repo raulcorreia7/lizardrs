@@ -114,6 +114,9 @@ pub fn analyze(
             }
         }
     }
+    if end_pending {
+        context.pop_nesting();
+    }
     Ok(())
 }
 

@@ -106,6 +106,9 @@ pub(crate) fn analyze_keyword(
 
         index += 1;
     }
+    while function_indents.pop().is_some() {
+        context.pop_nesting();
+    }
     Ok(())
 }
 

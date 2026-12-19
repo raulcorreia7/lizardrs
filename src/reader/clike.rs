@@ -3,7 +3,7 @@ use super::common::{
 };
 use crate::analysis::AnalysisContext;
 use crate::reader::ReaderSpec;
-use crate::token::{tokenize_c_like, Token};
+use crate::token::{tokenize_c_like, Token, TokenKind};
 
 pub static SPEC: ReaderSpec = ReaderSpec {
     extensions: &["c", "cpp", "cc", "cxx", "h", "hh", "hpp"],
@@ -25,7 +25,59 @@ pub fn analyze(
     tokens: Vec<Token>,
     context: &mut AnalysisContext,
 ) -> Result<(), String> {
+    let tokens = preprocess_c_like(tokens, context);
     analyze_impl(&[], tokens, context)
+}
+
+fn preprocess_c_like(tokens: Vec<Token>, context: &mut AnalysisContext) -> Vec<Token> {
+    let mut result = Vec::new();
+    let mut tilde = false;
+    for token in tokens {
+        if tilde {
+            result.push(Token::new(format!("~{}", token.text)));
+            tilde = false;
+            continue;
+        }
+        if token.text == "~" {
+            tilde = true;
+            continue;
+        }
+        if token.is_whitespace() && !token.is_newline() {
+            continue;
+        }
+        if token.kind == TokenKind::Preprocessor {
+            preprocess_macro(&token, context, &mut result);
+        } else {
+            result.push(token);
+        }
+    }
+    result
+}
+
+fn preprocess_macro(token: &Token, context: &mut AnalysisContext, result: &mut Vec<Token>) {
+    let text = token.text.strip_prefix('#').unwrap_or(&token.text);
+    let text = text.trim_start();
+    let name_end = text
+        .find(|character: char| !character.is_alphanumeric() && character != '_')
+        .unwrap_or(text.len());
+    let name = &text[..name_end];
+    let remainder = text[name_end..].trim_start();
+    if matches!(name, "if" | "ifdef" | "elif") {
+        let mut condition = Token::new(format!("#{name}"));
+        condition.kind = TokenKind::Preprocessor;
+        result.push(condition);
+    }
+    if name == "include" {
+        result.push(Token::new("#include"));
+        result.push(Token::new(if remainder.is_empty() {
+            "\"\""
+        } else {
+            remainder
+        }));
+    }
+    for _ in 0..remainder.matches('\n').count() {
+        result.push(Token::newline());
+    }
 }
 
 pub(crate) fn analyze_keywords(
@@ -48,12 +100,12 @@ fn analyze_impl(
 
     while index < tokens.len() {
         let token = tokens[index].clone();
-        if pending.is_none() {
+        if pending.is_none() && context.current_function.name == "*global*" {
             if keywords.is_empty() && token.text == "(" {
                 pending = function_declaration(&tokens, index).map(|(name, end, start_index)| {
                     PendingDeclaration {
                         name,
-                        parameters: parameter_tokens(&tokens[index + 1..end]),
+                        parameters: c_like_parameter_tokens(&tokens[index + 1..end]),
                         start_line: context.current_line,
                         start_index,
                     }
@@ -62,7 +114,7 @@ fn analyze_impl(
                 pending = keyword_declaration(&tokens, index).map(|(name, open, end, start_index)| {
                     PendingDeclaration {
                         name,
-                        parameters: parameter_tokens(&tokens[open + 1..end]),
+                        parameters: c_like_parameter_tokens(&tokens[open + 1..end]),
                         start_line: context.current_line,
                         start_index,
                     }
@@ -87,8 +139,19 @@ fn analyze_impl(
                         );
                         let actual_line = context.current_line;
                         context.current_line = declaration.start_line;
-                        context.start_function(&declaration.name);
+                        if context.current_function.name == "*global*" {
+                            context.current_function.token_count -= declaration_tokens as i64;
+                        }
+                        context.start_function_with_tokens(
+                            &declaration.name,
+                            &tokens[declaration.start_index..=index],
+                            declaration.start_line,
+                        );
                         context.set_declaration_token_count(declaration_tokens);
+                        let opening_line_advance = actual_line - declaration.start_line;
+                        if opening_line_advance > 0 {
+                            context.current_function.nloc += opening_line_advance;
+                        }
                         context.current_line = actual_line;
                         context.add_to_long_name("(");
                         for parameter in declaration.parameters {
@@ -104,26 +167,37 @@ fn analyze_impl(
                 }
                 "}" => context.pop_nesting(),
                 ";" => {
-                    pending = None;
+                    let abandoned = pending.take().is_some();
                     pending_namespace = false;
+                    if abandoned {
+                        context.abandon_declaration();
+                    }
                 }
                 _ => {}
             }
         }
         index += 1;
     }
+    context.discard_unclosed_function = context.current_function.name != "*global*";
     Ok(())
 }
 
 fn function_declaration(tokens: &[Token], open: usize) -> Option<(String, usize, usize)> {
     let close = matching_delimiter(tokens, open, "(", ")")?;
     let after = next_code(tokens, close + 1)?;
-    if tokens[after].text != "{" && tokens[after].text != ";" {
+    if !matches!(
+        tokens[after].text.as_str(),
+        "{" | ";" | "=" | "const" | "noexcept" | "->" | "throw" | "throws" | "override"
+            | "final" | "requires"
+    ) {
         return None;
     }
     let name_index = previous_code(tokens, open)?;
     let name = &tokens[name_index].text;
-    if is_control_keyword(name) || name.is_empty() || !is_code(&tokens[name_index]) {
+    if is_control_keyword(name)
+        || !is_valid_function_name(name)
+        || !is_code(&tokens[name_index])
+    {
         return None;
     }
     Some((name.clone(), close, name_index))
@@ -144,6 +218,21 @@ fn keyword_declaration(tokens: &[Token], keyword: usize) -> Option<(String, usiz
         return None;
     }
     Some((tokens[name_index].text.clone(), open, close, keyword))
+}
+
+fn c_like_parameter_tokens(tokens: &[Token]) -> Vec<String> {
+    let parameters = parameter_tokens(tokens);
+    if parameters.len() == 1 && parameters[0] == "void" {
+        Vec::new()
+    } else {
+        parameters
+    }
+}
+
+fn is_valid_function_name(name: &str) -> bool {
+    name.chars().next().is_some_and(|character| {
+        character.is_alphabetic() || matches!(character, '_' | '~')
+    }) || name == "operator"
 }
 
 fn is_control_keyword(token: &str) -> bool {

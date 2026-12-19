@@ -4,12 +4,24 @@ use crate::token::Token;
 use std::sync::Arc;
 
 pub mod boolcount;
+pub mod complextags;
+pub mod cpre;
+pub mod dependencycount;
+pub mod dumpcomments;
 pub mod duplicated_param_list;
 pub mod duplicate;
 pub mod exitcount;
 pub mod gotocount;
+pub mod halstead;
+pub mod ignoreassert;
+pub mod io;
+pub mod mccabe;
+pub mod nd;
 pub mod nonstrict;
+pub mod outside;
+pub mod ns;
 pub mod statementcount;
+pub mod wordcount;
 
 pub fn get_extensions(names: &[String]) -> Result<Vec<Arc<dyn Extension>>, String> {
     let mut result: Vec<Arc<dyn Extension>> = Vec::new();
@@ -18,12 +30,24 @@ pub fn get_extensions(names: &[String]) -> Result<Vec<Arc<dyn Extension>>, Strin
         let extension: Arc<dyn Extension> = match normalized.as_str() {
             "modified" => Arc::new(Modified),
             "boolcount" => Arc::new(boolcount::BoolCount::default()),
+            "complextags" => Arc::new(complextags::ComplexTags),
+            "cpre" => Arc::new(cpre::CPre),
+            "dependencycount" => Arc::new(dependencycount::DependencyCount),
+            "dumpcomments" => Arc::new(dumpcomments::DumpComments),
             "duplicated_param_list" => Arc::new(duplicated_param_list::DuplicatedParamList),
             "duplicate" => Arc::new(duplicate::Duplicate::default()),
             "exitcount" => Arc::new(exitcount::ExitCount),
             "gotocount" => Arc::new(gotocount::GotoCount),
+            "halstead" => Arc::new(halstead::Halstead),
+            "ignoreassert" => Arc::new(ignoreassert::IgnoreAssert),
+            "io" => Arc::new(io::FanInOut),
+            "mccabe" => Arc::new(mccabe::McCabe),
+            "nd" => Arc::new(nd::NestingDepth),
             "nonstrict" => Arc::new(nonstrict::NonStrict),
+            "outside" => Arc::new(outside::Outside),
+            "ns" => Arc::new(ns::NestedStructures),
             "statementcount" => Arc::new(statementcount::StatementCount),
+            "wordcount" => Arc::new(wordcount::WordCount::default()),
             _ => return Err(format!("Unknown extension '{name}'")),
         };
         result.push(extension);
@@ -51,8 +75,10 @@ impl Extension for Modified {
         }
         if token.text == "switch" {
             context.add_condition(1);
+            context.add_nd_condition(1);
         } else if token.text == "case" {
             context.add_condition(-1);
+            context.add_nd_condition(-1);
         }
         Some(token)
     }

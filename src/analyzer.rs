@@ -26,8 +26,14 @@ pub fn analyze_source_code_with_extensions(
     for extension in extensions {
         extension.start_file(&mut context);
     }
-    let tokens = (reader.tokenize)(code);
+    let mut tokens = (reader.tokenize)(code);
+    for extension in extensions {
+        tokens = extension.preprocess_tokens(tokens, &mut context);
+    }
     (reader.analyze)(filename, tokens, &mut context)?;
+    for extension in extensions {
+        extension.end_file(&mut context);
+    }
     let mut file = context.finish();
     apply_extension_defaults(&mut file, extensions);
     for extension in extensions {

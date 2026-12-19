@@ -12,6 +12,8 @@ pub struct Token {
     pub text: String,
     pub kind: TokenKind,
     pub member_name: bool,
+    pub optional: bool,
+    pub ignored_condition: bool,
 }
 
 impl Token {
@@ -20,6 +22,8 @@ impl Token {
             text: text.into(),
             kind: TokenKind::Code,
             member_name: false,
+            optional: false,
+            ignored_condition: false,
         }
     }
 
@@ -28,6 +32,8 @@ impl Token {
             text: text.into(),
             kind,
             member_name: false,
+            optional: false,
+            ignored_condition: false,
         }
     }
 
@@ -36,7 +42,19 @@ impl Token {
             text: text.into(),
             kind: TokenKind::Code,
             member_name: true,
+            optional: false,
+            ignored_condition: false,
         }
+    }
+
+    pub fn with_optional(mut self) -> Self {
+        self.optional = true;
+        self
+    }
+
+    pub fn with_ignored_condition(mut self) -> Self {
+        self.ignored_condition = true;
+        self
     }
 
     pub fn as_str(&self) -> &str {
@@ -57,6 +75,10 @@ impl Token {
 
     pub fn is_code(&self) -> bool {
         matches!(self.kind, TokenKind::Code | TokenKind::Preprocessor)
+    }
+
+    pub fn newline() -> Self {
+        Self::with_kind("\n", TokenKind::Newline)
     }
 
     pub fn newline_count(&self) -> i64 {
@@ -110,14 +132,37 @@ pub fn tokenize_script(source: &str) -> Vec<Token> {
 }
 
 pub fn tokenize_rust(source: &str) -> Vec<Token> {
-    tokenize_with_options(
+    let mut tokens = tokenize_with_options(
         source,
         TokenizeOptions {
             nested_comments: true,
             macros: false,
             ..TokenizeOptions::default()
         },
-    )
+    );
+    mark_rust_closures(&mut tokens);
+    tokens
+}
+
+fn mark_rust_closures(tokens: &mut [Token]) {
+    let openers = [
+        "(", "[", "{", ",", ";", ":", "=", "=>", "->", "&&", "||", "|", "move",
+        "async", "return",
+    ];
+    let mut last: Option<String> = None;
+    for token in tokens.iter_mut() {
+        if token.is_whitespace() || token.is_newline() {
+            continue;
+        }
+        if token.is_comment() {
+            continue;
+        }
+        let original = token.text.clone();
+        if original == "||" && last.as_deref().is_some_and(|last| openers.contains(&last)) {
+            token.text = "|".to_owned();
+        }
+        last = Some(original);
+    }
 }
 
 pub fn tokenize_with_options(source: &str, options: TokenizeOptions) -> Vec<Token> {
@@ -160,7 +205,19 @@ pub fn tokenize_with_options(source: &str, options: TokenizeOptions) -> Vec<Toke
         }
 
         if options.macros && character == '#' {
-            let end = rest.find('\n').unwrap_or(rest.len());
+            let mut end = 0;
+            for (index, next) in rest.char_indices() {
+                if next == '\n' {
+                    let continued = rest[..index].chars().next_back() == Some('\\');
+                    if !continued {
+                        break;
+                    }
+                }
+                end = index + next.len_utf8();
+            }
+            if end == 0 {
+                end = rest.len();
+            }
             tokens.push(Token::with_kind(&rest[..end], TokenKind::Preprocessor));
             position += end;
             continue;
@@ -301,6 +358,6 @@ fn is_identifier_continue(character: char) -> bool {
 const OPERATORS: &[&str] = &[
     "<<=", ">>=", "===", "!==", "...", "??=", "||", "&&", "??", "==", "!=", "<=", ">=",
     "->", "=>", "++", "--", "+=", "-=", "*=", "/=", "^=", "&=", "|=", ":=", "::", "**",
-    "<<", ">>", "..", "+", "-", "*", "/", "%", "^", "&", "|", "<", ">", "=", "!", "?",
+    "<<", ">>", "..", "+", "-", "*", "/", "%", "^", "&", "|", "<", ">", "=", "!", "?.", "?",
     ":", ".", ",", ";", "(", ")", "[", "]", "{", "}", "@", "#", "\\", "~",
 ];

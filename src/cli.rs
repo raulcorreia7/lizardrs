@@ -142,7 +142,10 @@ fn run(arguments: Vec<String>) -> Result<i32, String> {
         warnings_to_stderr: options.warnings_to_stderr,
         generated_at: current_date_time(),
     };
-    let report = match options.printer {
+    let report = if extensions.iter().any(|extension| extension.silent_all_others()) {
+        RenderedReport::new(String::new(), 0)
+    } else {
+        match options.printer {
         Printer::Text => text::render_with_rows(
             &files,
             text_rows.as_deref().unwrap_or(files.as_slice()),
@@ -161,6 +164,7 @@ fn run(arguments: Vec<String>) -> Result<i32, String> {
             text::count_warnings(&files, &report_options),
         ),
         Printer::Checkstyle => RenderedReport::new(structured::checkstyle(&files), 0),
+        }
     };
 
     if let Some(path) = options.output_file.as_deref() {

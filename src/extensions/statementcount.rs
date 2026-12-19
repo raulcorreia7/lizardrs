@@ -10,6 +10,22 @@ impl Extension for StatementCount {
         "statementcount"
     }
 
+    fn start_file(&self, context: &mut AnalysisContext) {
+        let c_family = context
+            .language_names
+            .iter()
+            .any(|name| name == "c" || name == "cpp");
+        if c_family {
+            context.current_function.extra.insert(
+                "statement_count".to_owned(),
+                MetricValue::Integer(0),
+            );
+        }
+        context
+            .extension_counters
+            .insert("statementcount.block_count".to_owned(), 0);
+    }
+
     fn process_token(&self, token: Token, context: &mut AnalysisContext) -> Option<Token> {
         let c_family = context
             .language_names

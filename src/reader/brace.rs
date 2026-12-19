@@ -7,6 +7,7 @@ struct PendingFunction {
     parameters: Vec<String>,
     start_line: i64,
     start_index: usize,
+    capture_index: usize,
 }
 
 pub fn analyze(
@@ -31,6 +32,7 @@ pub fn analyze(
                                         parameters: parameter_tokens(&tokens[open + 1..close]),
                                         start_line: context.current_line,
                                         start_index: index,
+                                        capture_index: name_index,
                                     });
                                 }
                             }
@@ -49,8 +51,16 @@ pub fn analyze(
                         );
                         let actual_line = context.current_line;
                         context.current_line = declaration.start_line;
-                        context.start_function(&declaration.name);
+                        context.start_function_with_tokens(
+                            &declaration.name,
+                            &tokens[declaration.capture_index..=index],
+                            declaration.start_line,
+                        );
                         context.set_declaration_token_count(declaration_tokens);
+                        let opening_line_advance = actual_line - declaration.start_line;
+                        if opening_line_advance > 0 {
+                            context.current_function.nloc += opening_line_advance;
+                        }
                         context.current_line = actual_line;
                         for parameter in declaration.parameters {
                             context.parameter(&parameter, None);
