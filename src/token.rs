@@ -16,6 +16,8 @@ pub struct Token {
     pub optional: bool,
     pub ignored_condition: bool,
     pub space_before: bool,
+    pub interpolation_tokens: Vec<Token>,
+    pub interpolation_delimiter: bool,
 }
 
 impl Token {
@@ -27,6 +29,8 @@ impl Token {
             optional: false,
             ignored_condition: false,
             space_before: false,
+            interpolation_tokens: Vec::new(),
+            interpolation_delimiter: false,
         }
     }
 
@@ -38,6 +42,8 @@ impl Token {
             optional: false,
             ignored_condition: false,
             space_before: false,
+            interpolation_tokens: Vec::new(),
+            interpolation_delimiter: false,
         }
     }
 
@@ -49,6 +55,8 @@ impl Token {
             optional: false,
             ignored_condition: false,
             space_before: false,
+            interpolation_tokens: Vec::new(),
+            interpolation_delimiter: false,
         }
     }
 
@@ -59,6 +67,11 @@ impl Token {
 
     pub fn with_ignored_condition(mut self) -> Self {
         self.ignored_condition = true;
+        self
+    }
+
+    pub fn with_interpolation_delimiter(mut self) -> Self {
+        self.interpolation_delimiter = true;
         self
     }
 
@@ -134,14 +147,16 @@ pub fn tokenize_c_like(source: &str) -> Vec<Token> {
 }
 
 pub fn tokenize_javascript(source: &str) -> Vec<Token> {
-    tokenize_with_options(
-        source,
-        TokenizeOptions {
-            regex_literals: true,
-            plain_templates: !source.contains("${"),
-            ..TokenizeOptions::default()
-        },
-    )
+    let options = TokenizeOptions {
+        regex_literals: true,
+        plain_templates: !source.contains("${"),
+        ..TokenizeOptions::default()
+    };
+    if source.contains('`') && source.contains("${") {
+        crate::template::tokenize_javascript(source, options)
+    } else {
+        tokenize_with_options(source, options)
+    }
 }
 
 pub fn tokenize_tsx(source: &str) -> Vec<Token> {
@@ -536,7 +551,7 @@ fn inside_for_header(tokens: &[Token], before: usize) -> bool {
     false
 }
 
-fn regex_end(source: &str) -> Option<usize> {
+pub(crate) fn regex_end(source: &str) -> Option<usize> {
     if !source.starts_with('/') {
         return None;
     }

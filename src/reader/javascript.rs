@@ -211,6 +211,12 @@ pub fn analyze(
 
         let mut finish_anonymous = false;
         if let Some(state) = expression_arrow.as_mut() {
+            if processed
+                .as_ref()
+                .is_some_and(|token| token.interpolation_delimiter)
+            {
+                continue;
+            }
             if !state.arrow_seen
                 && processed
                     .as_ref()
@@ -240,6 +246,9 @@ pub fn analyze(
         }
 
         if let Some(processed) = processed {
+            if processed.interpolation_delimiter {
+                continue;
+            }
             match processed.text.as_str() {
                 "{" => {
                     let function_body = awaiting_body == Some(index);

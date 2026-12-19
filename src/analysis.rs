@@ -4,6 +4,16 @@ use crate::token::{Token, TokenKind};
 use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Arc;
 
+fn ends_a_number(token: &str) -> bool {
+    token
+        .chars()
+        .next()
+        .is_some_and(|character| character.is_ascii_digit())
+        && token
+            .chars()
+            .all(|character| character.is_ascii_digit() || character == '_')
+}
+
 #[derive(Clone, Debug)]
 pub enum Nesting {
     Bare,
@@ -136,6 +146,9 @@ impl AnalysisContext {
             return None;
         }
 
+        if !token.interpolation_tokens.is_empty() {
+            self.count_interpolation_conditions(&token.interpolation_tokens);
+        }
         let newlines = token.newline_count();
         self.current_line += newlines;
         let count = newlines + i64::from(self.newline);
@@ -160,6 +173,40 @@ impl AnalysisContext {
             self.current_function.tokens.push(source_token);
         }
         Some(token)
+    }
+
+    fn count_interpolation_conditions(&mut self, tokens: &[Token]) {
+        let mut earlier = None;
+        let mut previous = None;
+        for token in tokens {
+            if !token.interpolation_tokens.is_empty() {
+                self.count_interpolation_conditions(&token.interpolation_tokens);
+            }
+            if token.is_newline() {
+                if previous == Some(".") && earlier.is_some_and(ends_a_number) {
+                    previous = Some("\n");
+                }
+                continue;
+            }
+            if token.is_whitespace() || token.is_comment() {
+                continue;
+            }
+            let member_access = matches!(previous, Some(".") | Some("?."));
+            let alphabetic = token
+                .text
+                .chars()
+                .next()
+                .is_some_and(|character| character.is_alphabetic());
+            if self.conditions.contains(&token.text)
+                && !(member_access && alphabetic)
+                && !token.member_name
+                && !token.ignored_condition
+            {
+                self.add_condition(1);
+            }
+            earlier = previous;
+            previous = Some(token.text.as_str());
+        }
     }
 
     fn consume_newline(&mut self) {
