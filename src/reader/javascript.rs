@@ -73,6 +73,7 @@ pub fn analyze(
     let mut awaiting_body: Option<usize> = None;
     let mut expression_arrow: Option<ExpressionArrow> = None;
     let mut type_only_end = None;
+    let mut brace_dispositions = Vec::new();
 
     for index in 0..tokens.len() {
         let token = tokens[index].clone();
@@ -99,6 +100,13 @@ pub fn analyze(
         }
         if token.text == "(" && pending_arrow.is_none() {
             pending_arrow = parenthesized_arrow(&tokens, index, context.current_line);
+            if pending_arrow.is_none()
+                && pending_function.is_none()
+                && context.current_function.name == "*global*"
+            {
+                pending_function =
+                    javascript_method_declaration(&tokens, index, context.current_line);
+            }
         }
         if token.text == "=>" && pending_arrow.is_none() {
             pending_single = single_arrow(&tokens, index, context.current_line);
@@ -181,13 +189,21 @@ pub fn analyze(
         if let Some(processed) = processed {
             match processed.text.as_str() {
                 "{" => {
-                    if awaiting_body == Some(index) {
+                    let function_body = awaiting_body == Some(index);
+                    if function_body {
                         awaiting_body = None;
-                    } else {
+                    }
+                    let ignored = !function_body && is_js_ignored_scope(&tokens, index);
+                    if !function_body && !ignored {
                         context.add_bare_nesting();
                     }
+                    brace_dispositions.push(ignored);
                 }
-                "}" => context.pop_nesting(),
+                "}" => {
+                    if brace_dispositions.pop() != Some(true) {
+                        context.pop_nesting();
+                    }
+                }
                 ";" => {
                     pending_function = None;
                     if expression_arrow.as_ref().is_some_and(|state| {
@@ -292,6 +308,64 @@ fn type_line_end(tokens: &[Token], mut index: usize) -> Option<usize> {
         index += 1;
     }
     None
+}
+
+fn javascript_method_declaration(
+    tokens: &[Token],
+    open: usize,
+    start_line: i64,
+) -> Option<PendingFunction> {
+    let name_index = previous_code(tokens, open)?;
+    if !is_code(&tokens[name_index])
+        || !is_identifier(&tokens[name_index].text)
+        || is_method_control_keyword(&tokens[name_index].text)
+    {
+        return None;
+    }
+    let close = matching_delimiter(tokens, open, "(", ")")?;
+    if arrow_after_parameters(tokens, close).is_some() {
+        return None;
+    }
+    let body_open = function_body_open(tokens, close)?;
+    Some(PendingFunction {
+        name: tokens[name_index].text.clone(),
+        open,
+        body_open,
+        parameters: javascript_parameter_tokens(&tokens[open + 1..close]),
+        start_line,
+    })
+}
+
+fn is_method_control_keyword(token: &str) -> bool {
+    matches!(
+        token,
+        "if" | "for" | "while" | "switch" | "catch" | "with" | "function" | "return"
+            | "typeof" | "new" | "delete" | "void" | "await" | "yield" | "else" | "do"
+    )
+}
+
+fn is_js_ignored_scope(tokens: &[Token], open: usize) -> bool {
+    let Some(previous) = previous_code(tokens, open) else {
+        return false;
+    };
+    if matches!(
+        tokens[previous].text.as_str(),
+        "=" | "(" | "[" | "," | ":" | "?" | "return"
+    ) {
+        return true;
+    }
+    let mut cursor = open;
+    for _ in 0..32 {
+        let Some(previous) = previous_code(tokens, cursor) else {
+            return false;
+        };
+        match tokens[previous].text.as_str() {
+            "class" => return true,
+            ";" | "{" | "}" => return false,
+            _ => cursor = previous,
+        }
+    }
+    false
 }
 
 fn javascript_declaration(
