@@ -97,6 +97,29 @@ pub fn analyze(
 
     for index in 0..tokens.len() {
         let token = tokens[index].clone();
+        if context.newline
+            && type_only_end.is_none()
+            && is_code(&token)
+            && !token.text.trim().is_empty()
+        {
+            let finish = expression_arrow.as_ref().is_some_and(|state| {
+                state.arrow_seen
+                    && state.depth == 0
+                    && previous_code(&tokens, index).is_some_and(|previous| {
+                        can_end_expression(&tokens[previous])
+                            || (tokens[previous].text == ">"
+                                && is_type_argument_end(&tokens, previous))
+                    })
+                    && starts_statement(&token)
+            });
+            if finish {
+                finish_expression_arrow(
+                    context,
+                    &mut expression_arrow,
+                    &mut expression_arrow_stack,
+                );
+            }
+        }
         if type_only_end.is_none() {
             if let Some(end) = type_only_region(&tokens, index) {
                 type_only_end = Some(end);
@@ -518,7 +541,7 @@ fn can_end_expression(token: &Token) -> bool {
         return !matches!(
             text,
             "in" | "instanceof" | "typeof" | "new" | "await" | "void" | "delete"
-                | "yield" | "of" | "as" | "satisfies" | "keyof"
+                | "yield" | "of" | "as" | "satisfies" | "keyof" | "extends"
         );
     }
     matches!(text, ")" | "]" | "}" | "++" | "--")
@@ -526,6 +549,166 @@ fn can_end_expression(token: &Token) -> bool {
         || (first == '<'
             && text.ends_with('>')
             && (text.contains("</") || text.ends_with("/>")))
+}
+
+fn starts_statement(token: &Token) -> bool {
+    let text = token.text.as_str();
+    let Some(first) = text.chars().next() else {
+        return false;
+    };
+    if first.is_alphanumeric() || matches!(first, '_' | '$' | '#' | '\'' | '"') {
+        return !matches!(text, "in" | "instanceof");
+    }
+    matches!(text, "++" | "--" | "!" | "~" | "{" | "@" | "}" | ")" | "]")
+}
+
+fn is_type_argument_end(tokens: &[Token], close: usize) -> bool {
+    if tokens[close].text != ">" {
+        return false;
+    }
+    let Some(open) = matching_type_argument_open(tokens, close) else {
+        return false;
+    };
+    let Some(previous) = previous_code(tokens, open) else {
+        return false;
+    };
+    if !can_take_type_arguments(&tokens[previous].text) {
+        return false;
+    }
+    let (simple, complete) = type_argument_simplicity(tokens, open, close);
+    complete && followed_by_new_statement(tokens, close, simple)
+}
+
+fn matching_type_argument_open(tokens: &[Token], close: usize) -> Option<usize> {
+    let mut depth = 1_usize;
+    for index in (0..close).rev() {
+        if !is_code(&tokens[index]) {
+            continue;
+        }
+        match tokens[index].text.as_str() {
+            ">" => depth += 1,
+            "<" => {
+                depth -= 1;
+                if depth == 0 {
+                    return Some(index);
+                }
+            }
+            ";" if depth == 1 => return None,
+            _ => {}
+        }
+    }
+    None
+}
+
+fn can_take_type_arguments(text: &str) -> bool {
+    if matches!(text, ")" | "]" | "!") {
+        return true;
+    }
+    let Some(first) = text.chars().next() else {
+        return false;
+    };
+    (first.is_alphabetic() || matches!(first, '_' | '$' | '#'))
+        && !matches!(
+            text,
+            "in" | "instanceof" | "typeof" | "new" | "await" | "void" | "delete"
+                | "yield" | "of" | "as" | "satisfies" | "keyof" | "return" | "throw"
+                | "case" | "default" | "else" | "do" | "function" | "const" | "let"
+                | "var" | "export" | "async" | "extends"
+        )
+}
+
+fn type_argument_simplicity(tokens: &[Token], open: usize, close: usize) -> (bool, bool) {
+    let mut simple = true;
+    let mut complete = false;
+    let mut previous = "<";
+    for token in &tokens[open + 1..close] {
+        if !is_code(token) || token.text.trim().is_empty() {
+            continue;
+        }
+        let text = token.text.as_str();
+        if matches!(
+            text,
+            "+" | "*" | "/" | "%" | "**" | "&&" | "||" | "??" | "++" | "--"
+                | "!" | "==" | "!=" | "===" | "!==" | "<=" | ">=" | "<<=" | ">>=" | "^"
+        ) {
+            return (false, false);
+        }
+        complete = true;
+        if simple {
+            simple = simple_type_token(previous, text);
+        }
+        previous = text;
+    }
+    (simple, complete)
+}
+
+fn simple_type_token(previous: &str, token: &str) -> bool {
+    if token == "super" {
+        return false;
+    }
+    if previous == "[" {
+        return token == "]";
+    }
+    if matches!(token, "<" | ">" | "," | "|" | "&" | "[") {
+        return true;
+    }
+    if token == "." {
+        return is_identifier(previous)
+            && !matches!(
+                previous,
+                "any" | "unknown" | "never" | "number" | "bigint" | "boolean" | "string"
+                    | "symbol" | "object" | "void" | "undefined" | "null" | "this" | "true"
+                    | "false"
+            );
+    }
+    let Some(first) = token.chars().next() else {
+        return false;
+    };
+    if first == '<' && token.len() > 2 && token.ends_with('>') {
+        return true;
+    }
+    if previous == "typeof" {
+        return !matches!(
+            token,
+            "in" | "instanceof" | "typeof" | "new" | "await" | "void" | "delete"
+                | "yield" | "of" | "as" | "satisfies" | "keyof" | "return" | "throw"
+                | "case" | "default" | "else" | "do" | "function" | "const" | "let"
+                | "var" | "export" | "async" | "extends"
+        ) && is_identifier(token);
+    }
+    if previous == "-" && first.is_ascii_digit() {
+        return true;
+    }
+    if matches!(previous, "<" | "," | "." | "|" | "&" | "keyof" | "readonly") {
+        return matches!(first, '\'' | '"' | '-')
+            || first.is_ascii_digit()
+            || (first == '`' && !token.contains("${"))
+            || is_identifier(token);
+    }
+    false
+}
+
+fn followed_by_new_statement(tokens: &[Token], close: usize, simple: bool) -> bool {
+    let mut newline = false;
+    for token in &tokens[close + 1..] {
+        if token.is_whitespace() || token.is_newline() || token.is_comment() {
+            newline |= token.is_newline() || token.newline_count() > 0;
+            continue;
+        }
+        if !newline {
+            return false;
+        }
+        if simple {
+            return starts_statement(token);
+        }
+        return matches!(
+            token.text.as_str(),
+            "if" | "else" | "for" | "while" | "do" | "switch" | "case" | "default"
+                | "try" | "catch" | "finally" | "break" | "continue" | "return" | "throw"
+                | "debugger" | "const" | "var" | "export" | ")" | "]" | "}"
+        );
+    }
+    false
 }
 
 fn open_group_depth(tokens: &[Token], end: usize) -> usize {
