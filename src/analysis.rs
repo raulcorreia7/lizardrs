@@ -127,6 +127,23 @@ impl AnalysisContext {
         result
     }
 
+    pub fn record_implied_semicolon(&mut self) {
+        if !self.record_tokens {
+            return;
+        }
+        let token = SourceToken {
+            text: ";".to_owned(),
+            line: self.current_line,
+            member_name: false,
+            optional: false,
+            ignored_condition: false,
+            indent: self.current_indent,
+            space_before: false,
+        };
+        self.source_tokens.push(token.clone());
+        self.current_function.tokens.push(token);
+    }
+
     fn core_token(&mut self, token: Token) -> Option<Token> {
         if token.is_comment() {
             self.handle_comment(&token.text);

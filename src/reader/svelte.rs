@@ -29,8 +29,20 @@ pub fn analyze(
     set_owner(context, &component);
     let mut script: Option<(Vec<Token>, bool, i64)> = None;
     let mut markup = Vec::new();
+    let mut line = 1_i64;
 
     for token in tokens {
+        let token_line = line;
+        line += token.newline_count();
+        if component.start_line == 0
+            && !owner_module
+            && token.is_code()
+            && !token.text.trim().is_empty()
+            && !token.text.starts_with("<script")
+            && token.text != "</script>"
+        {
+            set_component_start(context, &mut component, token_line);
+        }
         if token.text.starts_with("<script") {
             if !markup.is_empty() {
                 super::javascript::analyze("markup", std::mem::take(&mut markup), context)?;
@@ -62,6 +74,7 @@ pub fn analyze(
                     set_component_start(context, &mut component, first_line.unwrap_or(0));
                 }
                 super::javascript::analyze("script", script_tokens, context)?;
+                context.record_implied_semicolon();
                 if module_script {
                     sync_owner(context, &mut module);
                 } else {
