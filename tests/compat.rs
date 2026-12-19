@@ -958,6 +958,50 @@ fn main() {
     assert_eq!((main.start_line, main.end_line), (6, 8));
     assert_eq!(main.long_name, "Main");
 
+    let r = analyze_source_code(
+        "sample.r",
+        concat!(
+            "add <- function(a, b) {\n",
+            "  if (a > b && b) {\n",
+            "    return(a)\n",
+            "  }\n",
+            "  return(b)\n",
+            "}\n",
+            "main <- function() {\n",
+            "  return(add(1, 2))\n",
+            "}\n",
+        ),
+    )
+    .expect("R analysis should succeed");
+    assert_eq!(r.function_list.len(), 2);
+    let add = r
+        .function_list
+        .iter()
+        .find(|function| function.name == "add")
+        .expect("R add function");
+    assert_eq!(
+        (
+            add.nloc,
+            add.cyclomatic_complexity,
+            add.token_count,
+            add.parameter_count(),
+            add.length(),
+        ),
+        (7, 3, 39, 2, 7)
+    );
+    assert_eq!(add.long_name, "add( a , b)");
+    let main = r
+        .function_list
+        .iter()
+        .find(|function| function.name == "main")
+        .expect("R main function");
+    assert_eq!(
+        (main.nloc, main.cyclomatic_complexity, main.token_count, main.parameter_count()),
+        (3, 1, 17, 0)
+    );
+    assert_eq!((main.start_line, main.end_line), (7, 9));
+    assert_eq!(main.long_name, "main()");
+
     let c_like_source = concat!(
         "class Greeter {\n",
         "  int add(int a, int b) {\n",
