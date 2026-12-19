@@ -1,6 +1,8 @@
+use crate::extension::Extension;
 use crate::model::{FileInformation, FunctionInfo};
 use crate::token::Token;
 use std::collections::BTreeSet;
+use std::sync::Arc;
 
 #[derive(Clone, Debug)]
 pub enum Nesting {
@@ -33,6 +35,7 @@ pub struct AnalysisContext {
     pub conditions: BTreeSet<String>,
     pub language_names: Vec<String>,
     pub generated_code: bool,
+    pub extensions: Vec<Arc<dyn Extension>>,
 }
 
 impl AnalysisContext {
@@ -54,6 +57,7 @@ impl AnalysisContext {
                 .map(|name| (*name).to_owned())
                 .collect(),
             generated_code: false,
+            extensions: Vec::new(),
         }
     }
 
@@ -61,6 +65,32 @@ impl AnalysisContext {
         if self.generated_code {
             return None;
         }
+        let extensions = std::mem::take(&mut self.extensions);
+        let mut current = Some(token);
+        for extension in extensions
+            .iter()
+            .filter(|extension| extension.ordering_index() < 5)
+        {
+            current = current.and_then(|token| extension.process_token(token, self));
+            if current.is_none() {
+                break;
+            }
+        }
+        let mut result = current.and_then(|token| self.core_token(token));
+        for extension in extensions
+            .iter()
+            .filter(|extension| extension.ordering_index() >= 5)
+        {
+            result = result.and_then(|token| extension.process_token(token, self));
+            if result.is_none() {
+                break;
+            }
+        }
+        self.extensions = extensions;
+        result
+    }
+
+    fn core_token(&mut self, token: Token) -> Option<Token> {
         if token.is_comment() {
             self.handle_comment(&token.text);
             if self.generated_code {

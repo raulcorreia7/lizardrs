@@ -179,6 +179,32 @@ fn main() {
     assert_eq!((main.nloc, main.token_count, main.start_line), (1, 12, 10));
     assert_eq!(main.long_name, "main");
 
+    let modified = lizardrs::analyzer::analyze_source_code_with_extensions(
+        "extensions.c",
+        concat!(
+            "int choose(int x) {\n",
+            "  switch (x) {\n",
+            "    case 1:\n",
+            "      return 1;\n",
+            "    case 2:\n",
+            "      return 2;\n",
+            "    default:\n",
+            "      return 0;\n",
+            "  }\n",
+            "}\n",
+            "int global = choose(1);\n",
+        ),
+        &lizardrs::extensions::get_extensions(&["modified".to_owned()])
+            .expect("modified extension should load"),
+    )
+    .expect("modified analysis should succeed");
+    let choose = modified
+        .function_list
+        .iter()
+        .find(|function| function.name == "choose")
+        .expect("modified choose function");
+    assert_eq!(choose.cyclomatic_complexity, 2);
+
     let options = ReportOptions {
         generated_at: "2026-12-19 21:13".to_owned(),
         thresholds: BTreeMap::from([

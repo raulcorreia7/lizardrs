@@ -1,5 +1,5 @@
-use crate::analyzer::analyze_paths;
 use crate::discovery::read_source;
+use crate::extensions::get_extensions;
 use crate::output::{html, structured, text, OutputScheme, RenderedReport, ReportOptions};
 use std::collections::BTreeMap;
 use std::fs;
@@ -40,6 +40,7 @@ struct Options {
     sorting: Vec<String>,
     thresholds: BTreeMap<String, i64>,
     whitelist: String,
+    extension_names: Vec<String>,
     help: bool,
     version: bool,
 }
@@ -66,6 +67,7 @@ impl Default for Options {
             sorting: Vec::new(),
             thresholds: BTreeMap::new(),
             whitelist: "whitelizard.txt".to_owned(),
+            extension_names: Vec::new(),
             help: false,
             version: false,
         }
@@ -102,6 +104,7 @@ fn run(arguments: Vec<String>) -> Result<i32, String> {
         options.paths = source.lines().map(str::to_owned).collect();
     }
 
+    let extensions = get_extensions(&options.extension_names)?;
     let scheme = OutputScheme::new();
     validate_fields(&options, &scheme)?;
     apply_default_thresholds(&mut options);
@@ -109,11 +112,12 @@ fn run(arguments: Vec<String>) -> Result<i32, String> {
     if options.working_threads != 1 {
         return Err("Error: parallel analysis is not supported by the BLAZE toolchain".to_owned());
     }
-    let files = analyze_paths(
+    let files = crate::analyzer::analyze_paths_with_extensions(
         &options.paths,
         &options.exclude,
         &options.languages,
         options.use_gitignore,
+        &extensions,
     );
     let report_options = ReportOptions {
         verbose: options.verbose,
@@ -149,6 +153,9 @@ fn run(arguments: Vec<String>) -> Result<i32, String> {
     }
     if !report.warning_output.is_empty() {
         eprint!("{}", report.warning_output);
+    }
+    for extension in &extensions {
+        extension.print_result();
     }
     if 0 <= options.ignore_warnings && options.ignore_warnings < report.warning_count as i64 {
         Ok(1)
@@ -217,12 +224,10 @@ fn parse_args(arguments: Vec<String>) -> Result<Options, String> {
                 options.explicit_printer = true;
             }
             "--no-gitignore" => options.use_gitignore = false,
-            "-m" | "--modified" => {
-                return Err("Error: extension 'modified' is not implemented in this slice".to_owned());
-            }
+            "-m" | "--modified" => options.extension_names.push("modified".to_owned()),
             "-E" | "--extension" => {
-                let _ = value(name)?;
-                return Err("Error: extensions are not implemented in this slice".to_owned());
+                let extension = value(name)?;
+                options.extension_names.push(extension);
             }
             "-C" | "--CCN" => options.ccn = parse_integer(&value(name)?, name)?,
             "-L" | "--length" => options.length = parse_integer(&value(name)?, name)?,
@@ -251,7 +256,7 @@ fn parse_args(arguments: Vec<String>) -> Result<Options, String> {
             _ => {
                 if let Some(value) = short_attached_value(
                     argument,
-                    &["-C", "-L", "-a", "-i", "-t", "-f", "-o", "-W", "-l", "-x", "-s", "-T"],
+                    &["-C", "-L", "-a", "-i", "-t", "-f", "-o", "-W", "-l", "-x", "-E", "-s", "-T"],
                 ) {
                     let option = &argument[..2];
                     match option {
@@ -271,6 +276,7 @@ fn parse_args(arguments: Vec<String>) -> Result<Options, String> {
                         "-W" => options.whitelist = value.to_owned(),
                         "-l" => options.languages.push(value.to_owned()),
                         "-x" => options.exclude.push(value.to_owned()),
+                        "-E" => options.extension_names.push(value.to_owned()),
                         "-s" => options.sorting.push(value.to_owned()),
                         "-T" => {
                             let (field, limit) = parse_threshold(value, option)?;
