@@ -62,6 +62,8 @@ pub static READERS: &[&ReaderSpec] = &[
     &r::SPEC,
     &plsql::SPEC,
     &cobol::SPEC,
+    &ocaml::SPEC,
+    &fsharp::SPEC,
 ];
 
 pub fn reader_for_filename(filename: &str) -> Option<&'static ReaderSpec> {
@@ -73,6 +75,7 @@ pub fn fallback_reader() -> &'static ReaderSpec {
 }
 
 pub(crate) mod brace;
+pub(crate) mod let_item;
 pub mod clike;
 pub mod common;
 pub mod csharp;
@@ -101,3 +104,5 @@ pub mod st;
 pub mod r;
 pub mod plsql;
 pub mod cobol;
+pub mod ocaml;
+pub mod fsharp;

@@ -1065,6 +1065,41 @@ fn main() {
     assert_eq!(main.long_name, "MAIN");
     assert_eq!((main.start_line, main.end_line), (4, 6));
 
+    for (filename, source, main_parameters) in [
+        ("sample.ml", "let add a b = a + b\nlet main () = add 1 2\n", 1),
+        ("sample.fs", "let add a b = a + b\nlet main () = add 1 2\n", 0),
+    ] {
+        let file = analyze_source_code(filename, source).expect("OCaml/F# analysis should succeed");
+        assert_eq!(file.function_list.len(), 2);
+        let add = file
+            .function_list
+            .iter()
+            .find(|function| function.name == "add")
+            .expect("OCaml/F# add function");
+        assert_eq!(
+            (
+                add.nloc,
+                add.cyclomatic_complexity,
+                add.token_count,
+                add.parameter_count(),
+                add.length(),
+            ),
+            (1, 1, 8, 2, 1)
+        );
+        assert_eq!(add.long_name, "add a , b");
+        let main = file
+            .function_list
+            .iter()
+            .find(|function| function.name == "main")
+            .expect("OCaml/F# main function");
+        assert_eq!(
+            (main.nloc, main.cyclomatic_complexity, main.token_count, main.parameter_count()),
+            (1, 1, 7, main_parameters)
+        );
+        assert_eq!(main.long_name, "main ()");
+        assert_eq!((main.start_line, main.end_line), (2, 2));
+    }
+
     let c_like_source = concat!(
         "class Greeter {\n",
         "  int add(int a, int b) {\n",
