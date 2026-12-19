@@ -571,6 +571,114 @@ fn main() {
     assert_eq!((main.start_line, main.end_line), (7, 9));
     assert_eq!(main.long_name, "main");
 
+    for (filename, source, add_tokens, main_tokens, add_long, main_long, main_lines, add_lines) in [
+        (
+            "sample.zig",
+            concat!(
+                "fn add(a: i32, b: i32) i32 {\n",
+                "    if (a > b and b > 0) {\n",
+                "        return a;\n",
+                "    }\n",
+                "    return b;\n",
+                "}\n",
+                "fn main() void {\n",
+                "    _ = add(1, 2);\n",
+                "}\n",
+            ),
+            32,
+            16,
+            "add a : i32 , b : i32",
+            "main",
+            (7, 9),
+            6,
+        ),
+        (
+            "sample.scala",
+            concat!(
+                "def add(a: Int, b: Int): Int = {\n",
+                "  if (a > b && b > 0) { return a }\n",
+                "  return b\n",
+                "}\n",
+                "def main(): Unit = {\n",
+                "  add(1, 2)\n",
+                "}\n",
+            ),
+            32,
+            15,
+            "add a : Int , b : Int",
+            "main",
+            (5, 7),
+            4,
+        ),
+    ] {
+        let file = analyze_source_code(filename, source).expect("Zig/Scala analysis should succeed");
+        assert_eq!(file.function_list.len(), 2);
+        let add = file
+            .function_list
+            .iter()
+            .find(|function| function.name == "add")
+            .expect("Zig/Scala add function");
+        assert_eq!(
+            (
+                add.nloc,
+                add.cyclomatic_complexity,
+                add.token_count,
+                add.parameter_count(),
+                add.length(),
+            ),
+            (add_lines, 3, add_tokens, 2, add_lines)
+        );
+        assert_eq!(add.long_name, add_long);
+        let main = file
+            .function_list
+            .iter()
+            .find(|function| function.name == "main")
+            .expect("Zig/Scala main function");
+        assert_eq!(main.token_count, main_tokens);
+        assert_eq!((main.start_line, main.end_line), main_lines);
+        assert_eq!(main.long_name, main_long);
+    }
+
+    let groovy = analyze_source_code(
+        "sample.groovy",
+        concat!(
+            "def add(a, b) {\n",
+            "  if (a > b && b) { return a }\n",
+            "  return b\n",
+            "}\n",
+            "def main() { return add(1, 2) }\n",
+        ),
+    )
+    .expect("Groovy analysis should succeed");
+    assert_eq!(groovy.function_list.len(), 2);
+    let add = groovy
+        .function_list
+        .iter()
+        .find(|function| function.name == "add")
+        .expect("Groovy add function");
+    assert_eq!(
+        (
+            add.nloc,
+            add.cyclomatic_complexity,
+            add.token_count,
+            add.parameter_count(),
+            add.length(),
+        ),
+        (4, 3, 21, 2, 4)
+    );
+    assert_eq!(add.long_name, "add a , b");
+    let main = groovy
+        .function_list
+        .iter()
+        .find(|function| function.name == "main")
+        .expect("Groovy main function");
+    assert_eq!(
+        (main.nloc, main.cyclomatic_complexity, main.token_count, main.parameter_count()),
+        (1, 1, 11, 0)
+    );
+    assert_eq!((main.start_line, main.end_line), (5, 5));
+    assert_eq!(main.long_name, "main");
+
     let c_like_source = concat!(
         "class Greeter {\n",
         "  int add(int a, int b) {\n",

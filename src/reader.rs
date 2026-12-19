@@ -49,6 +49,9 @@ pub static READERS: &[&ReaderSpec] = &[
     &ruby::SPEC,
     &lua::SPEC,
     &perl::SPEC,
+    &zig::SPEC,
+    &scala::SPEC,
+    &groovy::SPEC,
 ];
 
 pub fn reader_for_filename(filename: &str) -> Option<&'static ReaderSpec> {
@@ -75,3 +78,6 @@ pub mod php;
 pub mod ruby;
 pub mod lua;
 pub mod perl;
+pub mod zig;
+pub mod scala;
+pub mod groovy;
