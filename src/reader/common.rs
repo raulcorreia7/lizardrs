@@ -58,3 +58,33 @@ pub fn parameter_tokens(tokens: &[Token]) -> Vec<String> {
         .map(|token| token.text.clone())
         .collect()
 }
+
+pub fn merge_suffixes(tokens: Vec<Token>, suffixes: &[&str]) -> Vec<Token> {
+    let mut result = Vec::with_capacity(tokens.len());
+    let mut index = 0;
+    while index < tokens.len() {
+        let mut token = tokens[index].clone();
+        let is_word = !token.text.is_empty()
+            && token
+                .text
+                .chars()
+                .all(|character| character.is_alphanumeric() || character == '_' || character == '$');
+        if is_word {
+            for suffix in suffixes {
+                let bytes = suffix.as_bytes();
+                if index + bytes.len() < tokens.len()
+                    && bytes.iter().enumerate().all(|(offset, byte)| {
+                        tokens[index + offset + 1].text.as_bytes() == [*byte]
+                    })
+                {
+                    token.text.push_str(suffix);
+                    index += bytes.len();
+                    break;
+                }
+            }
+        }
+        result.push(token);
+        index += 1;
+    }
+    result
+}

@@ -42,6 +42,8 @@ pub static READERS: &[&ReaderSpec] = &[
     &javascript::SPEC,
     &javascript::TYPESCRIPT_SPEC,
     &javascript::TSX_SPEC,
+    &swift::SPEC,
+    &kotlin::SPEC,
 ];
 
 pub fn reader_for_filename(filename: &str) -> Option<&'static ReaderSpec> {
@@ -61,3 +63,5 @@ pub mod java;
 pub mod javascript;
 pub mod python;
 pub mod rust;
+pub mod swift;
+pub mod kotlin;

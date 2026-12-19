@@ -233,6 +233,105 @@ fn main() {
         }
     }
 
+    for (filename, source, add_tokens) in [
+        (
+            "sample.swift",
+            concat!(
+                "func add(a: Int, b: Int) -> Int {\n",
+                "  if a > b && b > 0 {\n",
+                "    return a\n",
+                "  }\n",
+                "  return b\n",
+                "}\n",
+                "func main() -> Void {\n",
+                "  add(1, 2)\n",
+                "}\n",
+            ),
+            29,
+        ),
+        (
+            "sample.kt",
+            concat!(
+                "fun add(a: Int, b: Int): Int {\n",
+                "    if (a > b && b > 0) {\n",
+                "        return a\n",
+                "    }\n",
+                "    return b\n",
+                "}\n",
+                "fun main(): Unit {\n",
+                "    add(1, 2)\n",
+                "}\n",
+            ),
+            31,
+        ),
+    ] {
+        let file = analyze_source_code(filename, source).expect("Swift/Kotlin analysis should succeed");
+        assert_eq!(file.function_list.len(), 2);
+        let add = file
+            .function_list
+            .iter()
+            .find(|function| function.name == "add")
+            .expect("Swift/Kotlin add function");
+        assert_eq!(
+            (
+                add.nloc,
+                add.cyclomatic_complexity,
+                add.token_count,
+                add.parameter_count(),
+                add.length(),
+            ),
+            (6, 3, add_tokens, 2, 6)
+        );
+        assert_eq!(add.long_name, "add a : Int , b : Int");
+        let main = file
+            .function_list
+            .iter()
+            .find(|function| function.name == "main")
+            .expect("Swift/Kotlin main function");
+        assert_eq!(
+            (main.nloc, main.cyclomatic_complexity, main.token_count, main.parameter_count()),
+            (3, 1, 14, 0)
+        );
+        assert_eq!((main.start_line, main.end_line), (7, 9));
+        assert_eq!(main.long_name, "main");
+    }
+
+    for (filename, source, complexity) in [
+        (
+            "optional.swift",
+            concat!(
+                "func choose(a: Int?, b: Int) -> Int {\n",
+                "  return a ?? b\n",
+                "}\n",
+            ),
+            1,
+        ),
+        (
+            "optional.kt",
+            concat!(
+                "fun choose(a: Int?, b: Int): Int {\n",
+                "    return a ?: b\n",
+                "}\n",
+            ),
+            2,
+        ),
+    ] {
+        let file = analyze_source_code(filename, source).expect("optional analysis should succeed");
+        assert_eq!(file.function_list.len(), 1);
+        let choose = &file.function_list[0];
+        assert_eq!(
+            (
+                choose.nloc,
+                choose.cyclomatic_complexity,
+                choose.token_count,
+                choose.parameter_count(),
+                choose.length(),
+            ),
+            (3, complexity, 19, 2, 3)
+        );
+        assert_eq!(choose.long_name, "choose a : Int? , b : Int");
+    }
+
     let c_like_source = concat!(
         "class Greeter {\n",
         "  int add(int a, int b) {\n",
