@@ -10,7 +10,7 @@ pub fn code_token_count(tokens: &[Token]) -> usize {
 
 pub fn next_code(tokens: &[Token], mut index: usize) -> Option<usize> {
     while index < tokens.len() {
-        if is_code(&tokens[index]) {
+        if is_code(&tokens[index]) && !tokens[index].text.trim().is_empty() {
             return Some(index);
         }
         index += 1;
@@ -21,7 +21,7 @@ pub fn next_code(tokens: &[Token], mut index: usize) -> Option<usize> {
 pub fn previous_code(tokens: &[Token], mut index: usize) -> Option<usize> {
     while index > 0 {
         index -= 1;
-        if is_code(&tokens[index]) {
+        if is_code(&tokens[index]) && !tokens[index].text.trim().is_empty() {
             return Some(index);
         }
     }

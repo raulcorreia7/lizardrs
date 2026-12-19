@@ -1002,6 +1002,41 @@ fn main() {
     assert_eq!((main.start_line, main.end_line), (7, 9));
     assert_eq!(main.long_name, "main()");
 
+    let plsql = analyze_source_code(
+        "sample.sql",
+        concat!(
+            "CREATE OR REPLACE PROCEDURE process_order(\n",
+            "  p_order_id IN NUMBER,\n",
+            "  p_status OUT VARCHAR2\n",
+            ") IS\n",
+            "BEGIN\n",
+            "  IF p_order_id > 0 AND p_status IS NOT NULL THEN\n",
+            "    NULL;\n",
+            "  END IF;\n",
+            "  NULL;\n",
+            "END process_order;\n",
+        ),
+    )
+    .expect("PL/SQL analysis should succeed");
+    assert_eq!(plsql.function_list.len(), 1);
+    let procedure = &plsql.function_list[0];
+    assert_eq!(
+        (
+            procedure.nloc,
+            procedure.cyclomatic_complexity,
+            procedure.token_count,
+            procedure.parameter_count(),
+            procedure.length(),
+        ),
+        (10, 3, 49, 2, 10)
+    );
+    assert_eq!(procedure.name, "process_order");
+    assert_eq!(
+        procedure.long_name,
+        "process_order(p_order_id IN NUMBER, p_status OUT VARCHAR2)"
+    );
+    assert_eq!((procedure.start_line, procedure.end_line), (1, 10));
+
     let c_like_source = concat!(
         "class Greeter {\n",
         "  int add(int a, int b) {\n",
