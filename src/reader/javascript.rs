@@ -76,6 +76,7 @@ struct ExpressionArrow {
     anonymous: bool,
     branch: bool,
     ternary_depth: usize,
+    start: usize,
 }
 
 pub fn analyze(
@@ -199,6 +200,7 @@ pub fn analyze(
                     anonymous: declaration.name == "(anonymous)",
                     branch: declaration.branch,
                     ternary_depth: usize::from(declaration.branch),
+                    start: index,
                 },
             );
         }
@@ -242,6 +244,7 @@ pub fn analyze(
                             anonymous: false,
                             branch,
                             ternary_depth: usize::from(branch),
+                            start: index,
                         },
                     );
                 }
@@ -274,6 +277,7 @@ pub fn analyze(
                             anonymous: true,
                             branch,
                             ternary_depth: usize::from(branch),
+                            start: index,
                         },
                     );
                 }
@@ -297,6 +301,7 @@ pub fn analyze(
                     anonymous: declaration.name == "(anonymous)",
                     branch: declaration.branch,
                     ternary_depth: usize::from(declaration.branch),
+                    start: index,
                 },
             );
         }
@@ -400,7 +405,53 @@ pub fn analyze(
             }
         }
     }
+    if let Some(state) = expression_arrow.as_ref() {
+        let incomplete_group = open_group_depth(&tokens, state.start) > 0 || state.depth > 0;
+        if incomplete_group && context.current_function.token_count > 1 {
+            let trailing_dot = tokens
+                .iter()
+                .rev()
+                .find(|token| is_code(token))
+                .is_some_and(|token| matches!(token.text.as_str(), "." | "?."));
+            context.current_function.token_count -= 1;
+            if trailing_dot {
+                context.forgive = true;
+            }
+            finish_expression_arrow(
+                context,
+                &mut expression_arrow,
+                &mut expression_arrow_stack,
+            );
+            context.current_function.token_count += 1;
+        } else {
+            finish_expression_arrow(
+                context,
+                &mut expression_arrow,
+                &mut expression_arrow_stack,
+            );
+        }
+    }
     Ok(())
+}
+
+fn open_group_depth(tokens: &[Token], end: usize) -> usize {
+    let mut groups = Vec::new();
+    for token in &tokens[..end] {
+        if !is_code(token) {
+            continue;
+        }
+        match token.text.as_str() {
+            "(" | "[" => groups.push(token.text.as_str()),
+            ")" if groups.last() == Some(&"(") => {
+                groups.pop();
+            }
+            "]" if groups.last() == Some(&"[") => {
+                groups.pop();
+            }
+            _ => {}
+        }
+    }
+    groups.len()
 }
 
 fn start_expression_arrow(
