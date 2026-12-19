@@ -45,6 +45,10 @@ pub trait Extension: Send + Sync {
 
     fn start_file(&self, _context: &mut AnalysisContext) {}
 
+    fn needs_tokens(&self) -> bool {
+        false
+    }
+
     fn process_token(&self, token: Token, _context: &mut AnalysisContext) -> Option<Token> {
         Some(token)
     }

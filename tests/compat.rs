@@ -205,6 +205,51 @@ fn main() {
         .expect("modified choose function");
     assert_eq!(choose.cyclomatic_complexity, 2);
 
+    let duplicate_function = concat!(
+        " void func6(int param) {\n",
+        "                int result, i = 0;\n",
+        "                for (; i < 10; i++) {\n",
+        "                     print(\"abc\");result += i + i;\n",
+        "                }\n",
+        "            }\n",
+        "        ",
+    );
+    let duplicate_source = duplicate_function.repeat(4);
+    let duplicate_extensions = lizardrs::extensions::get_extensions(&["duplicate".to_owned()])
+        .expect("duplicate extension should load");
+    let duplicate_file = lizardrs::analyzer::analyze_source_code_with_extensions(
+        "f3.cpp",
+        &duplicate_source,
+        &duplicate_extensions,
+    )
+    .expect("duplicate analysis should succeed");
+    let duplicate_report = lizardrs::extensions::duplicate::detect_duplicates(&[duplicate_file.clone()]);
+    assert_eq!(duplicate_report.blocks.len(), 1);
+    assert_eq!(duplicate_report.blocks[0].len(), 4);
+    let duplicate_lines: Vec<(i64, i64)> = duplicate_report.blocks[0]
+        .iter()
+        .map(|snippet| (snippet.start_line, snippet.end_line))
+        .collect();
+    assert_eq!(duplicate_lines, vec![(1, 6), (7, 12), (13, 18), (19, 24)]);
+    assert_eq!(format!("{:.2}%", duplicate_report.duplicate_rate * 100.0), "98.67%");
+    assert_eq!(format!("{:.2}%", duplicate_report.unique_rate * 100.0), "31.40%");
+    let threshold_file = lizardrs::analyzer::analyze_source_code_with_extensions(
+        "f3.cpp",
+        &duplicate_function.repeat(3),
+        &duplicate_extensions,
+    )
+    .expect("threshold duplicate analysis should succeed");
+    let threshold_report = lizardrs::extensions::duplicate::detect_duplicates_with_threshold(
+        &[threshold_file],
+        50,
+    );
+    assert_eq!(threshold_report.blocks.len(), 1);
+    assert_eq!(threshold_report.blocks[0].len(), 3);
+    assert_eq!(
+        (threshold_report.blocks[0][0].start_line, threshold_report.blocks[0][0].end_line),
+        (1, 6)
+    );
+
     let options = ReportOptions {
         generated_at: "2026-12-19 21:13".to_owned(),
         thresholds: BTreeMap::from([

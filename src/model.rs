@@ -58,6 +58,13 @@ impl From<String> for MetricValue {
 }
 
 #[derive(Clone, Debug)]
+pub struct SourceToken {
+    pub text: String,
+    pub line: i64,
+    pub member_name: bool,
+}
+
+#[derive(Clone, Debug)]
 pub struct FunctionInfo {
     pub cyclomatic_complexity: i64,
     pub nloc: i64,
@@ -237,6 +244,7 @@ pub struct FileInformation {
     pub function_list: Vec<FunctionInfo>,
     pub token_count: i64,
     pub extra: BTreeMap<String, MetricValue>,
+    pub tokens: Vec<SourceToken>,
 }
 
 impl FileInformation {
@@ -247,6 +255,7 @@ impl FileInformation {
             function_list: Vec::new(),
             token_count: 0,
             extra: BTreeMap::new(),
+            tokens: Vec::new(),
         }
     }
 
@@ -320,6 +329,8 @@ impl AllResult {
                 .collect(),
             token_count: self.result.iter().map(|file| file.token_count).sum(),
             extra: BTreeMap::new(),
+            // Aggregate summaries do not duplicate per-file token streams.
+            tokens: Vec::new(),
         }
     }
 }

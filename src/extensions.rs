@@ -3,12 +3,15 @@ use crate::extension::Extension;
 use crate::token::Token;
 use std::sync::Arc;
 
+pub mod duplicate;
+
 pub fn get_extensions(names: &[String]) -> Result<Vec<Arc<dyn Extension>>, String> {
     let mut result: Vec<Arc<dyn Extension>> = Vec::new();
     for name in names {
         let normalized = name.to_lowercase();
         let extension: Arc<dyn Extension> = match normalized.as_str() {
             "modified" => Arc::new(Modified),
+            "duplicate" => Arc::new(duplicate::Duplicate::default()),
             _ => return Err(format!("Unknown extension '{name}'")),
         };
         result.push(extension);

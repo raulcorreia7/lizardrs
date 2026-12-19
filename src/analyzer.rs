@@ -22,6 +22,7 @@ pub fn analyze_source_code_with_extensions(
         reader.conditions,
     );
     context.extensions = extensions.to_vec();
+    context.record_tokens = extensions.iter().any(|extension| extension.needs_tokens());
     for extension in extensions {
         extension.start_file(&mut context);
     }

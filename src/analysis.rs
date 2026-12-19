@@ -1,5 +1,5 @@
 use crate::extension::Extension;
-use crate::model::{FileInformation, FunctionInfo};
+use crate::model::{FileInformation, FunctionInfo, SourceToken};
 use crate::token::Token;
 use std::collections::BTreeSet;
 use std::sync::Arc;
@@ -36,6 +36,8 @@ pub struct AnalysisContext {
     pub language_names: Vec<String>,
     pub generated_code: bool,
     pub extensions: Vec<Arc<dyn Extension>>,
+    pub record_tokens: bool,
+    pub source_tokens: Vec<SourceToken>,
 }
 
 impl AnalysisContext {
@@ -58,6 +60,8 @@ impl AnalysisContext {
                 .collect(),
             generated_code: false,
             extensions: Vec::new(),
+            record_tokens: false,
+            source_tokens: Vec::new(),
         }
     }
 
@@ -118,6 +122,13 @@ impl AnalysisContext {
         self.current_function.token_count += 1;
         if self.conditions.contains(&token.text) && !token.member_name {
             self.add_condition(1);
+        }
+        if self.record_tokens {
+            self.source_tokens.push(SourceToken {
+                text: token.text.clone(),
+                line: self.current_line,
+                member_name: token.member_name,
+            });
         }
         Some(token)
     }
@@ -248,6 +259,7 @@ impl AnalysisContext {
                 self.fileinfo.function_list.push(finished);
             }
         }
+        self.fileinfo.tokens = std::mem::take(&mut self.source_tokens);
         self.fileinfo
     }
 }
