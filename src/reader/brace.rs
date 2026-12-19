@@ -190,6 +190,9 @@ pub fn analyze(
         }
         index += 1;
     }
+    if expression_end == Some(tokens.len()) {
+        context.pop_nesting();
+    }
     Ok(())
 }
 
@@ -267,7 +270,7 @@ fn expression_declaration(
     if declaration_body_open(tokens, close, newline_terminated).is_some() {
         return None;
     }
-    let end = declaration_line_end(tokens, close + 1)?;
+    let end = declaration_line_end(tokens, close + 1).unwrap_or(tokens.len());
     let mut depth = 0_usize;
     let mut equals = None;
     for index in close + 1..end {
