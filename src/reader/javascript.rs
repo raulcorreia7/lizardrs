@@ -60,6 +60,7 @@ struct PendingSingleArrow {
     parameter: String,
     body_start: usize,
     start_line: i64,
+    branch: bool,
 }
 
 #[derive(Clone, Copy)]
@@ -145,7 +146,8 @@ pub fn analyze(
             }
         }
         if token.text == "=>" && pending_arrow.is_none() {
-            pending_single = single_arrow(&tokens, index, context.current_line);
+            pending_single =
+                single_arrow(&tokens, index, context.current_line, expression_arrow.is_none());
         }
 
         let finish_before_close = expression_arrow.as_ref().is_some_and(|state| {
@@ -170,6 +172,34 @@ pub fn analyze(
                 context,
                 &mut expression_arrow,
                 &mut expression_arrow_stack,
+            );
+        }
+
+        if pending_single
+            .as_ref()
+            .is_some_and(|declaration| {
+                declaration.body_start == index
+                    && declaration.branch
+                    && tokens[index].text != "{"
+            })
+        {
+            let declaration = pending_single.take().expect("pending single-parameter arrow");
+            let single_line = context.current_line;
+            context.current_line = declaration.start_line;
+            context.start_function_unqualified(&declaration.name);
+            context.current_line = single_line;
+            context.current_function.full_parameters.push(declaration.parameter);
+            start_expression_arrow(
+                &mut expression_arrow,
+                &mut expression_arrow_stack,
+                ExpressionArrow {
+                    depth: 0,
+                    braces: 0,
+                    arrow_seen: true,
+                    anonymous: false,
+                    branch: declaration.branch,
+                    ternary_depth: usize::from(declaration.branch),
+                },
             );
         }
 
@@ -265,8 +295,8 @@ pub fn analyze(
                     braces: 0,
                     arrow_seen: true,
                     anonymous: false,
-                    branch: false,
-                    ternary_depth: 0,
+                    branch: declaration.branch,
+                    ternary_depth: usize::from(declaration.branch),
                 },
             );
         }
@@ -753,14 +783,34 @@ fn parenthesized_arrow(
     })
 }
 
-fn single_arrow(tokens: &[Token], arrow: usize, start_line: i64) -> Option<PendingSingleArrow> {
+fn single_arrow(
+    tokens: &[Token],
+    arrow: usize,
+    start_line: i64,
+    allow_branch: bool,
+) -> Option<PendingSingleArrow> {
     let parameter_index = previous_code(tokens, arrow)?;
     if !is_code(&tokens[parameter_index]) || !is_identifier(&tokens[parameter_index].text) {
         return None;
     }
     let equal = previous_code(tokens, parameter_index)?;
-    let name = if tokens[equal].text == ":" {
-        object_property_name(tokens, equal)?
+    let (name, branch) = if tokens[equal].text == ":" {
+        if let Some(name) = object_property_name(tokens, equal) {
+            (name, false)
+        } else if allow_branch && is_ternary_colon(tokens, equal) {
+            ("(anonymous)".to_owned(), true)
+        } else {
+            return None;
+        }
+    } else if tokens[equal].text == "?" {
+        if !allow_branch {
+            return None;
+        }
+        (
+            ternary_assignment_name(tokens, parameter_index)
+                .unwrap_or_else(|| "(anonymous)".to_owned()),
+            true,
+        )
     } else {
         if tokens[equal].text != "=" {
             return None;
@@ -769,14 +819,43 @@ fn single_arrow(tokens: &[Token], arrow: usize, start_line: i64) -> Option<Pendi
         if !is_code(&tokens[name_index]) || !is_identifier(&tokens[name_index].text) {
             return None;
         }
-        tokens[name_index].text.clone()
+        (tokens[name_index].text.clone(), false)
     };
     Some(PendingSingleArrow {
         name,
         parameter: tokens[parameter_index].text.clone(),
         body_start: next_code(tokens, arrow + 1)?,
         start_line,
+        branch,
     })
+}
+
+fn ternary_assignment_name(tokens: &[Token], parameter: usize) -> Option<String> {
+    let mut depth = 0_usize;
+    for index in (0..parameter).rev() {
+        if !is_code(&tokens[index]) {
+            continue;
+        }
+        match tokens[index].text.as_str() {
+            ")" | "]" | "}" => depth += 1,
+            "(" | "[" | "{" => {
+                if depth == 0 {
+                    return None;
+                }
+                depth -= 1;
+            }
+            "=" if depth == 0 => {
+                let name_index = previous_code(tokens, index)?;
+                if !is_code(&tokens[name_index]) || !is_identifier(&tokens[name_index].text) {
+                    return None;
+                }
+                return Some(tokens[name_index].text.clone());
+            }
+            ";" if depth == 0 => return None,
+            _ => {}
+        }
+    }
+    None
 }
 
 fn is_branch_arrow(tokens: &[Token], open: usize) -> bool {
@@ -863,29 +942,99 @@ fn arrow_after_parameters(tokens: &[Token], close: usize) -> Option<usize> {
         return None;
     }
 
+    let alternate = is_alternate_parenthesized(tokens, close);
     let type_start = next_code(tokens, index + 1)?;
-    if tokens[type_start].text == "{" {
+    let arrow = if tokens[type_start].text == "{" {
         let type_close = matching_delimiter(tokens, type_start, "{", "}")?;
         let arrow = next_code(tokens, type_close + 1)?;
-        return (tokens[arrow].text == "=>").then_some(arrow);
-    }
-
-    let mut depth = 0usize;
-    while index < tokens.len() {
-        if !is_code(&tokens[index]) {
+        (tokens[arrow].text == "=>").then_some(arrow)
+    } else {
+        let mut depth = 0usize;
+        let mut result = None;
+        while index < tokens.len() {
+            if !is_code(&tokens[index]) {
+                index += 1;
+                continue;
+            }
+            match tokens[index].text.as_str() {
+                "=>" if depth == 0 => {
+                    result = Some(index);
+                    break;
+                }
+                ";" | "{" | "}" if depth == 0 => break,
+                "(" | "[" | "<" => depth += 1,
+                ")" | "]" | ">" => depth = depth.saturating_sub(1),
+                _ => {}
+            }
             index += 1;
+        }
+        result
+    };
+    let arrow = arrow?;
+    if !alternate
+        && is_ternary_colon(tokens, index)
+        && !has_following_ternary_colon(tokens, arrow)
+    {
+        return None;
+    }
+    Some(arrow)
+}
+
+fn is_alternate_parenthesized(tokens: &[Token], close: usize) -> bool {
+    let mut depth = 0_usize;
+    let mut open = None;
+    for index in (0..close).rev() {
+        if !is_code(&tokens[index]) {
             continue;
         }
         match tokens[index].text.as_str() {
-            "=>" if depth == 0 => return Some(index),
-            ";" | "{" | "}" if depth == 0 => return None,
-            "(" | "[" | "<" => depth += 1,
-            ")" | "]" | ">" => depth = depth.saturating_sub(1),
+            ")" => depth += 1,
+            "(" => {
+                if depth == 0 {
+                    open = Some(index);
+                    break;
+                }
+                depth -= 1;
+            }
             _ => {}
         }
-        index += 1;
     }
-    None
+    let Some(open) = open else {
+        return false;
+    };
+    let Some(previous) = previous_code(tokens, open) else {
+        return false;
+    };
+    tokens[previous].text == ":" && is_ternary_colon(tokens, previous)
+}
+
+fn has_following_ternary_colon(tokens: &[Token], arrow: usize) -> bool {
+    let mut depth = 0_usize;
+    let mut ternaries = 0_usize;
+    for token in &tokens[arrow + 1..] {
+        if !is_code(token) {
+            continue;
+        }
+        match token.text.as_str() {
+            "(" | "[" | "{" => depth += 1,
+            ")" | "]" | "}" => {
+                if depth == 0 {
+                    return false;
+                }
+                depth -= 1;
+            }
+            "?" if depth == 0 => ternaries += 1,
+            ":" if depth == 0 => {
+                if ternaries == 0 {
+                    return true;
+                }
+                ternaries -= 1;
+            }
+            ";" if depth == 0 => return false,
+            _ => {}
+        }
+    }
+    false
 }
 
 fn javascript_parameter_tokens(tokens: &[Token]) -> ParameterList {
