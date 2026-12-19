@@ -105,6 +105,7 @@ pub struct TokenizeOptions {
     pub regex_literals: bool,
     pub plain_templates: bool,
     pub jsx_regex: bool,
+    pub collapse_shift_operators: bool,
 }
 
 impl Default for TokenizeOptions {
@@ -119,6 +120,7 @@ impl Default for TokenizeOptions {
             regex_literals: false,
             plain_templates: false,
             jsx_regex: false,
+            collapse_shift_operators: false,
         }
     }
 }
@@ -167,6 +169,7 @@ pub fn tokenize_script(source: &str) -> Vec<Token> {
             regex_literals: false,
             plain_templates: false,
             jsx_regex: false,
+            collapse_shift_operators: false,
         },
     )
 }
@@ -325,7 +328,11 @@ pub fn tokenize_with_options(source: &str, options: TokenizeOptions) -> Vec<Toke
 
         let operator = OPERATORS
             .iter()
-            .find(|operator| rest.starts_with(**operator))
+            .find(|operator| {
+                let text = **operator;
+                rest.starts_with(text)
+                    && (options.collapse_shift_operators || (text != "<<" && text != ">>"))
+            })
             .copied()
             .unwrap_or_else(|| &rest[..character.len_utf8()]);
         tokens.push(Token::new(operator));

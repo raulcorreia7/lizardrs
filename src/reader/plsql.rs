@@ -1,7 +1,7 @@
 use super::common::{is_code, matching_delimiter, next_code};
 use crate::analysis::AnalysisContext;
 use crate::reader::ReaderSpec;
-use crate::token::{tokenize_c_like, Token};
+use crate::token::{tokenize_with_options, Token, TokenizeOptions};
 
 pub static SPEC: ReaderSpec = ReaderSpec {
     extensions: &["sql", "pks", "pkb", "pls", "plb", "pck"],
@@ -145,7 +145,13 @@ fn push_parameter(current: &mut Vec<String>, context: &mut AnalysisContext) {
 }
 
 fn tokenize(source: &str) -> Vec<Token> {
-    let tokens = tokenize_c_like(source);
+    let tokens = tokenize_with_options(
+        source,
+        TokenizeOptions {
+            collapse_shift_operators: true,
+            ..TokenizeOptions::default()
+        },
+    );
     let mut merged = Vec::new();
     let mut index = 0;
     while index < tokens.len() {
