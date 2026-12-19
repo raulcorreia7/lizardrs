@@ -34,11 +34,13 @@ pub fn analyze(
     context: &mut AnalysisContext,
 ) -> Result<(), String> {
     let mut pending: Option<PendingFunction> = None;
+    let mut pending_accessor = None;
     let mut pending_expression = None;
     let mut expression_end = None;
     let mut bodyless_end = None;
     let mut brace_dispositions = Vec::new();
     let scala = context.language_names.iter().any(|name| name == "scala");
+    let swift = context.language_names.iter().any(|name| name == "swift");
     let newline_terminated = context.language_names.iter().any(|name| {
         matches!(name.as_str(), "kotlin" | "swift" | "scala")
     });
@@ -52,6 +54,26 @@ pub fn analyze(
         if bodyless_end == Some(index) {
             context.abandon_declaration();
             bodyless_end = None;
+        }
+        if swift
+            && pending_accessor.is_none()
+            && matches!(token.text.as_str(), "get" | "set" | "willSet" | "didSet")
+        {
+            if let Some(body) = next_code(&tokens, index + 1) {
+                if tokens[body].text == "{"
+                    && previous_code(&tokens, index).is_some_and(|previous| {
+                        matches!(tokens[previous].text.as_str(), "{" | "}" | ";")
+                    })
+                {
+                    pending_accessor = Some(PendingFunction {
+                        name: token.text.clone(),
+                        parameters: Vec::new(),
+                        start_line: context.current_line,
+                        start_index: body,
+                        capture_index: body,
+                    });
+                }
+            }
         }
         if token.text == keyword {
             if scala && pending.is_none() && pending_expression.is_none() {
@@ -118,7 +140,8 @@ pub fn analyze(
         if let Some(processed) = processed {
             match processed.text.as_str() {
                 "{" => {
-                    let ignored = if let Some(declaration) = pending.take() {
+                    let declaration = pending.take().or_else(|| pending_accessor.take());
+                    let ignored = if let Some(declaration) = declaration {
                         let declaration_tokens = code_token_count(
                             &tokens[declaration.start_index..=index],
                         );
@@ -139,7 +162,9 @@ pub fn analyze(
                             context.parameter(&parameter, None);
                         }
                         false
-                    } else if is_type_scope_brace(&tokens, index) {
+                    } else if is_type_scope_brace(&tokens, index)
+                        || (swift && is_computed_property_scope(&tokens, index))
+                    {
                         true
                     } else {
                         context.add_bare_nesting();
@@ -156,7 +181,10 @@ pub fn analyze(
                         context.pop_nesting();
                     }
                 }
-                ";" => pending = None,
+                ";" => {
+                    pending = None;
+                    pending_accessor = None;
+                }
                 _ => {}
             }
         }
@@ -178,6 +206,21 @@ fn is_type_scope_brace(tokens: &[Token], open: usize) -> bool {
             "class" | "trait" | "object" | "protocol" | "interface" | "impl" | "struct"
             | "enum" | "union" | "namespace" | "mod" => return true,
             ";" | "{" | "}" => return false,
+            _ => cursor = previous,
+        }
+    }
+    false
+}
+
+fn is_computed_property_scope(tokens: &[Token], open: usize) -> bool {
+    let mut cursor = open;
+    for _ in 0..32 {
+        let Some(previous) = previous_code(tokens, cursor) else {
+            return false;
+        };
+        match tokens[previous].text.as_str() {
+            "var" | "let" => return true,
+            "=" | ";" | "{" | "}" => return false,
             _ => cursor = previous,
         }
     }
