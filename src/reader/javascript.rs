@@ -818,9 +818,15 @@ fn javascript_method_declaration(
     if !is_code(&tokens[name_index]) || !is_identifier(&tokens[name_index].text) {
         return None;
     }
-    if previous_code(tokens, name_index)
-        .is_some_and(|previous| matches!(tokens[previous].text.as_str(), "." | "?."))
-    {
+    let member_call = previous_code(tokens, name_index)
+        .is_some_and(|previous| matches!(tokens[previous].text.as_str(), "." | "?."));
+    let constructor_call = previous_code(tokens, name_index).is_some_and(|previous| {
+        tokens[previous].text == "new"
+            && previous_code(tokens, previous).is_none_or(|before| {
+                !matches!(tokens[before].text.as_str(), "." | "?.")
+            })
+    });
+    if member_call || constructor_call {
         return None;
     }
     let close = matching_delimiter(tokens, open, "(", ")")?;
