@@ -36,6 +36,7 @@ pub static READERS: &[&ReaderSpec] = &[
     &clike::SPEC,
     &java::SPEC,
     &csharp::SPEC,
+    &go::SPEC,
     &rust::SPEC,
     &python::SPEC,
 ];
@@ -48,9 +49,11 @@ pub fn fallback_reader() -> &'static ReaderSpec {
     &clike::SPEC
 }
 
+pub(crate) mod brace;
 pub mod clike;
 pub mod common;
 pub mod csharp;
+pub mod go;
 pub mod java;
 pub mod python;
 pub mod rust;

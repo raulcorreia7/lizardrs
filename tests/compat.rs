@@ -139,6 +139,46 @@ fn main() {
         assert_eq!(main.long_name, "Greeter::main()");
     }
 
+    let go = analyze_source_code(
+        "sample.go",
+        concat!(
+            "package main\n",
+            "\n",
+            "func add(a int, b int) int {\n",
+            "\tif a > b && b != 0 {\n",
+            "\t\treturn a\n",
+            "\t}\n",
+            "\treturn b\n",
+            "}\n",
+            "\n",
+            "func main() { add(1, 2) }\n",
+        ),
+    )
+    .expect("Go analysis should succeed");
+    let add = go
+        .function_list
+        .iter()
+        .find(|function| function.name == "add")
+        .expect("Go add function");
+    assert_eq!(
+        (
+            add.nloc,
+            add.cyclomatic_complexity,
+            add.token_count,
+            add.parameter_count(),
+            add.length(),
+        ),
+        (6, 3, 26, 2, 6)
+    );
+    assert_eq!(add.long_name, "add a int , b int");
+    let main = go
+        .function_list
+        .iter()
+        .find(|function| function.name == "main")
+        .expect("Go main function");
+    assert_eq!((main.nloc, main.token_count, main.start_line), (1, 12, 10));
+    assert_eq!(main.long_name, "main");
+
     let options = ReportOptions {
         generated_at: "2026-12-19 21:13".to_owned(),
         thresholds: BTreeMap::from([
