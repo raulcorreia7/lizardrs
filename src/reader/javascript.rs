@@ -118,6 +118,17 @@ pub fn analyze(
             pending_single = single_arrow(&tokens, index, context.current_line);
         }
 
+        let finish_before_close = expression_arrow.as_ref().is_some_and(|state| {
+            state.anonymous
+                && state.arrow_seen
+                && state.depth == 0
+                && matches!(token.text.as_str(), ")" | "]")
+        });
+        if finish_before_close {
+            context.pop_nesting();
+            expression_arrow = None;
+        }
+
         let processed = context.process_token(token);
         let actual_line = context.current_line;
 
