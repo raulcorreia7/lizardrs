@@ -2,13 +2,13 @@ use super::brace::function_body_open;
 use super::common::{is_code, matching_delimiter, next_code, previous_code};
 use crate::analysis::AnalysisContext;
 use crate::reader::ReaderSpec;
-use crate::token::{tokenize_c_like, Token};
+use crate::token::{tokenize_javascript, tokenize_tsx, Token};
 
 pub static SPEC: ReaderSpec = ReaderSpec {
     extensions: &["js", "cjs", "mjs"],
     language_names: &["javascript", "js"],
     conditions: &["if", "for", "while", "catch", "&&", "||", "??", "case", "?"],
-    tokenize: tokenize_c_like,
+    tokenize: tokenize_javascript,
     analyze,
 };
 
@@ -16,7 +16,7 @@ pub static TYPESCRIPT_SPEC: ReaderSpec = ReaderSpec {
     extensions: &["ts"],
     language_names: &["typescript", "ts"],
     conditions: &["if", "for", "while", "catch", "&&", "||", "??", "case", "?"],
-    tokenize: tokenize_c_like,
+    tokenize: tokenize_javascript,
     analyze,
 };
 
@@ -24,7 +24,7 @@ pub static TSX_SPEC: ReaderSpec = ReaderSpec {
     extensions: &["tsx", "jsx"],
     language_names: &["tsx", "jsx"],
     conditions: &["if", "for", "while", "catch", "&&", "||", "??", "case", "?"],
-    tokenize: tokenize_c_like,
+    tokenize: tokenize_tsx,
     analyze,
 };
 

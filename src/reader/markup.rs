@@ -2,7 +2,7 @@ use super::common::is_code;
 use super::javascript;
 use crate::analysis::AnalysisContext;
 use crate::model::FunctionInfo;
-use crate::token::{tokenize_c_like, Token};
+use crate::token::{tokenize_c_like, tokenize_javascript, tokenize_tsx, Token};
 
 pub(crate) fn tokenize(source: &str) -> Vec<Token> {
     let mut result = Vec::new();
@@ -16,24 +16,30 @@ pub(crate) fn tokenize(source: &str) -> Vec<Token> {
         };
         let code_start = start + tag_end + 1;
         result.push(Token::new(&source[start..code_start]));
+        let script_tokenizer: fn(&str) -> Vec<Token> =
+            if is_tsx_script(&source[start..code_start]) {
+                tokenize_tsx
+            } else {
+                tokenize_javascript
+            };
         let Some(relative_end) = source[code_start..].find("</script>") else {
             let remainder = &source[code_start..];
             if let Some(close) = remainder.rfind("</") {
                 if remainder[close..].len() == "</script".len()
                     && remainder[close..].starts_with("</script")
                 {
-                    result.extend(tokenize_c_like(&remainder[..close]));
+                    result.extend(script_tokenizer(&remainder[..close]));
                     result.push(Token::new("</script>"));
                     position = source.len();
                     break;
                 }
             }
-            result.extend(tokenize_c_like(remainder));
+            result.extend(script_tokenizer(remainder));
             position = source.len();
             break;
         };
         let code_end = code_start + relative_end;
-        result.extend(tokenize_c_like(&source[code_start..code_end]));
+        result.extend(script_tokenizer(&source[code_start..code_end]));
         result.push(Token::new("</script>"));
         position = code_end + "</script>".len();
     }
@@ -93,6 +99,21 @@ fn analyze_script(
         );
     }
     Ok(())
+}
+
+fn is_tsx_script(tag: &str) -> bool {
+    let attributes = tag
+        .strip_prefix("<script")
+        .unwrap_or(tag)
+        .trim_end_matches('>');
+    attributes.split_whitespace().any(|attribute| {
+        attribute.strip_prefix("lang=").is_some_and(|value| {
+            matches!(
+                value.trim_matches(|character| matches!(character, '"' | '\'')),
+                "tsx" | "jsx"
+            )
+        })
+    })
 }
 
 fn is_module_script(tag: &str) -> bool {

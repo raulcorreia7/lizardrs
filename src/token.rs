@@ -1,6 +1,7 @@
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum TokenKind {
     Code,
+    Regex,
     Comment,
     Whitespace,
     Newline,
@@ -78,7 +79,10 @@ impl Token {
     }
 
     pub fn is_code(&self) -> bool {
-        matches!(self.kind, TokenKind::Code | TokenKind::Preprocessor)
+        matches!(
+            self.kind,
+            TokenKind::Code | TokenKind::Regex | TokenKind::Preprocessor
+        )
     }
 
     pub fn newline() -> Self {
@@ -98,6 +102,9 @@ pub struct TokenizeOptions {
     pub macros: bool,
     pub triple_quotes: bool,
     pub backtick_strings: bool,
+    pub regex_literals: bool,
+    pub plain_templates: bool,
+    pub jsx_regex: bool,
 }
 
 impl Default for TokenizeOptions {
@@ -109,6 +116,9 @@ impl Default for TokenizeOptions {
             macros: true,
             triple_quotes: false,
             backtick_strings: false,
+            regex_literals: false,
+            plain_templates: false,
+            jsx_regex: false,
         }
     }
 }
@@ -121,6 +131,29 @@ pub fn tokenize_c_like(source: &str) -> Vec<Token> {
     tokenize(source)
 }
 
+pub fn tokenize_javascript(source: &str) -> Vec<Token> {
+    tokenize_with_options(
+        source,
+        TokenizeOptions {
+            regex_literals: true,
+            plain_templates: !source.contains("${"),
+            ..TokenizeOptions::default()
+        },
+    )
+}
+
+pub fn tokenize_tsx(source: &str) -> Vec<Token> {
+    tokenize_with_options(
+        source,
+        TokenizeOptions {
+            regex_literals: true,
+            backtick_strings: true,
+            jsx_regex: true,
+            ..TokenizeOptions::default()
+        },
+    )
+}
+
 pub fn tokenize_script(source: &str) -> Vec<Token> {
     tokenize_with_options(
         source,
@@ -131,6 +164,9 @@ pub fn tokenize_script(source: &str) -> Vec<Token> {
             macros: false,
             triple_quotes: true,
             backtick_strings: true,
+            regex_literals: false,
+            plain_templates: false,
+            jsx_regex: false,
         },
     )
 }
@@ -227,6 +263,25 @@ pub fn tokenize_with_options(source: &str, options: TokenizeOptions) -> Vec<Toke
             continue;
         }
 
+        if options.plain_templates && character == '`' {
+            let end = delimited_string_end(rest, '`');
+            if end > 1 {
+                tokens.push(Token::new("`"));
+                tokens.push(Token::new(&rest[..end]));
+                tokens.push(Token::new("`"));
+                position += end;
+                continue;
+            }
+        }
+
+        if options.regex_literals && character == '/' && regex_allowed(&tokens, options.jsx_regex) {
+            if let Some(end) = regex_end(rest) {
+                tokens.push(Token::with_kind(&rest[..end], TokenKind::Regex));
+                position += end;
+                continue;
+            }
+        }
+
         if character.is_whitespace() {
             let end = rest
                 .char_indices()
@@ -278,6 +333,248 @@ pub fn tokenize_with_options(source: &str, options: TokenizeOptions) -> Vec<Toke
     }
     mark_token_spacing(source, &mut tokens);
     tokens
+}
+
+fn regex_allowed(tokens: &[Token], jsx: bool) -> bool {
+    let Some((previous_index, previous)) = tokens
+        .iter()
+        .enumerate()
+        .rev()
+        .find(|(_, token)| token.is_code() && !token.text.trim().is_empty())
+    else {
+        return true;
+    };
+    let previous_previous = previous_code_index(tokens, previous_index);
+    let text = previous.text.as_str();
+    if previous_previous.is_some_and(|index| tokens[index].text == "/") {
+        return false;
+    }
+    if previous.kind == TokenKind::Regex
+        || text.starts_with('"')
+        || text.starts_with('\'')
+        || text.starts_with('`')
+        || text.chars().next().is_some_and(|character| character.is_ascii_digit())
+        || (text.starts_with('.')
+            && text.chars().nth(1).is_some_and(|character| character.is_ascii_digit()))
+    {
+        return false;
+    }
+    if text == ")" {
+        return !jsx && closes_control_header(tokens, previous_index);
+    }
+    if jsx && text == "+" {
+        return false;
+    }
+    if text == ">" && has_matching_angle(tokens, previous_index) {
+        return false;
+    }
+    if text == "!" {
+        return !previous_previous.is_some_and(|index| is_operand_end(&tokens[index]));
+    }
+    if matches!(text, "]" | "}" | "++" | "--" | "." | "?.") {
+        return false;
+    }
+    if previous_previous.is_some_and(|index| {
+        matches!(tokens[index].text.as_str(), "." | "?.")
+    }) {
+        return false;
+    }
+    if text.chars().next().is_some_and(is_identifier_start) {
+        if text == "in" {
+            return true;
+        }
+        if text == "of" {
+            return inside_for_header(tokens, previous_index);
+        }
+        if matches!(text, "yield" | "await") {
+            if function_parameter_named(tokens, previous_index, text) {
+                return false;
+            }
+            return !previous_previous
+                .is_some_and(|index| is_binary_operator(&tokens[index].text));
+        }
+        return matches!(
+            text,
+            "return" | "throw" | "case" | "delete" | "void" | "typeof" | "instanceof"
+                | "new" | "else" | "do"
+        );
+    }
+    true
+}
+
+fn previous_code_index(tokens: &[Token], before: usize) -> Option<usize> {
+    (0..before).rev().find(|index| {
+        tokens[*index].is_code() && !tokens[*index].text.trim().is_empty()
+    })
+}
+
+fn is_operand_end(token: &Token) -> bool {
+    if token.kind == TokenKind::Regex
+        || token.text.starts_with('"')
+        || token.text.starts_with('\'')
+        || token.text.starts_with('`')
+        || token.text.chars().next().is_some_and(|character| character.is_ascii_digit())
+        || matches!(token.text.as_str(), ")" | "]" | "}" | "++" | "--")
+    {
+        return true;
+    }
+    token.text.chars().next().is_some_and(is_identifier_start)
+        && !matches!(
+            token.text.as_str(),
+            "return" | "throw" | "case" | "delete" | "void" | "typeof" | "instanceof"
+                | "in" | "of" | "new" | "yield" | "await" | "else" | "do"
+        )
+}
+
+fn is_binary_operator(text: &str) -> bool {
+    matches!(
+        text,
+        ">" | "<" | "/" | "*" | "%" | "+" | "-" | "&&" | "||" | "??" | "=="
+            | "===" | "!=" | "!==" | "<=" | ">=" | "in" | "instanceof" | "of"
+    )
+}
+
+fn function_parameter_named(tokens: &[Token], before: usize, name: &str) -> bool {
+    for function in (0..before).rev() {
+        if !tokens[function].is_code() || tokens[function].text != "function" {
+            continue;
+        }
+        let Some(open) = (function + 1..before).find(|index| tokens[*index].text == "(") else {
+            return false;
+        };
+        let mut depth = 0_usize;
+        for index in open..before {
+            match tokens[index].text.as_str() {
+                "(" => depth += 1,
+                ")" => {
+                    depth = depth.saturating_sub(1);
+                    if depth == 0 {
+                        return (open + 1..index).any(|parameter| tokens[parameter].text == name);
+                    }
+                }
+                _ => {}
+            }
+        }
+        return false;
+    }
+    false
+}
+
+fn has_matching_angle(tokens: &[Token], close: usize) -> bool {
+    let mut depth = 1_usize;
+    for index in (0..close).rev() {
+        if !tokens[index].is_code() {
+            continue;
+        }
+        match tokens[index].text.as_str() {
+            ">" => depth += 1,
+            "<" => {
+                depth -= 1;
+                if depth == 0 {
+                    return true;
+                }
+            }
+            ";" | "{" | "}" => return false,
+            _ => {}
+        }
+    }
+    false
+}
+
+fn closes_control_header(tokens: &[Token], close: usize) -> bool {
+    let mut depth = 1_usize;
+    for index in (0..close).rev() {
+        if !tokens[index].is_code() {
+            continue;
+        }
+        match tokens[index].text.as_str() {
+            ")" => depth += 1,
+            "(" => {
+                depth -= 1;
+                if depth == 0 {
+                    return previous_code_index(tokens, index).is_some_and(|keyword| {
+                        matches!(
+                            tokens[keyword].text.as_str(),
+                            "if" | "for" | "while" | "switch" | "catch" | "with"
+                        )
+                    });
+                }
+            }
+            ";" | "{" | "}" => return false,
+            _ => {}
+        }
+    }
+    false
+}
+
+fn inside_for_header(tokens: &[Token], before: usize) -> bool {
+    let mut depth = 0_usize;
+    for index in (0..before).rev() {
+        if !tokens[index].is_code() {
+            continue;
+        }
+        match tokens[index].text.as_str() {
+            ")" => depth += 1,
+            "(" => {
+                if depth == 0 {
+                    return previous_code_index(tokens, index)
+                        .is_some_and(|keyword| tokens[keyword].text == "for");
+                }
+                depth -= 1;
+            }
+            ";" | "{" | "}" if depth == 0 => return false,
+            _ => {}
+        }
+    }
+    false
+}
+
+fn regex_end(source: &str) -> Option<usize> {
+    if !source.starts_with('/') {
+        return None;
+    }
+    let mut escaped = false;
+    let mut character_class = false;
+    let mut position = 1;
+    while position < source.len() {
+        let character = source[position..].chars().next()?;
+        if matches!(character, '\n' | '\r') {
+            return None;
+        }
+        if escaped {
+            escaped = false;
+            position += character.len_utf8();
+            continue;
+        }
+        if character == '\\' {
+            escaped = true;
+            position += 1;
+            continue;
+        }
+        if character == '[' {
+            character_class = true;
+            position += 1;
+            continue;
+        }
+        if character == ']' {
+            character_class = false;
+            position += 1;
+            continue;
+        }
+        if character == '/' && !character_class {
+            position += 1;
+            while position < source.len() {
+                let flag = source[position..].chars().next()?;
+                if !flag.is_ascii_alphabetic() {
+                    break;
+                }
+                position += flag.len_utf8();
+            }
+            return Some(position);
+        }
+        position += character.len_utf8();
+    }
+    None
 }
 
 fn mark_token_spacing(source: &str, tokens: &mut [Token]) {
