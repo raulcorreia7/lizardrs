@@ -1100,6 +1100,27 @@ fn main() {
         assert_eq!((main.start_line, main.end_line), (2, 2));
     }
 
+    let gherkin = analyze_source_code(
+        "sample.feature",
+        "Feature: demo\n  Scenario: add\n    Given a\n    When b\n    Then c\n",
+    )
+    .expect("Gherkin analysis should succeed");
+    assert_eq!(gherkin.function_list.len(), 1);
+    let scenario = &gherkin.function_list[0];
+    assert_eq!(
+        (
+            scenario.nloc,
+            scenario.cyclomatic_complexity,
+            scenario.token_count,
+            scenario.parameter_count(),
+            scenario.length(),
+        ),
+        (4, 1, 4, 0, 4)
+    );
+    assert_eq!(scenario.name, "Scenario: add");
+    assert_eq!(scenario.long_name, "Scenario: add");
+    assert_eq!((scenario.start_line, scenario.end_line), (2, 5));
+
     let c_like_source = concat!(
         "class Greeter {\n",
         "  int add(int a, int b) {\n",
