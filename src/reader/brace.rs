@@ -166,6 +166,9 @@ pub fn analyze(
 }
 
 fn is_type_scope_brace(tokens: &[Token], open: usize) -> bool {
+    if is_parameterless_expression_scope(tokens, open) {
+        return true;
+    }
     let mut cursor = open;
     for _ in 0..32 {
         let Some(previous) = previous_code(tokens, cursor) else {
@@ -179,6 +182,25 @@ fn is_type_scope_brace(tokens: &[Token], open: usize) -> bool {
         }
     }
     false
+}
+
+fn is_parameterless_expression_scope(tokens: &[Token], open: usize) -> bool {
+    let Some(equal) = previous_code(tokens, open) else {
+        return false;
+    };
+    if tokens[equal].text != "=" {
+        return false;
+    }
+    let Some(name) = previous_code(tokens, equal) else {
+        return false;
+    };
+    if !is_declaration_name(&tokens[name].text) {
+        return false;
+    }
+    let Some(keyword) = previous_code(tokens, name) else {
+        return false;
+    };
+    tokens[keyword].text == "def"
 }
 
 fn expression_declaration(
