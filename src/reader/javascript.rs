@@ -52,6 +52,7 @@ struct PendingArrow {
     body: ArrowBody,
     parameters: ParameterList,
     start_line: i64,
+    branch: bool,
 }
 
 struct PendingSingleArrow {
@@ -72,6 +73,8 @@ struct ExpressionArrow {
     braces: usize,
     arrow_seen: bool,
     anonymous: bool,
+    branch: bool,
+    ternary_depth: usize,
 }
 
 pub fn analyze(
@@ -151,7 +154,18 @@ pub fn analyze(
                 && ((state.anonymous && matches!(token.text.as_str(), ")" | "]"))
                     || (token.text == "," && !inside_angle_brackets(&tokens, index)))
         });
-        if finish_before_close {
+        let finish_branch_colon = expression_arrow.as_ref().is_some_and(|state| {
+            state.branch
+                && state.arrow_seen
+                && state.depth == 0
+                && state.ternary_depth <= 1
+                && token.text == ":"
+                && is_ternary_colon(&tokens, index)
+        });
+        let finish_branch_semicolon = expression_arrow.as_ref().is_some_and(|state| {
+            state.branch && state.arrow_seen && state.depth == 0 && token.text == ";"
+        });
+        if finish_before_close || finish_branch_colon || finish_branch_semicolon {
             finish_expression_arrow(
                 context,
                 &mut expression_arrow,
@@ -180,6 +194,7 @@ pub fn analyze(
             })
         {
             let declaration = pending_arrow.take().expect("pending JavaScript arrow");
+            let branch = declaration.branch;
             context.current_line = declaration.start_line;
             context.start_function_unqualified(&declaration.name);
             context.current_line = actual_line;
@@ -195,6 +210,8 @@ pub fn analyze(
                             braces: 0,
                             arrow_seen: false,
                             anonymous: false,
+                            branch,
+                            ternary_depth: usize::from(branch),
                         },
                     );
                 }
@@ -206,6 +223,7 @@ pub fn analyze(
             })
         {
             let declaration = pending_arrow.take().expect("pending anonymous arrow");
+            let branch = declaration.branch;
             if declaration.parameters.legacy.is_none() {
                 context.add_condition(-declaration.parameters.conditions);
             }
@@ -224,6 +242,8 @@ pub fn analyze(
                             braces: 0,
                             arrow_seen: true,
                             anonymous: true,
+                            branch,
+                            ternary_depth: usize::from(branch),
                         },
                     );
                 }
@@ -245,6 +265,8 @@ pub fn analyze(
                     braces: 0,
                     arrow_seen: true,
                     anonymous: false,
+                    branch: false,
+                    ternary_depth: 0,
                 },
             );
         }
@@ -267,6 +289,16 @@ pub fn analyze(
             }
             if state.arrow_seen {
                 if let Some(token) = processed.as_ref() {
+                    if state.branch && state.depth == 0 {
+                        if token.text == "?" && !token.optional && !token.member_name {
+                            state.ternary_depth += 1;
+                        } else if token.text == ":"
+                            && state.ternary_depth > 1
+                            && is_ternary_colon(&tokens, index)
+                        {
+                            state.ternary_depth -= 1;
+                        }
+                    }
                     match token.text.as_str() {
                         "(" | "[" => state.depth += 1,
                         "{" => {
@@ -576,6 +608,7 @@ fn anonymous_arrow_declaration(
         },
         parameters: javascript_parameter_tokens(&tokens[open + 1..close]),
         start_line,
+        branch: is_branch_arrow(tokens, open),
     })
 }
 
@@ -716,6 +749,7 @@ fn parenthesized_arrow(
         body,
         parameters: javascript_parameter_tokens(&tokens[open + 1..close]),
         start_line,
+        branch: is_branch_arrow(tokens, open),
     })
 }
 
@@ -745,6 +779,36 @@ fn single_arrow(tokens: &[Token], arrow: usize, start_line: i64) -> Option<Pendi
     })
 }
 
+fn is_branch_arrow(tokens: &[Token], open: usize) -> bool {
+    let Some(previous) = previous_code(tokens, open) else {
+        return false;
+    };
+    tokens[previous].text == "?"
+        || (tokens[previous].text == ":" && is_ternary_colon(tokens, previous))
+}
+
+fn is_ternary_colon(tokens: &[Token], colon: usize) -> bool {
+    let mut depth = 0_usize;
+    for index in (0..colon).rev() {
+        if !is_code(&tokens[index]) {
+            continue;
+        }
+        match tokens[index].text.as_str() {
+            ")" | "]" | "}" => depth += 1,
+            "(" | "[" | "{" => {
+                if depth == 0 {
+                    return false;
+                }
+                depth -= 1;
+            }
+            "?" if depth == 0 => return true,
+            "=" | ";" if depth == 0 => return false,
+            _ => {}
+        }
+    }
+    false
+}
+
 fn object_property_name(tokens: &[Token], colon: usize) -> Option<String> {
     let key = previous_code(tokens, colon)?;
     let before_key = previous_code(tokens, key)?;
@@ -761,8 +825,14 @@ fn object_property_name(tokens: &[Token], colon: usize) -> Option<String> {
 
 fn arrow_assignment_name(tokens: &[Token], open: usize) -> Option<String> {
     let equal = previous_code(tokens, open)?;
+    if tokens[equal].text == "?" {
+        return Some("(anonymous)".to_owned());
+    }
     if tokens[equal].text == ":" {
-        return object_property_name(tokens, equal);
+        if let Some(name) = object_property_name(tokens, equal) {
+            return Some(name);
+        }
+        return is_ternary_colon(tokens, equal).then(|| "(anonymous)".to_owned());
     }
     if tokens[equal].text != "=" {
         return None;
