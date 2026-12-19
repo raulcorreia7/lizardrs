@@ -1426,5 +1426,20 @@ fn main() {
         .iter()
         .any(|path| path.ends_with("skip.c")));
     std::fs::remove_dir_all(root).expect("remove discovery fixture");
+
+    let cpp = analyze_source_code("a.cpp", "struct A { void foo() const && {} };\n")
+        .expect("C++ ref-qualifier analysis should succeed");
+    assert_eq!(cpp.function_list.len(), 1);
+    assert_eq!(cpp.function_list[0].long_name, "A::foo() const &&");
+    assert_eq!(cpp.function_list[0].cyclomatic_complexity, 1);
+
+    let objc = analyze_source_code(
+        "check.mm",
+        "template<class T> bool check() { return true && requires(T value) { value.valid(); }; }\n",
+    )
+    .expect("Objective-C++ requires analysis should succeed");
+    assert_eq!(objc.function_list.len(), 1);
+    assert_eq!(objc.function_list[0].name, "check");
+
     println!("compat tests passed");
 }

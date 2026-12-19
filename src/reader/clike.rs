@@ -18,6 +18,7 @@ struct PendingDeclaration {
     parameters: Vec<String>,
     start_line: i64,
     start_index: usize,
+    suffix: String,
 }
 
 pub fn analyze(
@@ -57,7 +58,7 @@ fn preprocess_c_like(mut tokens: Vec<Token>, context: &mut AnalysisContext) -> V
 
 fn mark_rvalue_references(tokens: &mut [Token]) {
     for index in 0..tokens.len() {
-        if tokens[index].text != "&&" || tokens[index].space_before {
+        if tokens[index].text != "&&" {
             continue;
         }
         let previous = (0..index).rev().find(|previous| {
@@ -66,6 +67,22 @@ fn mark_rvalue_references(tokens: &mut [Token]) {
         let next = (index + 1..tokens.len()).find(|next| {
             tokens[*next].is_code() && !tokens[*next].text.trim().is_empty()
         });
+        let ref_qualifier = next.is_some_and(|next| tokens[next].text == "{")
+            && previous.is_some_and(|previous| {
+                tokens[previous].text == ")"
+                    || (tokens[previous].text == "const"
+                        && (0..previous).rev().find(|before| {
+                            tokens[*before].is_code()
+                                && !tokens[*before].text.trim().is_empty()
+                        }).is_some_and(|before| tokens[before].text == ")"))
+            });
+        if ref_qualifier {
+            tokens[index].ignored_condition = true;
+            continue;
+        }
+        if tokens[index].space_before {
+            continue;
+        }
         if previous.is_some_and(|previous| {
             tokens[previous]
                 .text
@@ -133,6 +150,7 @@ fn analyze_impl(
                         parameters: c_like_parameter_tokens(&tokens[index + 1..end]),
                         start_line: context.current_line,
                         start_index,
+                        suffix: ref_qualifier_suffix(&tokens, end),
                     }
                 });
             } else if keywords.iter().any(|keyword| token.text == *keyword) {
@@ -142,6 +160,7 @@ fn analyze_impl(
                         parameters: c_like_parameter_tokens(&tokens[open + 1..end]),
                         start_line: context.current_line,
                         start_index,
+                        suffix: ref_qualifier_suffix(&tokens, end),
                     }
                 });
             }
@@ -183,6 +202,9 @@ fn analyze_impl(
                             context.parameter(&parameter, None);
                         }
                         context.add_to_long_name(")");
+                        if !declaration.suffix.is_empty() {
+                            context.add_to_long_name(&declaration.suffix);
+                        }
                     } else if pending_namespace {
                         context.add_namespace(&namespace_name);
                         pending_namespace = false;
@@ -215,7 +237,7 @@ fn function_declaration(tokens: &[Token], open: usize) -> Option<(String, usize,
     if !matches!(
         tokens[after].text.as_str(),
         "{" | ";" | "=" | "const" | "noexcept" | "->" | "throw" | "throws" | "override"
-            | "final" | "requires"
+            | "final" | "requires" | "&" | "&&"
     ) && !(generic && tokens[after].text == "where")
     {
         return None;
@@ -268,6 +290,23 @@ fn keyword_declaration(tokens: &[Token], keyword: usize) -> Option<(String, usiz
     Some((tokens[name_index].text.clone(), open, close, keyword))
 }
 
+fn ref_qualifier_suffix(tokens: &[Token], close: usize) -> String {
+    let mut suffix = String::new();
+    let mut index = next_code(tokens, close + 1);
+    while let Some(current) = index {
+        match tokens[current].text.as_str() {
+            "const" if suffix.is_empty() => suffix.push_str(" const"),
+            "&" | "&&" => {
+                suffix.push(' ');
+                suffix.push_str(&tokens[current].text);
+            }
+            _ => break,
+        }
+        index = next_code(tokens, current + 1);
+    }
+    suffix
+}
+
 fn c_like_parameter_tokens(tokens: &[Token]) -> Vec<String> {
     let parameters = parameter_tokens(tokens);
     if parameters.len() == 1 && parameters[0] == "void" {
@@ -287,6 +326,7 @@ fn is_control_keyword(token: &str) -> bool {
     matches!(
         token,
         "if" | "for" | "while" | "switch" | "catch" | "return" | "sizeof" | "else" | "do"
+            | "requires"
     )
 }
 

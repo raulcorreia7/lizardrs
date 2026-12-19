@@ -290,5 +290,6 @@ fn is_control_keyword(token: &str) -> bool {
     matches!(
         token,
         "if" | "for" | "while" | "switch" | "catch" | "return" | "sizeof" | "else" | "do"
+            | "requires"
     )
 }
