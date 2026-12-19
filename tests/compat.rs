@@ -1441,5 +1441,20 @@ fn main() {
     assert_eq!(objc.function_list.len(), 1);
     assert_eq!(objc.function_list[0].name, "check");
 
+    let twig = analyze_source_code("page.twig", "{% include 'row.twig' %}\n")
+        .expect("Twig template analysis should succeed");
+    assert_eq!(twig.function_list.len(), 1);
+    assert_eq!(twig.function_list[0].name, "(template)");
+
+    let twig_block = analyze_source_code(
+        "page.twig",
+        "{% block b %}{{ a ? b : c }}{% endblock %}\n",
+    )
+    .expect("Twig block analysis should succeed");
+    assert_eq!(twig_block.function_list.len(), 1);
+    assert_eq!(twig_block.function_list[0].name, "b");
+    assert_eq!(twig_block.function_list[0].cyclomatic_complexity, 2);
+    assert!(twig_block.function_list[0].defined_in_function);
+
     println!("compat tests passed");
 }

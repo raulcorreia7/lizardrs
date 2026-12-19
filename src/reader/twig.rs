@@ -1,4 +1,4 @@
-use super::common::{is_code, matching_delimiter, next_code};
+use super::common::{is_code, matching_delimiter, next_code, previous_code};
 use crate::analysis::AnalysisContext;
 use crate::reader::ReaderSpec;
 use crate::token::{tokenize_c_like, Token};
@@ -6,7 +6,7 @@ use crate::token::{tokenize_c_like, Token};
 pub static SPEC: ReaderSpec = ReaderSpec {
     extensions: &["twig"],
     language_names: &["twig"],
-    conditions: &["if", "elseif", "else", "for", "and", "or"],
+    conditions: &["if", "elseif", "else", "for", "and", "or", "?"],
     tokenize,
     analyze,
 };
@@ -15,6 +15,7 @@ struct PendingFunction {
     name: String,
     name_index: usize,
     parameters: Vec<String>,
+    kind: &'static str,
 }
 
 pub fn analyze(
@@ -23,11 +24,29 @@ pub fn analyze(
     context: &mut AnalysisContext,
 ) -> Result<(), String> {
     let mut pending: Option<PendingFunction> = None;
-    let mut finish_at_semicolon = false;
+    let mut ending_unit = None;
+    let mut units = Vec::new();
+    let mut template_has_code = false;
+    let mut first_token = true;
+
+    context.start_function_unqualified("(template)");
+    context.current_function.nloc = 0;
+    context.current_function.token_count = 0;
 
     for index in 0..tokens.len() {
         let token = tokens[index].clone();
-        if matches!(token.text.as_str(), "macro" | "block") {
+        let tag_name = is_tag_name(&tokens, index);
+        if token.text == "{{" && units.is_empty() {
+            template_has_code = true;
+        }
+        if token.text == "{%" {
+            if let Some(tag) = next_code(&tokens, index + 1) {
+                if units.is_empty() && is_template_code_tag(&tokens[tag].text) {
+                    template_has_code = true;
+                }
+            }
+        }
+        if tag_name && matches!(token.text.as_str(), "macro" | "block") {
             if let Some(name_index) = next_code(&tokens, index + 1) {
                 if is_code(&tokens[name_index]) {
                     let open = next_code(&tokens, name_index + 1);
@@ -49,31 +68,66 @@ pub fn analyze(
                         name: tokens[name_index].text.clone(),
                         name_index,
                         parameters,
+                        kind: if token.text == "macro" { "macro" } else { "block" },
                     });
                 }
             }
         }
-        if matches!(token.text.as_str(), "endmacro" | "endblock") {
-            finish_at_semicolon = true;
+        if tag_name && matches!(token.text.as_str(), "endmacro" | "endblock") {
+            let kind = if token.text == "endmacro" { "macro" } else { "block" };
+            if units.last().copied() == Some(kind) {
+                ending_unit = Some(kind);
+            }
         }
 
         let processed = context.process_token(token.clone());
+        let actual_line = context.current_line;
+        if first_token {
+            context.current_function.start_line = actual_line - token.newline_count();
+            first_token = false;
+        }
         if pending.as_ref().is_some_and(|function| function.name_index == index) {
             let function = pending.take().expect("pending Twig function");
-            context.start_function(&function.name);
+            units.push(function.kind);
+            context.start_function_unqualified(&function.name);
             for parameter in function.parameters {
                 context.parameter(&parameter, None);
             }
         }
 
         if let Some(processed) = processed {
-            if processed.text == ";" && finish_at_semicolon {
-                context.pop_nesting();
-                finish_at_semicolon = false;
+            if processed.text == ";" {
+                if let Some(kind) = ending_unit.take() {
+                    if units.last().copied() == Some(kind) {
+                        units.pop();
+                        context.pop_nesting();
+                    }
+                }
             }
         }
     }
+    while units.pop().is_some() {
+        context.pop_nesting();
+    }
+    if !template_has_code {
+        context.forgive = true;
+    }
+    context.end_of_function();
     Ok(())
+}
+
+fn is_tag_name(tokens: &[Token], index: usize) -> bool {
+    previous_code(tokens, index)
+        .is_some_and(|previous| tokens[previous].text == "{%")
+}
+
+fn is_template_code_tag(tag: &str) -> bool {
+    matches!(
+        tag,
+        "apply" | "autoescape" | "cache" | "deprecated" | "do" | "embed" | "flush"
+            | "for" | "guard" | "if" | "include" | "sandbox" | "set" | "types"
+            | "verbatim" | "with" | "raw" | "spaceless" | "filter"
+    )
 }
 
 fn tokenize(source: &str) -> Vec<Token> {
