@@ -100,44 +100,44 @@ fn main() {
     assert_eq!((main.nloc, main.token_count, main.start_line, main.end_line), (2, 11, 6, 7));
     assert_eq!(main.long_name, "main( )");
 
-    let java = analyze_source_code(
-        "sample.java",
-        concat!(
-            "class Greeter {\n",
-            "  int add(int a, int b) {\n",
-            "    if (a > b && b != 0) {\n",
-            "      return a;\n",
-            "    }\n",
-            "    return b;\n",
-            "  }\n",
-            "  void main() { add(1, 2); }\n",
-            "}\n",
-        ),
-    )
-    .expect("Java analysis should succeed");
-    let add = java
-        .function_list
-        .iter()
-        .find(|function| function.name == "Greeter::add")
-        .expect("Java add method");
-    assert_eq!(
-        (
-            add.nloc,
-            add.cyclomatic_complexity,
-            add.token_count,
-            add.parameter_count(),
-            add.length(),
-        ),
-        (6, 3, 28, 2, 6)
+    let c_like_source = concat!(
+        "class Greeter {\n",
+        "  int add(int a, int b) {\n",
+        "    if (a > b && b != 0) {\n",
+        "      return a;\n",
+        "    }\n",
+        "    return b;\n",
+        "  }\n",
+        "  void main() { add(1, 2); }\n",
+        "}\n",
     );
-    assert_eq!(add.long_name, "Greeter::add( int a , int b)");
-    let main = java
-        .function_list
-        .iter()
-        .find(|function| function.name == "Greeter::main")
-        .expect("Java main method");
-    assert_eq!((main.nloc, main.token_count, main.start_line), (1, 12, 8));
-    assert_eq!(main.long_name, "Greeter::main()");
+    for filename in ["sample.java", "sample.cs"] {
+        let file = analyze_source_code(filename, c_like_source)
+            .expect("C-like analysis should succeed");
+        let add = file
+            .function_list
+            .iter()
+            .find(|function| function.name == "Greeter::add")
+            .expect("C-like add method");
+        assert_eq!(
+            (
+                add.nloc,
+                add.cyclomatic_complexity,
+                add.token_count,
+                add.parameter_count(),
+                add.length(),
+            ),
+            (6, 3, 28, 2, 6)
+        );
+        assert_eq!(add.long_name, "Greeter::add( int a , int b)");
+        let main = file
+            .function_list
+            .iter()
+            .find(|function| function.name == "Greeter::main")
+            .expect("C-like main method");
+        assert_eq!((main.nloc, main.token_count, main.start_line), (1, 12, 8));
+        assert_eq!(main.long_name, "Greeter::main()");
+    }
 
     let options = ReportOptions {
         generated_at: "2026-12-19 21:13".to_owned(),
