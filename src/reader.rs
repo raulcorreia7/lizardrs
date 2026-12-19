@@ -32,7 +32,7 @@ impl ReaderSpec {
     }
 }
 
-pub static READERS: &[&ReaderSpec] = &[&clike::SPEC, &rust::SPEC];
+pub static READERS: &[&ReaderSpec] = &[&clike::SPEC, &rust::SPEC, &python::SPEC];
 
 pub fn reader_for_filename(filename: &str) -> Option<&'static ReaderSpec> {
     READERS.iter().copied().find(|reader| reader.matches(filename))
@@ -44,4 +44,5 @@ pub fn fallback_reader() -> &'static ReaderSpec {
 
 pub mod clike;
 pub mod common;
+pub mod python;
 pub mod rust;

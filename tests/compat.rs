@@ -63,6 +63,43 @@ fn main() {
     );
     assert_eq!(add.long_name, "add a : i32 , b : i32");
 
+    let python = analyze_source_code(
+        "sample.py",
+        concat!(
+            "def add(a, b=1):\n",
+            "    if a > b and b:\n",
+            "        return a\n",
+            "    return b\n",
+            "\n",
+            "def main():\n",
+            "    return add(1, 2)\n",
+        ),
+    )
+    .expect("Python analysis should succeed");
+    let add = python
+        .function_list
+        .iter()
+        .find(|function| function.name == "add")
+        .expect("Python add function");
+    assert_eq!(
+        (
+            add.nloc,
+            add.cyclomatic_complexity,
+            add.token_count,
+            add.parameter_count(),
+            add.length(),
+        ),
+        (4, 3, 20, 2, 4)
+    );
+    assert_eq!(add.long_name, "add( a , b = 1 )");
+    let main = python
+        .function_list
+        .iter()
+        .find(|function| function.name == "main")
+        .expect("Python main function");
+    assert_eq!((main.nloc, main.token_count, main.start_line, main.end_line), (2, 11, 6, 7));
+    assert_eq!(main.long_name, "main( )");
+
     let options = ReportOptions {
         generated_at: "2026-12-19 21:13".to_owned(),
         thresholds: BTreeMap::from([
