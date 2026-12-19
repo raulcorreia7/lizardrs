@@ -332,6 +332,73 @@ fn main() {
         assert_eq!(choose.long_name, "choose a : Int? , b : Int");
     }
 
+    for (filename, source, add_tokens, add_long, main_long, main_line) in [
+        (
+            "sample.dart",
+            concat!(
+                "int add(int a, int b) {\n",
+                "  if (a > b && b > 0) {\n",
+                "    return a;\n",
+                "  }\n",
+                "  return b;\n",
+                "}\n",
+                "void main() { add(1, 2); }\n",
+            ),
+            28,
+            "add( int a , int b)",
+            "main()",
+            7,
+        ),
+        (
+            "sample.php",
+            concat!(
+                "<?php\n",
+                "function add($a, $b) {\n",
+                "  if ($a > $b && $b > 0) {\n",
+                "    return $a;\n",
+                "  }\n",
+                "  return $b;\n",
+                "}\n",
+                "function main() { return add(1, 2); }\n",
+                "?>\n",
+            ),
+            25,
+            "add $a $b",
+            "main",
+            8,
+        ),
+    ] {
+        let file = analyze_source_code(filename, source).expect("Dart/PHP analysis should succeed");
+        assert_eq!(file.function_list.len(), 2);
+        let add = file
+            .function_list
+            .iter()
+            .find(|function| function.name == "add")
+            .expect("Dart/PHP add function");
+        assert_eq!(
+            (
+                add.nloc,
+                add.cyclomatic_complexity,
+                add.token_count,
+                add.parameter_count(),
+                add.length(),
+            ),
+            (6, 3, add_tokens, 2, 6)
+        );
+        assert_eq!(add.long_name, add_long);
+        let main = file
+            .function_list
+            .iter()
+            .find(|function| function.name == "main")
+            .expect("Dart/PHP main function");
+        assert_eq!(
+            (main.nloc, main.cyclomatic_complexity, main.token_count, main.parameter_count()),
+            (1, 1, 12, 0)
+        );
+        assert_eq!((main.start_line, main.end_line), (main_line, main_line));
+        assert_eq!(main.long_name, main_long);
+    }
+
     let c_like_source = concat!(
         "class Greeter {\n",
         "  int add(int a, int b) {\n",
