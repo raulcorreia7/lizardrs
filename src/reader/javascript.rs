@@ -414,8 +414,78 @@ fn type_only_region(tokens: &[Token], index: usize) -> Option<usize> {
         "{" if is_type_literal(tokens, index) => {
             matching_delimiter(tokens, index, "{", "}")
         }
+        ":" if is_class_field_annotation(tokens, index) => type_line_end(tokens, index),
         _ => None,
     }
+}
+
+fn is_class_field_annotation(tokens: &[Token], colon: usize) -> bool {
+    let Some(previous) = previous_code(tokens, colon) else {
+        return false;
+    };
+    if tokens[previous].text == ")" {
+        return false;
+    }
+    let mut braces = 0_usize;
+    let mut parentheses = 0_usize;
+    let mut brackets = 0_usize;
+    for index in (0..colon).rev() {
+        if !is_code(&tokens[index]) {
+            continue;
+        }
+        match tokens[index].text.as_str() {
+            "}" => braces += 1,
+            "{" => {
+                if braces == 0 {
+                    return parentheses == 0 && brackets == 0 && is_class_header(tokens, index);
+                }
+                braces -= 1;
+            }
+            ")" => parentheses += 1,
+            "(" => {
+                if parentheses == 0 && braces == 0 {
+                    return false;
+                }
+                parentheses = parentheses.saturating_sub(1);
+            }
+            "]" => brackets += 1,
+            "[" => {
+                if brackets == 0 && braces == 0 {
+                    return false;
+                }
+                brackets = brackets.saturating_sub(1);
+            }
+            "=" | ";" if braces == 0 && parentheses == 0 && brackets == 0 => return false,
+            _ => {}
+        }
+    }
+    false
+}
+
+fn is_class_header(tokens: &[Token], open: usize) -> bool {
+    let Some(previous) = previous_code(tokens, open) else {
+        return false;
+    };
+    if !is_identifier(&tokens[previous].text) && tokens[previous].text != ">" {
+        return false;
+    }
+    let mut cursor = previous;
+    for _ in 0..32 {
+        if tokens[cursor].text == "class" {
+            return true;
+        }
+        if matches!(
+            tokens[cursor].text.as_str(),
+            ";" | "{" | "}" | "=" | "return" | "," | ":"
+        ) {
+            return false;
+        }
+        let Some(previous) = previous_code(tokens, cursor) else {
+            return false;
+        };
+        cursor = previous;
+    }
+    false
 }
 
 fn is_type_literal(tokens: &[Token], index: usize) -> bool {
@@ -691,6 +761,9 @@ fn object_property_name(tokens: &[Token], colon: usize) -> Option<String> {
 
 fn arrow_assignment_name(tokens: &[Token], open: usize) -> Option<String> {
     let equal = previous_code(tokens, open)?;
+    if tokens[equal].text == ":" {
+        return object_property_name(tokens, equal);
+    }
     if tokens[equal].text != "=" {
         return None;
     }
