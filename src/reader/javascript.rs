@@ -86,6 +86,7 @@ pub fn analyze(
 ) -> Result<(), String> {
     let mut pending_function: Option<PendingFunction> = None;
     let mut pending_arrow: Option<PendingArrow> = None;
+    let mut pending_anonymous_block: Option<PendingArrow> = None;
     let mut pending_single: Option<PendingSingleArrow> = None;
     let mut awaiting_body: Option<usize> = None;
     let mut expression_arrow: Option<ExpressionArrow> = None;
@@ -101,6 +102,7 @@ pub fn analyze(
                 type_only_end = Some(end);
                 pending_function = None;
                 pending_arrow = None;
+                pending_anonymous_block = None;
                 pending_single = None;
                 awaiting_body = None;
             }
@@ -262,13 +264,16 @@ pub fn analyze(
             if declaration.parameters.legacy.is_none() {
                 context.add_condition(-declaration.parameters.conditions);
             }
-            context.current_line = declaration.start_line;
-            context.start_function_unqualified(&declaration.name);
-            context.current_line = actual_line;
-            apply_anonymous_parameters(context, declaration.parameters);
             match declaration.body {
-                ArrowBody::Block(body_open) => awaiting_body = Some(body_open),
+                ArrowBody::Block(body_open) => {
+                    awaiting_body = Some(body_open);
+                    pending_anonymous_block = Some(declaration);
+                }
                 ArrowBody::Expression => {
+                    context.current_line = declaration.start_line;
+                    context.start_function_unqualified(&declaration.name);
+                    context.current_line = actual_line;
+                    apply_anonymous_parameters(context, declaration.parameters);
                     start_expression_arrow(
                         &mut expression_arrow,
                         &mut expression_arrow_stack,
@@ -379,6 +384,12 @@ pub fn analyze(
                     let function_body = awaiting_body == Some(index);
                     if function_body {
                         awaiting_body = None;
+                        if let Some(declaration) = pending_anonymous_block.take() {
+                            context.current_line = declaration.start_line;
+                            context.start_function_unqualified(&declaration.name);
+                            context.current_line = actual_line;
+                            apply_anonymous_parameters(context, declaration.parameters);
+                        }
                     }
                     let ignored = !function_body && is_js_ignored_scope(&tokens, index);
                     if !function_body && !ignored {

@@ -247,6 +247,18 @@ fn main() {
         }
     }
 
+    let labels = analyze_source_code("labels.js", "const x = [() => { a: 1 }];\n")
+        .expect("anonymous arrow analysis should succeed");
+    let callback = labels
+        .function_list
+        .iter()
+        .find(|function| function.name == "(anonymous)")
+        .expect("anonymous arrow function");
+    assert_eq!(
+        (callback.nloc, callback.cyclomatic_complexity, callback.token_count),
+        (1, 1, 5)
+    );
+
     for (filename, source, add_tokens) in [
         (
             "sample.swift",
