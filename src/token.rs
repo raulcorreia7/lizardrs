@@ -617,6 +617,105 @@ fn ruby_append_literal_end(source: &str, start: usize) -> Option<usize> {
     Some(position + end)
 }
 
+fn ruby_percent_literal_end(source: &str, start: usize) -> Option<usize> {
+    if !source[start..].starts_with('%') {
+        return None;
+    }
+    if let Some(previous) = source[..start].chars().next_back() {
+        if previous.is_alphanumeric() || matches!(previous, '_' | ')' | ']' | '}') {
+            return None;
+        }
+    }
+    let mut position = start + 1;
+    let first = source[position..].chars().next()?;
+    let (regex, typed, delimiter) = if matches!(first, 'q' | 'Q' | 'w' | 'W' | 'i' | 'I' | 's' | 'x') {
+        position += first.len_utf8();
+        (false, true, source[position..].chars().next()?)
+    } else if first == 'r' {
+        position += 1;
+        (true, true, source[position..].chars().next()?)
+    } else {
+        (false, false, first)
+    };
+    let pair_close = match delimiter {
+        '{' => Some('}'),
+        '(' => Some(')'),
+        '[' => Some(']'),
+        '<' => Some('>'),
+        _ => None,
+    };
+    if pair_close.is_none()
+        && (delimiter.is_alphanumeric()
+            || matches!(delimiter, '_' | ')' | ']' | '}' | '>')
+            || delimiter.is_whitespace()
+            || (!typed && delimiter == '='))
+    {
+        return None;
+    }
+    position += delimiter.len_utf8();
+    if let Some(close) = pair_close {
+        let mut depth = 1_usize;
+        while position < source.len() {
+            let character = source[position..].chars().next().expect("nonempty remainder");
+            if character == '\\' {
+                position += 1;
+                if let Some(next) = source[position..].chars().next() {
+                    position += next.len_utf8();
+                }
+                continue;
+            }
+            if character == delimiter {
+                depth += 1;
+            } else if character == close {
+                depth -= 1;
+                if depth == 0 {
+                    position += character.len_utf8();
+                    if regex {
+                        while source[position..]
+                            .chars()
+                            .next()
+                            .is_some_and(|next| next.is_ascii_lowercase())
+                        {
+                            position += 1;
+                        }
+                    }
+                    return Some(position);
+                }
+            }
+            position += character.len_utf8();
+        }
+        return None;
+    }
+    while position < source.len() {
+        let character = source[position..].chars().next().expect("nonempty remainder");
+        if character == '\\' {
+            position += 1;
+            if let Some(next) = source[position..].chars().next() {
+                position += next.len_utf8();
+            }
+            continue;
+        }
+        if character == delimiter {
+            position += character.len_utf8();
+            if regex {
+                while source[position..]
+                    .chars()
+                    .next()
+                    .is_some_and(|next| next.is_ascii_lowercase())
+                {
+                    position += 1;
+                }
+            }
+            return Some(position);
+        }
+        if !regex && matches!(character, '\r' | '\n') {
+            return None;
+        }
+        position += character.len_utf8();
+    }
+    None
+}
+
 fn ruby_quoted_end(source: &str, start: usize) -> usize {
     let quote = source[start..].chars().next().expect("quoted start");
     let mut position = start + quote.len_utf8();
@@ -651,6 +750,14 @@ fn ruby_heredoc_ranges(source: &str) -> Vec<(usize, usize)> {
         if character.is_whitespace() {
             position += character.len_utf8();
             continue;
+        }
+        if character == '%' {
+            if let Some(end) = ruby_percent_literal_end(source, position) {
+                position = end;
+                can_regex = false;
+                expect_property = false;
+                continue;
+            }
         }
         if character == '#' {
             position += rest.find(['\r', '\n']).unwrap_or(rest.len());
@@ -866,6 +973,14 @@ pub fn tokenize_with_options(source: &str, options: TokenizeOptions) -> Vec<Toke
             if let Some(end) = cpp_raw_string_end(rest) {
                 tokens.push(Token::new(&rest[..end]));
                 position += end;
+                continue;
+            }
+        }
+
+        if options.ruby_regex && character == '%' {
+            if let Some(end) = ruby_percent_literal_end(source, position) {
+                tokens.push(Token::new(&source[position..end]));
+                position = end;
                 continue;
             }
         }
