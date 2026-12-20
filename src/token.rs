@@ -440,6 +440,7 @@ pub fn tokenize_javascript(source: &str) -> Vec<Token> {
         regex_literals: true,
         plain_templates: !source.contains("${"),
         javascript_numbers: true,
+        macros: false,
         ..TokenizeOptions::default()
     };
     let tokens = if source.contains('`') && source.contains("${") {
@@ -456,6 +457,7 @@ pub fn tokenize_tsx(source: &str) -> Vec<Token> {
         backtick_strings: true,
         jsx_regex: true,
         javascript_numbers: true,
+        macros: false,
         ..TokenizeOptions::default()
     };
     let tokens = if source.contains('`') && source.contains("${") {
@@ -1493,6 +1495,26 @@ fn tokenize_with_options_impl(
             continue;
         }
 
+        if options.javascript_numbers && character == '#' {
+            let mut end = position + 1;
+            if source[end..]
+                .chars()
+                .next()
+                .is_some_and(is_identifier_start)
+            {
+                while end < source.len() {
+                    let next = source[end..].chars().next().expect("nonempty remainder");
+                    if !is_identifier_continue(next) {
+                        break;
+                    }
+                    end += next.len_utf8();
+                }
+                tokens.push(Token::new(&source[position..end]));
+                position = end;
+                continue;
+            }
+        }
+
         if options.macros && character == '#' {
             let mut end = 0;
             for (index, next) in rest.char_indices() {
@@ -1888,12 +1910,26 @@ fn regex_allowed(tokens: &[Token], jsx: bool, ruby: bool) -> bool {
         .iter()
         .enumerate()
         .rev()
-        .find(|(_, token)| token.is_code() && !token.text.trim().is_empty())
+        .find(|(_, token)| {
+            token.is_code() && !token.text.trim().is_empty() && token.text != "\u{feff}"
+        })
     else {
         return true;
     };
     let previous_previous = previous_code_index(tokens, previous_index);
     let text = previous.text.as_str();
+    if text.starts_with('#') && text.len() > 1 {
+        return false;
+    }
+    if text == "/" {
+        return previous_previous.is_some_and(|index| {
+            (is_operand_end(&tokens[index])
+                && !matches!(
+                    tokens[index].text.as_str(),
+                    "await" | "default" | "extends" | "yield"
+                )) || (tokens[index].text == ">" && has_matching_angle(tokens, index))
+        });
+    }
     if ruby
         && text == "<"
         && previous_previous.is_some_and(|index| tokens[index].text == "<")
@@ -1951,12 +1987,34 @@ fn regex_allowed(tokens: &[Token], jsx: bool, ruby: bool) -> bool {
         if text == "of" {
             return inside_for_header(tokens, previous_index);
         }
-        if matches!(text, "yield" | "await") {
+        if member_access_before(tokens, previous_index) || unicode_identifier_suffix(tokens, previous_index) {
+            return false;
+        }
+        if text == "yield" {
+            let generator_scope = inside_generator(tokens, previous_index);
+            if !generator_scope && function_parameter_named(tokens, previous_index, text) {
+                return false;
+            }
+            let delegated = previous_previous.is_some_and(|star| {
+                tokens[star].text == "*"
+                    && previous_code_index(tokens, star)
+                        .is_some_and(|before| tokens[before].text == "yield")
+            });
+            if delegated && generator_scope {
+                return true;
+            }
+            let type_close = previous_previous.is_some_and(|index| {
+                tokens[index].text == ">" && has_matching_angle(tokens, index)
+            });
+            return !previous_previous.is_some_and(|index| {
+                is_binary_operator(&tokens[index].text) && !type_close
+            });
+        }
+        if text == "await" {
             if function_parameter_named(tokens, previous_index, text) {
                 return false;
             }
-            return !previous_previous
-                .is_some_and(|index| is_binary_operator(&tokens[index].text));
+            return async_context(tokens, previous_index);
         }
         return matches!(
             text,
@@ -1967,13 +2025,102 @@ fn regex_allowed(tokens: &[Token], jsx: bool, ruby: bool) -> bool {
     true
 }
 
+fn member_access_before(tokens: &[Token], before: usize) -> bool {
+    previous_code_index(tokens, before).is_some_and(|previous| {
+        matches!(tokens[previous].text.as_str(), "." | "?." | "#")
+    })
+}
+
+fn unicode_identifier_suffix(tokens: &[Token], before: usize) -> bool {
+    let Some(close) = previous_code_index(tokens, before) else {
+        return false;
+    };
+    if tokens[close].text == "}" {
+        let Some(digits) = previous_code_index(tokens, close) else {
+            return false;
+        };
+        if !is_hex_token(&tokens[digits]) {
+            return false;
+        }
+        let Some(open) = previous_code_index(tokens, digits) else {
+            return false;
+        };
+        if tokens[open].text != "{" {
+            return false;
+        }
+        let Some(u) = previous_code_index(tokens, open) else {
+            return false;
+        };
+        if tokens[u].text != "u" {
+            return false;
+        }
+        return previous_code_index(tokens, u)
+            .is_some_and(|slash| tokens[slash].text == "\\");
+    }
+    if !is_hex_token(&tokens[close]) {
+        return false;
+    }
+    let Some(u) = previous_code_index(tokens, close) else {
+        return false;
+    };
+    if tokens[u].text != "u" {
+        return false;
+    }
+    previous_code_index(tokens, u).is_some_and(|slash| tokens[slash].text == "\\")
+}
+
+fn is_hex_token(token: &Token) -> bool {
+    !token.text.is_empty()
+        && token
+            .text
+            .chars()
+            .all(|character| character.is_ascii_hexdigit())
+}
+
+fn async_context(tokens: &[Token], before: usize) -> bool {
+    for index in (0..before).rev() {
+        if !tokens[index].is_code() {
+            continue;
+        }
+        match tokens[index].text.as_str() {
+            "function" => {
+                return previous_code_index(tokens, index)
+                    .is_some_and(|previous| tokens[previous].text == "async");
+            }
+            "=>" => {
+                let mut cursor = index;
+                for _ in 0..32 {
+                    let Some(previous) = previous_code_index(tokens, cursor) else {
+                        return false;
+                    };
+                    if tokens[previous].text == "async" {
+                        return true;
+                    }
+                    if matches!(tokens[previous].text.as_str(), ";" | "{" | "}") {
+                        return false;
+                    }
+                    cursor = previous;
+                }
+                return false;
+            }
+            _ => {}
+        }
+    }
+    false
+}
+
 fn previous_code_index(tokens: &[Token], before: usize) -> Option<usize> {
     (0..before).rev().find(|index| {
-        tokens[*index].is_code() && !tokens[*index].text.trim().is_empty()
+        tokens[*index].is_code()
+            && !tokens[*index].text.trim().is_empty()
+            && tokens[*index].text != "\u{feff}"
     })
 }
 
 fn is_operand_end(token: &Token) -> bool {
+    if token.text.starts_with('#') && token.text.len() > 1 {
+        return true;
+    }
     if token.kind == TokenKind::Regex
         || token.text.starts_with('"')
         || token.text.starts_with('\'')
@@ -1997,6 +2144,160 @@ fn is_binary_operator(text: &str) -> bool {
         ">" | "<" | "/" | "*" | "%" | "+" | "-" | "&&" | "||" | "??" | "=="
             | "===" | "!=" | "!==" | "<=" | ">=" | "in" | "instanceof" | "of"
     )
+}
+
+#[derive(Clone, Copy)]
+struct FunctionScopePending {
+    generator: bool,
+    parameters: bool,
+    parameter_depth: i64,
+    await_body: bool,
+}
+
+#[derive(Default)]
+struct GeneratorScope {
+    depth: i64,
+    braces: Vec<bool>,
+    arrows: Vec<i64>,
+    pending: Option<FunctionScopePending>,
+}
+
+impl GeneratorScope {
+    fn read(&mut self, tokens: &[Token], index: usize) {
+        let text = tokens[index].text.as_str();
+        if text == "function" {
+            self.pending = Some(FunctionScopePending {
+                generator: false,
+                parameters: false,
+                parameter_depth: 0,
+                await_body: false,
+            });
+            return;
+        }
+        if let Some(mut pending) = self.pending {
+            if pending.await_body && text == "{" {
+                self.braces.push(pending.generator);
+                self.depth += 1;
+                self.pending = None;
+                return;
+            }
+            if pending.await_body && text == "=>" {
+                self.pending = None;
+                self.arrows.push(self.depth);
+                return;
+            }
+            if pending.parameters && text == "=>" {
+                return;
+            }
+            if !pending.parameters && !pending.await_body && text == "*" {
+                pending.generator = true;
+                self.pending = Some(pending);
+                return;
+            }
+            if !pending.parameters && !pending.await_body && text == "(" {
+                pending.parameters = true;
+                pending.parameter_depth = self.depth + 1;
+                self.pending = Some(pending);
+                self.depth += 1;
+                return;
+            }
+            if pending.parameters && text == ")" && self.depth == pending.parameter_depth {
+                pending.parameters = false;
+                pending.await_body = true;
+                self.pending = Some(pending);
+                self.depth -= 1;
+                self.end_arrows(self.depth + 1);
+                return;
+            }
+            if text == ";" {
+                self.pending = None;
+                self.end_arrows(self.depth);
+                return;
+            }
+        }
+        match text {
+            "(" => {
+                let control = previous_code_index(tokens, index).is_some_and(|previous| {
+                    matches!(
+                        tokens[previous].text.as_str(),
+                        "if" | "for" | "while" | "switch" | "catch" | "with"
+                    )
+                });
+                if control {
+                    self.end_arrows(self.depth);
+                }
+                if self.pending.is_none() && method_parameters(tokens, index) {
+                    self.pending = Some(FunctionScopePending {
+                        generator: false,
+                        parameters: true,
+                        parameter_depth: self.depth + 1,
+                        await_body: false,
+                    });
+                }
+                self.depth += 1;
+            }
+            "[" => self.depth += 1,
+            "{" => {
+                let inherited = self.in_generator();
+                self.braces.push(inherited);
+                self.depth += 1;
+            }
+            ")" | "]" => {
+                self.depth = (self.depth - 1).max(0);
+                self.end_arrows(self.depth + 1);
+            }
+            "}" => {
+                self.depth = (self.depth - 1).max(0);
+                self.braces.pop();
+                self.end_arrows(self.depth + 1);
+            }
+            "," | ";" => self.end_arrows(self.depth),
+            "=>" => self.arrows.push(self.depth),
+            _ => {}
+        }
+    }
+
+    fn end_arrows(&mut self, depth: i64) {
+        while self.arrows.last().is_some_and(|arrow| *arrow >= depth) {
+            self.arrows.pop();
+        }
+    }
+
+    fn in_generator(&self) -> bool {
+        self.braces.last().copied().unwrap_or(false) && self.arrows.is_empty()
+    }
+}
+
+fn inside_generator(tokens: &[Token], before: usize) -> bool {
+    let mut scope = GeneratorScope::default();
+    for index in 0..before {
+        if tokens[index].is_code() && !tokens[index].text.trim().is_empty() {
+            scope.read(tokens, index);
+        }
+    }
+    scope.in_generator()
+}
+
+fn method_parameters(tokens: &[Token], open: usize) -> bool {
+    let Some(name) = previous_code_index(tokens, open) else {
+        return false;
+    };
+    let text = tokens[name].text.as_str();
+    if matches!(
+        text,
+        "if" | "for" | "while" | "switch" | "catch" | "with" | "function" | "return"
+            | "typeof" | "new" | "await" | "yield" | "else" | "do"
+    ) {
+        return false;
+    }
+    if !text.chars().next().is_some_and(|character| {
+        character.is_alphabetic() || matches!(character, '_' | '$' | '\'' | '"')
+    }) {
+        return false;
+    }
+    previous_code_index(tokens, name).is_some_and(|before| {
+        matches!(tokens[before].text.as_str(), "{" | "," | ";")
+    })
 }
 
 fn function_parameter_named(tokens: &[Token], before: usize, name: &str) -> bool {
@@ -2058,10 +2359,12 @@ fn closes_control_header(tokens: &[Token], close: usize) -> bool {
                 depth -= 1;
                 if depth == 0 {
                     return previous_code_index(tokens, index).is_some_and(|keyword| {
-                        matches!(
-                            tokens[keyword].text.as_str(),
-                            "if" | "for" | "while" | "switch" | "catch" | "with"
-                        )
+                        !tokens[keyword].member_name
+                            && !member_access_before(tokens, keyword)
+                            && matches!(
+                                tokens[keyword].text.as_str(),
+                                "if" | "for" | "while" | "switch" | "catch" | "with"
+                            )
                     });
                 }
             }
@@ -2082,8 +2385,15 @@ fn inside_for_header(tokens: &[Token], before: usize) -> bool {
             ")" => depth += 1,
             "(" => {
                 if depth == 0 {
-                    return previous_code_index(tokens, index)
-                        .is_some_and(|keyword| tokens[keyword].text == "for");
+                    return previous_code_index(tokens, index).is_some_and(|keyword| {
+                        if tokens[keyword].text == "for" {
+                            return true;
+                        }
+                        tokens[keyword].text == "await"
+                            && previous_code_index(tokens, keyword).is_some_and(|before| {
+                                tokens[before].text == "for"
+                            })
+                    });
                 }
                 depth -= 1;
             }
