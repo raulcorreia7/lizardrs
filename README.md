@@ -224,11 +224,14 @@ Verified benchmark snapshot (2026-12-20, Linux release LTO build):
 | `c/nginx/src` `-t 1` (10 runs + 2 warmup) | **28.44 ms / 7.42 MiB** vs 1,554.30 ms / 28.02 MiB (**54.65x**) |
 | `c/nginx/src` `-t 16` (10 runs + 2 warmup) | **5.13 ms / 7.72 MiB** vs 286.56 ms / 30.55 MiB (**55.86x**) |
 
-Full reports: [benches/results/realworld/summary.md](benches/results/realworld/summary.md),
-[benches/results/realworld-threads/summary.md](benches/results/realworld-threads/summary.md),
-and [benches/results/cli.md](benches/results/cli.md). Methodology and
-reproduction commands are in [BENCHMARKING.md](BENCHMARKING.md) and
-[CORPORA.md](docs/CORPORA.md).
+ Per-project tables: [all 108 projects](benches/results/realworld/projects.md)
+ and [thread sweep](benches/results/realworld-threads/projects.md), with CSV
+ copies alongside them. Full reports:
+ [benches/results/realworld/summary.md](benches/results/realworld/summary.md),
+ [benches/results/realworld-threads/summary.md](benches/results/realworld-threads/summary.md),
+ and [benches/results/cli.md](benches/results/cli.md). Methodology and
+ reproduction commands are in [BENCHMARKING.md](BENCHMARKING.md) and
+ [CORPORA.md](docs/CORPORA.md).
 
 ## Documentation
 

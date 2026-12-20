@@ -10,6 +10,8 @@
 | Failed command samples (rust/python) | 0 / 0 |
 | Overall geometric mean wall speedup | 20.16x |
 
+Per-project results: [projects.md](projects.md) ([projects.csv](projects.csv))
+
 ## By language
 
 | Language | Projects | Cases | Geomean speedup | Min | Max | lizardrs wall (ms) | Python wall (ms) | CPU ratio | RSS ratio |

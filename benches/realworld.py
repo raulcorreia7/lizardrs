@@ -227,6 +227,103 @@ def table(headers: list[str], rows: list[list[str]]) -> str:
     return "\n".join([line, sep, *body])
 
 
+def write_projects(out: Path, records: list[dict], metadata: dict) -> None:
+    grouped: dict[tuple[str, str], list[dict]] = collections.defaultdict(list)
+    for record in records:
+        grouped[(record["language"], record["corpus"])].append(record)
+
+    rows: list[dict[str, str | int]] = []
+    for (language, corpus), project_records in sorted(grouped.items()):
+        project_records = sorted(project_records, key=lambda row: row["threads"])
+        valid_rows = [row for row in project_records if row["speedup_wall"] > 0]
+        speedups = [row["speedup_wall"] for row in valid_rows]
+        rust_wall = statistics.mean(row["rust_wall_ms"] for row in valid_rows) if valid_rows else 0.0
+        python_wall = statistics.mean(row["python_wall_ms"] for row in valid_rows) if valid_rows else 0.0
+        rust_cpu = statistics.mean(row["rust_cpu_ms"] for row in valid_rows) if valid_rows else 0.0
+        python_cpu = statistics.mean(row["python_cpu_ms"] for row in valid_rows) if valid_rows else 0.0
+        rust_rss = statistics.mean(row["rust_rss_mib"] for row in valid_rows) if valid_rows else 0.0
+        python_rss = statistics.mean(row["python_rss_mib"] for row in valid_rows) if valid_rows else 0.0
+        geomean = statistics.geometric_mean(speedups) if speedups else 0.0
+        cpu_ratio = python_cpu / rust_cpu if rust_cpu else 0.0
+        rss_ratio = rust_rss / python_rss if python_rss else 0.0
+        by_thread = "; ".join(
+            f"t={row['threads']} {row['speedup_wall']:.2f}x"
+            if row["speedup_wall"] > 0
+            else f"t={row['threads']} n/a"
+            for row in project_records
+        )
+        rows.append(
+            {
+                "language": language,
+                "project": corpus,
+                "threads": ",".join(str(row["threads"]) for row in project_records),
+                "valid_cases": f"{len(valid_rows)}/{len(project_records)}",
+                "lizardrs_wall_ms": f"{rust_wall:.3f}",
+                "python_wall_ms": f"{python_wall:.3f}",
+                "geomean_speedup": f"{geomean:.2f}x" if geomean > 0 else "n/a",
+                "speedup_by_thread": by_thread,
+                "cpu_ratio": f"{cpu_ratio:.2f}x" if cpu_ratio > 0 else "n/a",
+                "rss_ratio": f"{rss_ratio:.2f}x" if rss_ratio > 0 else "n/a",
+                "rust_failed": sum(row["rust_failed"] for row in project_records),
+                "python_failed": sum(row["python_failed"] for row in project_records),
+            }
+        )
+
+    fields = [
+        "language",
+        "project",
+        "threads",
+        "valid_cases",
+        "lizardrs_wall_ms",
+        "python_wall_ms",
+        "geomean_speedup",
+        "speedup_by_thread",
+        "cpu_ratio",
+        "rss_ratio",
+        "rust_failed",
+        "python_failed",
+    ]
+    with (out / "projects.csv").open("w", encoding="utf-8", newline="") as handle:
+        writer = csv.DictWriter(handle, fieldnames=fields)
+        writer.writeheader()
+        writer.writerows(rows)
+
+    valid_cases = sum(1 for record in records if record["speedup_wall"] > 0)
+    overall_speedups = [record["speedup_wall"] for record in records if record["speedup_wall"] > 0]
+    overall_geomean = statistics.geometric_mean(overall_speedups) if overall_speedups else 0.0
+    failed_rust = sum(record["rust_failed"] for record in records)
+    failed_python = sum(record["python_failed"] for record in records)
+    markdown = [
+        "# Per-project benchmark results",
+        "",
+        "| Setting | Value |",
+        "| --- | --- |",
+        f"| Corpora | {metadata.get('corpora', len(grouped))} projects / {len({row['language'] for row in rows})} languages |",
+        f"| Threads | {', '.join(str(value) for value in metadata.get('threads', []))} |",
+        f"| Runs / warmup | {metadata.get('runs', 0)} / {metadata.get('warmup', 0)} |",
+        f"| Command timeout | {metadata.get('timeout', 0)} s |",
+        f"| Valid cases | {valid_cases} / {len(records)} |",
+        f"| Failed command samples (rust/python) | {failed_rust} / {failed_python} |",
+        f"| Overall geometric mean wall speedup | {overall_geomean:.2f}x |",
+        "",
+        "One row per project. Wall times are arithmetic means over valid thread cases; "
+        "CPU ratio is mean Python CPU divided by mean lizardrs CPU; RSS ratio is mean "
+        "lizardrs RSS divided by mean Python RSS. Per-case details remain in "
+        "[summary.md](summary.md), [summary.csv](summary.csv), and [summary.json](summary.json).",
+        "",
+        "| Language | Project | Threads | Valid | lizardrs wall (ms) | Python wall (ms) | Geomean speedup | Speedup by thread | CPU ratio | RSS ratio | Failed (R/P) |",
+        "| --- | --- | --- | ---: | ---: | ---: | ---: | --- | ---: | ---: | ---: |",
+    ]
+    for row in rows:
+        markdown.append(
+            f"| {row['language']} | {row['project']} | {row['threads']} | {row['valid_cases']} | "
+            f"{row['lizardrs_wall_ms']} | {row['python_wall_ms']} | {row['geomean_speedup']} | "
+            f"{row['speedup_by_thread']} | {row['cpu_ratio']} | {row['rss_ratio']} | "
+            f"{row['rust_failed']}/{row['python_failed']} |"
+        )
+    (out / "projects.md").write_text("\n".join(markdown) + "\n", encoding="utf-8")
+
+
 def write_reports(out: Path, records: list[dict], metadata: dict) -> None:
     fields = [
         "language",
@@ -279,6 +376,8 @@ def write_reports(out: Path, records: list[dict], metadata: dict) -> None:
         f"| Valid cases | {valid_cases} / {len(records)} |",
         f"| Failed command samples (rust/python) | {failed_rust} / {failed_python} |",
         f"| Overall geometric mean wall speedup | {overall_geomean:.2f}x |",
+        "",
+        "Per-project results: [projects.md](projects.md) ([projects.csv](projects.csv))",
         "",
         "## By language",
         "",
@@ -343,6 +442,7 @@ def write_reports(out: Path, records: list[dict], metadata: dict) -> None:
             f"{record['rust_failed']}/{record['python_failed']} |"
         )
     (out / "summary.md").write_text("\n".join(markdown) + "\n", encoding="utf-8")
+    write_projects(out, records, metadata)
 
     terminal_rows = []
     for lang in sorted(by_lang):
@@ -367,7 +467,10 @@ def write_reports(out: Path, records: list[dict], metadata: dict) -> None:
         terminal_rows,
     ))
     print(f"\nOverall geometric mean wall speedup: {overall_geomean:.2f}x ({valid_cases}/{len(records)} valid cases)")
-    print(f"Reports: {out}/summary.md, {out}/summary.csv, {out}/summary.json")
+    print(
+        f"Reports: {out}/summary.md, {out}/summary.csv, {out}/summary.json, "
+        f"{out}/projects.md, {out}/projects.csv"
+    )
 
 
 def main() -> int:

@@ -11,7 +11,7 @@ optional external profilers.
 | Script | Purpose |
 | --- | --- |
 | `benches/bench.sh` | Compare `lizardrs` vs Python lizard on one corpus, optionally sweeping threads. Writes `cli.md`, `cli.csv`, `cli.json`. |
-| `benches/realworld.py` | Compare both tools across the pinned multi-language corpora; supports thread lists, timeout protection, parity gating, and generates organized `summary.md`, `summary.csv`, `summary.json`. |
+| `benches/realworld.py` | Compare both tools across the pinned multi-language corpora; supports thread lists, timeout protection, parity gating, and generates organized `summary.md`, `summary.csv`, `summary.json`, `projects.md`, and `projects.csv`. |
 | `benches/corpora.py` | Fetch/check the pinned corpus manifest (`fetch`) or validate coverage/pins/checkouts (`check`). |
 | `benches/golden.sh` | Byte-for-byte output comparison against Python lizard for text, CSV, XML, Checkstyle, warnings, warning-msvs, HTML (timestamp-normalized), and extensions. |
 | `benches/profile.sh` | Optional Linux `perf` or Valgrind Callgrind profile of the debug binary. |
@@ -70,8 +70,14 @@ Generated reports are kept under `benches/results/`:
 - `benches/results/realworld/summary.md` — all 108 pinned projects (threads
   1 and 16, cold process startup), compared against Python lizard with wall,
   CPU, RSS, and speedup summaries plus every case row.
+- `benches/results/realworld/projects.md` — one row per project across threads
+  1 and 16, with mean wall times, geometric-mean/min/max speedups, per-thread
+  speedups, CPU and RSS ratios, and failure counts. Machine-readable copy:
+  `benches/results/realworld/projects.csv`.
 - `benches/results/realworld-threads/summary.md` — representative projects
   across threads `1,2,4,8,16`.
+- `benches/results/realworld-threads/projects.md` — one row per project for
+  the 10-project thread sweep (`projects.csv` alongside it).
 - `benches/results/cli.md` — single-corpus hyperfine comparison with warmup.
 - `benches/results/realworld/summary.json` and `summary.csv` — machine-readable
   per-case measurements; raw hyperfine JSON is retained locally under
