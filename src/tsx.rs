@@ -267,10 +267,30 @@ impl JsxParser {
         Some(())
     }
 
+    fn invalid_namespace_start(&self) -> bool {
+        self.index + 3 < self.limit
+            && self.tokens[self.index].text == "<"
+            && is_name_start(&self.tokens[self.index + 1])
+            && self.tokens[self.index + 2].text == ":"
+            && self.tokens[self.index + 3].text == "<"
+    }
+
+    fn recover_invalid_namespace(&mut self, markup: &mut String) {
+        self.flush_markup(markup);
+        for offset in 0..3 {
+            self.output.push(self.tokens[self.index + offset].clone());
+        }
+        self.index += 3;
+    }
+
     fn parse_body(&mut self, markup: &mut String) -> Option<()> {
         loop {
             if self.index >= self.limit {
                 return None;
+            }
+            if self.invalid_namespace_start() {
+                self.recover_invalid_namespace(markup);
+                continue;
             }
             if self.tokens[self.index].text == "<"
                 && self.index + 1 < self.limit
