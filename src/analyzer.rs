@@ -1,5 +1,6 @@
 use crate::analysis::AnalysisContext;
-use crate::discovery::{get_all_source_files, read_source};
+use crate::discovery::{discover_source_files, read_source, DiscoveredFile};
+use crate::executor;
 use crate::extension::Extension;
 use crate::model::FileInformation;
 use crate::reader::{fallback_reader, reader_for_filename};
@@ -59,8 +60,30 @@ pub fn analyze_paths_with_extensions(
     use_gitignore: bool,
     extensions: &[Arc<dyn Extension>],
 ) -> Vec<FileInformation> {
-    let files = get_all_source_files(paths, exclude_patterns, languages, use_gitignore);
-    analyze_files_with_extensions(files, extensions)
+    analyze_paths_with_extensions_threads(
+        paths,
+        exclude_patterns,
+        languages,
+        use_gitignore,
+        extensions,
+        1,
+    )
+}
+
+pub fn analyze_paths_with_extensions_threads(
+    paths: &[String],
+    exclude_patterns: &[String],
+    languages: &[String],
+    use_gitignore: bool,
+    extensions: &[Arc<dyn Extension>],
+    threads: usize,
+) -> Vec<FileInformation> {
+    let files = discover_source_files(paths, exclude_patterns, languages, use_gitignore);
+    let mut result = analyze_discovered_per_file(&files, extensions, threads);
+    for extension in extensions {
+        extension.cross_file(&mut result);
+    }
+    result
 }
 
 pub fn analyze_paths_with_extensions_text(
@@ -70,8 +93,31 @@ pub fn analyze_paths_with_extensions_text(
     use_gitignore: bool,
     extensions: &[Arc<dyn Extension>],
 ) -> (Vec<FileInformation>, Vec<FileInformation>) {
-    let files = get_all_source_files(paths, exclude_patterns, languages, use_gitignore);
-    analyze_files_with_extensions_text(files, extensions)
+    analyze_paths_with_extensions_text_threads(
+        paths,
+        exclude_patterns,
+        languages,
+        use_gitignore,
+        extensions,
+        1,
+    )
+}
+
+pub fn analyze_paths_with_extensions_text_threads(
+    paths: &[String],
+    exclude_patterns: &[String],
+    languages: &[String],
+    use_gitignore: bool,
+    extensions: &[Arc<dyn Extension>],
+    threads: usize,
+) -> (Vec<FileInformation>, Vec<FileInformation>) {
+    let files = discover_source_files(paths, exclude_patterns, languages, use_gitignore);
+    let mut result = analyze_discovered_per_file(&files, extensions, threads);
+    let mut rows = result.clone();
+    for extension in extensions {
+        rows = extension.cross_file_rows(&mut result);
+    }
+    (result, rows)
 }
 
 pub fn analyze_files(files: Vec<String>) -> Vec<FileInformation> {
@@ -85,22 +131,30 @@ pub fn analyze_files_with_extensions(
     analyze_files_with_extensions_ref(&files, extensions)
 }
 
-pub(crate) fn analyze_files_with_extensions_ref(
+pub fn analyze_files_with_extensions_threads(
     files: &[String],
     extensions: &[Arc<dyn Extension>],
+    threads: usize,
 ) -> Vec<FileInformation> {
-    let mut result = analyze_files_per_file(files, extensions);
+    let mut result = analyze_files_per_file(files, extensions, threads);
     for extension in extensions {
         extension.cross_file(&mut result);
     }
     result
 }
 
+pub(crate) fn analyze_files_with_extensions_ref(
+    files: &[String],
+    extensions: &[Arc<dyn Extension>],
+) -> Vec<FileInformation> {
+    analyze_files_with_extensions_threads(files, extensions, 1)
+}
+
 pub fn analyze_files_with_extensions_text(
     files: Vec<String>,
     extensions: &[Arc<dyn Extension>],
 ) -> (Vec<FileInformation>, Vec<FileInformation>) {
-    let mut result = analyze_files_per_file(&files, extensions);
+    let mut result = analyze_files_per_file(&files, extensions, 1);
     let mut rows = result.clone();
     for extension in extensions {
         rows = extension.cross_file_rows(&mut result);
@@ -108,14 +162,60 @@ pub fn analyze_files_with_extensions_text(
     (result, rows)
 }
 
+fn write_stderr_line(line: &str) {
+    #[cfg(unix)]
+    {
+        unsafe extern "C" {
+            fn write(fd: i32, buf: *const u8, count: usize) -> isize;
+        }
+        let mut msg = String::with_capacity(line.len() + 1);
+        msg.push_str(line);
+        msg.push('\n');
+        let bytes = msg.as_bytes();
+        // SAFETY: `bytes` points to valid memory of length `bytes.len()`.
+        let _ = unsafe { write(2, bytes.as_ptr(), bytes.len()) };
+    }
+    #[cfg(not(unix))]
+    {
+        eprintln!("{line}");
+    }
+}
+
+fn collect_ordered_results(items: Vec<(FileInformation, Option<String>)>) -> Vec<FileInformation> {
+    let mut files = Vec::with_capacity(items.len());
+    for (file, error) in items {
+        if let Some(message) = error {
+            write_stderr_line(&message);
+        }
+        files.push(file);
+    }
+    files
+}
+
+fn analyze_discovered_per_file(
+    files: &[DiscoveredFile],
+    extensions: &[Arc<dyn Extension>],
+    threads: usize,
+) -> Vec<FileInformation> {
+    let items = executor::execute_indexed(files.len(), threads, |index| {
+        let file = &files[index];
+        match file.source.as_deref() {
+            Some(code) => analyze_loaded(&file.path, code, extensions),
+            None => analyze_one(&file.path, extensions),
+        }
+    });
+    collect_ordered_results(items)
+}
+
 fn analyze_files_per_file(
     files: &[String],
     extensions: &[Arc<dyn Extension>],
+    threads: usize,
 ) -> Vec<FileInformation> {
-    files
-        .iter()
-        .map(|filename| analyze_one(filename, extensions))
-        .collect()
+    let items = executor::execute_indexed(files.len(), threads, |index| {
+        analyze_one(&files[index], extensions)
+    });
+    collect_ordered_results(items)
 }
 
 fn apply_extension_defaults(file: &mut FileInformation, extensions: &[Arc<dyn Extension>]) {
@@ -133,19 +233,32 @@ fn apply_extension_defaults(file: &mut FileInformation, extensions: &[Arc<dyn Ex
     }
 }
 
-fn analyze_one(filename: &str, extensions: &[Arc<dyn Extension>]) -> FileInformation {
+fn analyze_loaded(
+    filename: &str,
+    code: &str,
+    extensions: &[Arc<dyn Extension>],
+) -> (FileInformation, Option<String>) {
+    match analyze_source_code_with_extensions(filename, code, extensions) {
+        Ok(file) => (file, None),
+        Err(error) => (
+            FileInformation::new(filename, 0),
+            Some(format!("Error: Fail to parse file '{filename}': {error}")),
+        ),
+    }
+}
+
+fn analyze_one(
+    filename: &str,
+    extensions: &[Arc<dyn Extension>],
+) -> (FileInformation, Option<String>) {
     let code = match read_source(Path::new(filename)) {
         Ok(code) => code,
         Err(_) => {
-            eprintln!("Error: Fail to read source file '{filename}'");
-            return FileInformation::new(filename, 0);
+            return (
+                FileInformation::new(filename, 0),
+                Some(format!("Error: Fail to read source file '{filename}'")),
+            );
         }
     };
-    match analyze_source_code_with_extensions(filename, &code, extensions) {
-        Ok(file) => file,
-        Err(error) => {
-            eprintln!("Error: Fail to parse file '{filename}': {error}");
-            FileInformation::new(filename, 0)
-        }
-    }
+    analyze_loaded(filename, &code, extensions)
 }

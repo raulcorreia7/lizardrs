@@ -3,6 +3,7 @@ pub mod analyzer;
 pub mod benchmark;
 pub mod cli;
 pub mod discovery;
+pub mod executor;
 pub mod extension;
 pub mod extensions;
 pub mod model;

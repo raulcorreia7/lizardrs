@@ -1475,5 +1475,52 @@ fn main() {
     assert_eq!(twig_block.function_list[0].cyclomatic_complexity, 2);
     assert!(twig_block.function_list[0].defined_in_function);
 
+    // Verify deterministic parallel analysis matches serial analysis exactly.
+    let src_dir = vec!["src/reader".to_owned()];
+    let serial = lizardrs::analyzer::analyze_paths_with_extensions_threads(
+        &src_dir,
+        &[],
+        &[],
+        false,
+        &[],
+        1,
+    );
+    let parallel = lizardrs::analyzer::analyze_paths_with_extensions_threads(
+        &src_dir,
+        &[],
+        &[],
+        false,
+        &[],
+        8,
+    );
+    assert_eq!(serial.len(), parallel.len());
+    assert!(!serial.is_empty());
+    let serial_csv = lizardrs::output::structured::csv(&serial, true);
+    let parallel_csv = lizardrs::output::structured::csv(&parallel, true);
+    assert_eq!(serial_csv, parallel_csv);
+
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::symlink;
+        let cycle_root = std::env::temp_dir().join(format!(
+            "lizardrs-cycle-{}",
+            std::process::id()
+        ));
+        let _ = std::fs::remove_dir_all(&cycle_root);
+        let sub = cycle_root.join("sub");
+        std::fs::create_dir_all(&sub).expect("create symlink cycle dir");
+        std::fs::write(sub.join("ok.c"), "int ok(void) { return 1; }\n").expect("write ok.c");
+        symlink(&cycle_root, sub.join("loop")).expect("create directory cycle symlink");
+        let found = lizardrs::discovery::get_all_source_files(
+            &[cycle_root.to_string_lossy().into_owned()],
+            &[],
+            &[],
+            false,
+        );
+        assert_eq!(found.len(), 1);
+        assert!(found[0].ends_with("ok.c"));
+        std::fs::remove_dir_all(&cycle_root).expect("remove symlink cycle dir");
+    }
+
     println!("compat tests passed");
 }

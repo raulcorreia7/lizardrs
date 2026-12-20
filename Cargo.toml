@@ -21,6 +21,11 @@ test = false
 
 [dependencies]
 
+[profile.release]
+opt-level = 3
+lto = "fat"
+codegen-units = 1
+
 [[test]]
 name = "compat"
 path = "tests/compat.rs"

@@ -115,26 +115,25 @@ fn run(arguments: Vec<String>) -> Result<i32, String> {
     validate_fields(&options, &scheme)?;
     apply_default_thresholds(&mut options);
     infer_output_printer(&mut options);
-    if options.working_threads != 1 {
-        return Err("Error: parallel analysis is not supported by the BLAZE toolchain".to_owned());
-    }
     let (files, text_rows) = if options.printer == Printer::Text {
-        let (files, rows) = crate::analyzer::analyze_paths_with_extensions_text(
+        let (files, rows) = crate::analyzer::analyze_paths_with_extensions_text_threads(
             &options.paths,
             &options.exclude,
             &options.languages,
             options.use_gitignore,
             &extensions,
+            options.working_threads,
         );
         (files, Some(rows))
     } else {
         (
-            crate::analyzer::analyze_paths_with_extensions(
+            crate::analyzer::analyze_paths_with_extensions_threads(
                 &options.paths,
                 &options.exclude,
                 &options.languages,
                 options.use_gitignore,
                 &extensions,
+                options.working_threads,
             ),
             None,
         )
