@@ -60,15 +60,12 @@ pub fn analyze(
             || previous_code(&tokens, index).is_some_and(|previous| tokens[previous].text == ";");
         let token_starts_line = context.newline;
         let processed = context.process_token(token.clone());
-        let actual_line = context.current_line;
         if processed.is_some()
             && pending.as_ref().is_some_and(|method| method.name_index == index)
         {
             let method = pending.take().expect("pending Ruby method");
             let endless_equals = method.endless_equals;
-            context.current_line = method.start_line;
             context.start_function_unqualified(&method.name);
-            context.current_line = actual_line;
             if method.has_parentheses {
                 for parameter in method.parameters {
                     context.parameter(&parameter, None);

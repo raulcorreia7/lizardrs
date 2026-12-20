@@ -38,6 +38,7 @@ pub struct AnalysisContext {
     pub current_line: i64,
     pub forgive: bool,
     pub forgive_global: bool,
+    pub forgive_waiting: Option<bool>,
     pub newline: bool,
     pub global_pseudo_function: FunctionInfo,
     pub current_function: FunctionInfo,
@@ -67,6 +68,7 @@ impl AnalysisContext {
             current_line: 1,
             forgive: false,
             forgive_global: false,
+            forgive_waiting: None,
             newline: true,
             global_pseudo_function: global.clone(),
             current_function: global,
@@ -370,6 +372,7 @@ impl AnalysisContext {
     }
 
     pub fn try_new_function(&mut self, name: &str) {
+        self.forgive_waiting = Some(self.forgive);
         if self.current_function.name == "*global*" {
             self.global_pseudo_function = self.current_function.clone();
         }
@@ -411,6 +414,7 @@ impl AnalysisContext {
     }
 
     pub fn replace_function_unqualified(&mut self, name: &str) {
+        self.forgive_waiting = Some(self.forgive);
         if self.current_function.name == "*global*" {
             self.global_pseudo_function = self.current_function.clone();
         }
@@ -424,6 +428,7 @@ impl AnalysisContext {
     }
 
     fn start_function_named(&mut self, qualified_name: String, top_nesting_level: i64) {
+        self.forgive_waiting = Some(self.forgive);
         let enclosing_is_global = matches!(
             self.current_function.name.as_str(),
             "*global*" | "(component)"
@@ -512,6 +517,7 @@ impl AnalysisContext {
             self.fileinfo.function_list.push(finished);
         }
         self.forgive = false;
+        self.forgive_waiting = None;
     }
 
     pub fn add_condition(&mut self, increment: i64) {
@@ -527,9 +533,24 @@ impl AnalysisContext {
     }
 
     pub fn abandon_declaration(&mut self) {
-        if self.current_function.name == "*global*" {
+        self.abandon_declaration_begun(true);
+    }
+
+    pub fn abandon_declaration_begun(&mut self, begun: bool) {
+        let enclosed_by_stack = self
+            .stacked_functions
+            .iter()
+            .any(|function| function.name != "*global*");
+        let enclosed_by_nesting = self
+            .nesting_stack
+            .iter()
+            .any(|nesting| matches!(nesting, Nesting::Function(name) if name != "*global*"));
+        let enclosed_by_current = !begun && self.current_function.name != "*global*";
+        let enclosed = enclosed_by_stack || enclosed_by_nesting || enclosed_by_current;
+        if self.forgive_waiting != Some(false) && !enclosed {
             self.forgive = false;
         }
+        self.forgive_waiting = None;
     }
 
     pub fn add_to_long_name(&mut self, suffix: &str) {
@@ -553,6 +574,7 @@ impl AnalysisContext {
                 .push(self.current_function.clone());
         }
         self.forgive = false;
+        self.forgive_waiting = None;
         if let Some(enclosing) = self.stacked_functions.pop() {
             self.current_function = enclosing;
         } else if self.current_function.name != "*global*" {

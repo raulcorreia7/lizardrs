@@ -668,22 +668,83 @@ pub fn tokenize_ruby(source: &str) -> Vec<Token> {
 }
 
 fn tokenize_ruby_impl(source: &str, fragment: bool) -> Vec<Token> {
-    let tokens = tokenize_with_options_impl(
-        source,
-        TokenizeOptions {
-            c_comments: false,
-            hash_comments: true,
-            macros: false,
-            backtick_strings: false,
-            regex_literals: true,
-            ruby_regex: true,
-            ..TokenizeOptions::default()
-        },
-        fragment,
-    );
-    let mut tokens = normalize_ruby_tokens(split_ruby_interpolations(tokens));
+    let options = TokenizeOptions {
+        c_comments: false,
+        hash_comments: true,
+        macros: false,
+        backtick_strings: false,
+        regex_literals: true,
+        ruby_regex: true,
+        ..TokenizeOptions::default()
+    };
+    let tokens = if source.contains("#{") {
+        tokenize_ruby_interpolated_stream(source, options, fragment)
+    } else {
+        tokenize_with_options_impl(source, options, fragment)
+    };
+    let mut tokens = normalize_ruby_tokens(tokens);
     mark_ruby_member_names(&mut tokens);
     tokens
+}
+
+fn tokenize_ruby_interpolated_stream(
+    source: &str,
+    options: TokenizeOptions,
+    fragment: bool,
+) -> Vec<Token> {
+    let mut result = Vec::new();
+    let mut bracket_stack: Vec<bool> = Vec::new();
+    let mut current = source.to_owned();
+    let mut is_fragment = fragment;
+    loop {
+        let tokens = tokenize_with_options_impl(&current, options, is_fragment);
+        let mut cursor = 0_usize;
+        let mut restarted = false;
+        for token in tokens {
+            let start = current[cursor..]
+                .find(token.text.as_str())
+                .map(|rel| cursor + rel)
+                .unwrap_or(cursor);
+            cursor = start + token.text.len();
+            if token.kind == TokenKind::Code && token.text == "{" {
+                bracket_stack.push(false);
+                result.push(token);
+            } else if token.kind == TokenKind::Code && token.text == "}" {
+                if let Some(is_interp) = bracket_stack.pop() {
+                    result.push(token);
+                    if is_interp {
+                        current = format!("\"{}", &current[start + 1..]);
+                        is_fragment = true;
+                        restarted = true;
+                        break;
+                    }
+                } else {
+                    result.push(token);
+                }
+            } else if token.kind == TokenKind::Code && token.text.starts_with('"') {
+                if let Some(marker) = ruby_interpolation_marker(token.text.as_str(), 0) {
+                    let mut prefix = token.text[..marker].to_owned();
+                    prefix.push('"');
+                    let mut prefix_token = Token::new(prefix);
+                    prefix_token.space_before = token.space_before;
+                    result.push(prefix_token);
+                    result.push(Token::new("${"));
+                    bracket_stack.push(true);
+                    current = current[start + marker + 2..].to_owned();
+                    is_fragment = true;
+                    restarted = true;
+                    break;
+                }
+                result.push(token);
+            } else {
+                result.push(token);
+            }
+        }
+        if !restarted {
+            break;
+        }
+    }
+    result
 }
 
 fn mark_ruby_member_names(tokens: &mut [Token]) {
@@ -836,7 +897,7 @@ fn normalize_ruby_tokens(tokens: Vec<Token>) -> Vec<Token> {
                 && tokens[cursor].is_code()
                 && is_ruby_name_start(&tokens[cursor].text)
             {
-                for part in &tokens[index..=cursor] {
+                for part in &tokens[index + 1..=cursor] {
                     token.text.push_str(&part.text);
                 }
                 index = cursor;
