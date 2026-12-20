@@ -2679,6 +2679,7 @@ fn function_parameter_binding(tokens: &[Token], open: usize) -> bool {
 }
 
 fn javascript_parameter_tokens(tokens: &[Token]) -> ParameterList {
+    let tokens = without_this_receiver(tokens);
     if has_root_binding_pattern(tokens) || has_annotated_default(tokens) {
         return binding_parameter_tokens(tokens);
     }
@@ -2727,6 +2728,34 @@ fn javascript_parameter_tokens(tokens: &[Token]) -> ParameterList {
         index += 1;
     }
     result
+}
+
+fn without_this_receiver(tokens: &[Token]) -> &[Token] {
+    let Some(first) = next_code(tokens, 0) else {
+        return tokens;
+    };
+    if tokens[first].text != "this" {
+        return tokens;
+    }
+    let Some(colon) = next_code(tokens, first + 1) else {
+        return tokens;
+    };
+    if tokens[colon].text != ":" {
+        return tokens;
+    }
+    let mut depth = 0_usize;
+    for index in colon + 1..tokens.len() {
+        if !is_code(&tokens[index]) {
+            continue;
+        }
+        match tokens[index].text.as_str() {
+            "(" | "[" | "{" | "<" | "${" => depth += 1,
+            ")" | "]" | "}" | ">" => depth = depth.saturating_sub(1),
+            "," if depth == 0 => return &tokens[index + 1..],
+            _ => {}
+        }
+    }
+    &tokens[tokens.len()..]
 }
 
 fn has_annotated_default(tokens: &[Token]) -> bool {
