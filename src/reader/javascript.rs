@@ -1864,15 +1864,31 @@ fn javascript_declaration(
     start_line: i64,
 ) -> Option<PendingFunction> {
     let name_index = next_code(tokens, keyword + 1)?;
-    if !is_code(&tokens[name_index]) || tokens[name_index].text == "(" {
+    if !is_code(&tokens[name_index]) {
         return None;
     }
-    let name = tokens[name_index].text.clone();
-    let mut open = next_code(tokens, name_index + 1)?;
-    if tokens[open].text == "<" {
-        let type_end = matching_delimiter(tokens, open, "<", ">")?;
-        open = next_code(tokens, type_end + 1)?;
-    }
+    let (name, mut open) = if tokens[name_index].text == "*" {
+        let open = next_code(tokens, name_index + 1)?;
+        if tokens[open].text != "(" {
+            return None;
+        }
+        (
+            anonymous_function_assignment_name(tokens, keyword)
+                .unwrap_or_else(|| "(anonymous)".to_owned()),
+            open,
+        )
+    } else {
+        if tokens[name_index].text == "(" {
+            return None;
+        }
+        let name = tokens[name_index].text.clone();
+        let mut open = next_code(tokens, name_index + 1)?;
+        if tokens[open].text == "<" {
+            let type_end = matching_delimiter(tokens, open, "<", ">")?;
+            open = next_code(tokens, type_end + 1)?;
+        }
+        (name, open)
+    };
     if tokens[open].text != "(" {
         return None;
     }
@@ -1887,6 +1903,18 @@ fn javascript_declaration(
         start_line,
         optimistic_owner: false,
     })
+}
+
+fn anonymous_function_assignment_name(tokens: &[Token], keyword: usize) -> Option<String> {
+    let mut cursor = previous_code(tokens, keyword)?;
+    if tokens[cursor].text == "async" {
+        cursor = previous_code(tokens, cursor)?;
+    }
+    if tokens[cursor].text != "=" {
+        return None;
+    }
+    let name = previous_code(tokens, cursor)?;
+    is_identifier(&tokens[name].text).then(|| tokens[name].text.clone())
 }
 
 fn parenthesized_arrow(
