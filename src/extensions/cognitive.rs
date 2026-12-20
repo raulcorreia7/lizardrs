@@ -399,10 +399,7 @@ impl<'a> CognitiveCounter<'a> {
                         self.interpolation_depth -= 1;
                         self.brace_depth = (self.brace_depth - 1).max(0);
                     }
-                    let has_ternary = self.frames.iter().any(|frame| {
-                        frame.kind == FrameKind::Ternary
-                    });
-                    let close_real_brace = !interpolation || !has_ternary;
+                    let close_real_brace = !interpolation;
                     if close_real_brace {
                         if self.indented_language {
                             self.brace_depth = (self.brace_depth - 1).max(0);
@@ -982,10 +979,17 @@ fn route_function_tokens(file: &FileInformation) -> Vec<Vec<SourceToken>> {
                 index += 1;
             }
         }
-        if routed[inner].len() > 1 {
-            for token_index in unmatched_closing_braces(&routed[inner]).into_iter().rev() {
-                move_routed_token(&mut routed, inner, parent, token_index);
-            }
+        for token_index in unmatched_closing_braces(&routed[inner]).into_iter().rev() {
+            move_routed_token(&mut routed, inner, parent, token_index);
+        }
+        let attribute_ends: Vec<usize> = routed[inner]
+            .iter()
+            .enumerate()
+            .filter(|(_, (token, _))| token.jsx_attribute_end)
+            .map(|(index, _)| index)
+            .collect();
+        for token_index in attribute_ends {
+            copy_routed_token(&mut routed, inner, parent, token_index);
         }
     }
     routed
@@ -1069,6 +1073,27 @@ fn move_routed_token(
     token_index: usize,
 ) {
     let (token, order) = routed[from].remove(token_index);
+    let insertion = routed[to]
+        .iter()
+        .position(|(_, candidate)| *candidate > order)
+        .unwrap_or(routed[to].len());
+    routed[to].insert(insertion, (token, order));
+}
+
+fn copy_routed_token(
+    routed: &mut [Vec<RoutedToken>],
+    from: usize,
+    to: usize,
+    token_index: usize,
+) {
+    let (token, order) = routed[from][token_index].clone();
+    if routed[to].iter().any(|(candidate, candidate_order)| {
+        *candidate_order == order
+            && candidate.text == token.text
+            && candidate.jsx_attribute_end
+    }) {
+        return;
+    }
     let insertion = routed[to]
         .iter()
         .position(|(_, candidate)| *candidate > order)
