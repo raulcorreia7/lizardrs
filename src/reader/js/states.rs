@@ -1535,6 +1535,7 @@ impl TsMachine {
 
     fn abandon_function(&mut self, idx: usize, ctx: &mut AnalysisContext) {
         let mut expression = ctx.current_function.clone();
+        let was_optimistic = self.frames[idx].current_fn_optimistic;
         ctx.forgive = true;
         ctx.end_of_function();
         if self.async_body_stack.len() > 1 {
@@ -1549,8 +1550,9 @@ impl TsMachine {
         ctx.add_condition(expression.cyclomatic_complexity - 1 - defaults);
         ctx.current_function.token_count += expression.token_count - 1;
         ctx.current_function.nloc += expression.nloc - 1;
-        if ctx.record_tokens {
-            // Preserve tokens of the abandoned optimistic expression in the enclosing function.
+        if ctx.record_tokens && was_optimistic {
+            // Preserve tokens of the abandoned optimistic expression in the enclosing function,
+            // while excluding bodyless TS overload signatures (`!was_optimistic`).
             ctx.current_function.tokens.append(&mut expression.tokens);
         }
         if self.frames[idx].expression_body {

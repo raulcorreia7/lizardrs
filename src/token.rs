@@ -2756,24 +2756,177 @@ fn function_parameter_named(tokens: &[Token], before: usize, name: &str) -> bool
 }
 
 fn has_matching_angle(tokens: &[Token], close: usize) -> bool {
-    let mut depth = 1_usize;
-    for index in (0..close).rev() {
-        if !tokens[index].is_code() {
+    let (matched, used_advanced) = read_type_arguments_tokens(tokens, close, true);
+    if matched || !used_advanced {
+        return matched;
+    }
+    read_type_arguments_tokens(tokens, close, false).0
+}
+
+fn read_type_arguments_tokens(
+    tokens: &[Token],
+    close: usize,
+    track_templates: bool,
+) -> (bool, bool) {
+    let mut angles: usize = 1;
+    let mut group_depth: usize = 0;
+    let mut conditional_types: usize = 0;
+    let mut type_parameter_depths: Vec<usize> = Vec::new();
+    let mut requires_assertion = false;
+
+    let mut idx = close;
+    while idx > 0 {
+        idx -= 1;
+        if !tokens[idx].is_code() {
             continue;
         }
-        match tokens[index].text.as_str() {
-            ">" => depth += 1,
-            "<" => {
-                depth -= 1;
-                if depth == 0 {
-                    return true;
+        let text = tokens[idx].text.as_str();
+        if text == "`" {
+            // Skip backwards to matching template opening backtick (handling nested `${...}` templates).
+            if let Some(open_bt) = find_matching_template_backtick_rev(tokens, idx, track_templates) {
+                if track_templates && open_bt.1 {
+                    requires_assertion = true;
+                }
+                idx = open_bt.0;
+                continue;
+            }
+        }
+        match text {
+            ")" | "]" | "}" => {
+                group_depth += 1;
+            }
+            "(" | "[" | "{" | "${" => {
+                if group_depth == 0 {
+                    break;
+                }
+                group_depth -= 1;
+            }
+            _ if group_depth > 0 => {}
+            "=>" => {
+                if track_templates && !type_parameter_depths.contains(&(angles + 1)) {
+                    type_parameter_depths.push(angles + 1);
                 }
             }
-            ";" | "{" | "}" | "&&" | "||" | ":" => return false,
+            ">" => {
+                angles += 1;
+            }
+            "<" => {
+                type_parameter_depths.retain(|&d| d != angles);
+                angles -= 1;
+                if angles == 0 {
+                    let matched = conditional_types == 0
+                        && (!requires_assertion || starts_asserted_type_tokens(tokens, idx));
+                    return (matched, requires_assertion);
+                }
+            }
+            "=" if type_parameter_depths.contains(&angles) => {
+                requires_assertion = true;
+            }
+            ";" | "=" | "+" | "*" | "/" | "%" | "!" | "^" | "~" | "&&" | "||" | "??" | "?." => {
+                break;
+            }
+            "?" => {
+                conditional_types += 1;
+            }
+            "extends" if conditional_types > 0 => {
+                conditional_types -= 1;
+            }
             _ => {}
         }
     }
-    false
+    (false, requires_assertion)
+}
+
+/// Finds the opening backtick matching `tokens[close_bt] == "`"`.
+/// Returns `Some((open_index, crossed_nested_template))`.
+fn find_matching_template_backtick_rev(
+    tokens: &[Token],
+    close_bt: usize,
+    track_nested: bool,
+) -> Option<(usize, bool)> {
+    let mut brace_depth: usize = 0;
+    let mut nested = false;
+    let mut idx = close_bt;
+    while idx > 0 {
+        idx -= 1;
+        if !tokens[idx].is_code() {
+            continue;
+        }
+        let text = tokens[idx].text.as_str();
+        if text == "}" {
+            if track_nested {
+                brace_depth += 1;
+                nested = true;
+            }
+        } else if text == "${" {
+            if track_nested {
+                if brace_depth > 0 {
+                    brace_depth -= 1;
+                }
+            }
+        } else if text == "`" {
+            if brace_depth == 0 {
+                return Some((idx, nested));
+            }
+            // Inner template backtick inside `${...}`: keep scanning until outer backtick.
+        }
+    }
+    None
+}
+
+fn starts_asserted_type_tokens(tokens: &[Token], opener: usize) -> bool {
+    let Some(mut end) = previous_code_index(tokens, opener) else {
+        return false;
+    };
+    if tokens[end + 1..opener]
+        .iter()
+        .any(|t| t.is_newline() || t.text.contains('\n'))
+    {
+        return false;
+    }
+    let mut type_name = String::new();
+    loop {
+        let word = tokens[end].text.as_str();
+        if !word.chars().next().is_some_and(is_identifier_start) {
+            return false;
+        }
+        if type_name.is_empty() {
+            type_name = word.to_owned();
+        }
+        let Some(before) = previous_code_index(tokens, end) else {
+            return false;
+        };
+        if tokens[before].text != "." {
+            end = before;
+            break;
+        }
+        let Some(prev_seg) = previous_code_index(tokens, before) else {
+            return false;
+        };
+        end = prev_seg;
+    }
+    let operator = tokens[end].text.as_str();
+    let non_generic = matches!(
+        type_name.as_str(),
+        "any"
+            | "unknown"
+            | "never"
+            | "number"
+            | "bigint"
+            | "boolean"
+            | "string"
+            | "symbol"
+            | "object"
+            | "void"
+            | "undefined"
+            | "null"
+            | "this"
+            | "true"
+            | "false"
+    );
+    let receiver_ok = previous_code_index(tokens, end)
+        .is_none_or(|r| !matches!(tokens[r].text.as_str(), "." | "#"));
+    matches!(operator, "as" | "satisfies") && !non_generic && receiver_ok
 }
 
 fn closes_control_header(tokens: &[Token], close: usize) -> bool {
