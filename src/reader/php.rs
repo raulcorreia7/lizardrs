@@ -211,7 +211,7 @@ impl<'a> PhpAnalyzer<'a> {
         };
         match processed.text.as_str() {
             "{" => self.finish_body(index),
-            "}" => self.context.pop_nesting(),
+            "}" => self.finish_brace(),
             ";" => self.finish_semicolon(),
             _ => {}
         }
@@ -222,6 +222,19 @@ impl<'a> PhpAnalyzer<'a> {
             self.awaiting_body = None;
         } else {
             self.context.add_bare_nesting();
+        }
+    }
+
+    fn finish_brace(&mut self) {
+        if matches!(
+            self.context.nesting_stack.last(),
+            Some(crate::analysis::Nesting::Function(_))
+        ) {
+            self.context.pending_function = false;
+            self.context.nesting_stack.pop();
+            self.context.end_of_function();
+        } else {
+            self.context.pop_nesting();
         }
     }
 
