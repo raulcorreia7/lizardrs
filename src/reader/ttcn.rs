@@ -17,5 +17,5 @@ pub fn analyze(
     tokens: Vec<Token>,
     context: &mut AnalysisContext,
 ) -> Result<(), String> {
-    clike::analyze_keywords(&["function", "altstep"], tokens, context)
+    clike::analyze_keywords(&["function", "altstep"], tokens, context, clike::TTCN_PROFILE)
 }

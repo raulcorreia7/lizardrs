@@ -234,33 +234,36 @@ fn numeric(value: MetricValue) -> i64 {
 }
 
 fn parameter_name(parameter: &str) -> Option<String> {
-    let trimmed = parameter.trim();
-    if trimmed.is_empty() {
-        return None;
-    }
-    let head = trimmed
-        .split(|character| character == '=' || character == ':')
-        .next()
-        .unwrap_or(trimmed)
-        .trim_end();
-    let mut end = head.len();
-    while end > 0 {
-        let character = head[..end].chars().next_back().expect("nonempty prefix");
-        if is_identifier_char(character) {
-            break;
+    let mut cursor = 0;
+    while cursor < parameter.len() {
+        let character = parameter[cursor..].chars().next().expect("valid cursor");
+        if !is_identifier_char(character) {
+            cursor += character.len_utf8();
+            continue;
         }
-        end -= character.len_utf8();
+        let start = cursor;
+        let mut end = cursor;
+        while end < parameter.len() {
+            let next = parameter[end..].chars().next().expect("valid cursor");
+            if !is_identifier_char(next) {
+                break;
+            }
+            end += next.len_utf8();
+        }
+        if end == parameter.len() {
+            return Some(parameter[start..end].to_owned());
+        }
+        let rest = &parameter[end..];
+        let whitespace = rest.chars().next().expect("nonempty suffix");
+        if whitespace.is_whitespace() {
+            let suffix = &rest[whitespace.len_utf8()..];
+            if suffix.starts_with('=') || suffix.starts_with(':') {
+                return Some(parameter[start..end].to_owned());
+            }
+        }
+        cursor = end;
     }
-    if end == 0 {
-        return None;
-    }
-    let start = head[..end]
-        .char_indices()
-        .rev()
-        .find(|(_, character)| !is_identifier_char(*character))
-        .map(|(index, character)| index + character.len_utf8())
-        .unwrap_or(0);
-    (start < end).then(|| head[start..end].to_owned())
+    None
 }
 
 fn is_identifier_char(character: char) -> bool {

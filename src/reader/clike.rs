@@ -26,17 +26,75 @@ struct ParameterPart {
     nested: bool,
 }
 
+#[derive(Clone, Copy)]
+pub struct ClikeProfile {
+    pub initializer_list_colons: bool,
+    pub operator_declarations: bool,
+    pub rvalue_references: bool,
+    pub bracket_attributes: bool,
+}
+
+pub const CPP_PROFILE: ClikeProfile = ClikeProfile {
+    initializer_list_colons: true,
+    operator_declarations: true,
+    rvalue_references: true,
+    bracket_attributes: true,
+};
+
+pub const JAVA_PROFILE: ClikeProfile = ClikeProfile {
+    initializer_list_colons: false,
+    operator_declarations: false,
+    rvalue_references: false,
+    bracket_attributes: false,
+};
+
+pub const CSHARP_PROFILE: ClikeProfile = ClikeProfile {
+    initializer_list_colons: true,
+    operator_declarations: true,
+    rvalue_references: false,
+    bracket_attributes: true,
+};
+
+pub const DART_PROFILE: ClikeProfile = ClikeProfile {
+    initializer_list_colons: true,
+    operator_declarations: true,
+    rvalue_references: false,
+    bracket_attributes: true,
+};
+
+pub const TTCN_PROFILE: ClikeProfile = ClikeProfile {
+    initializer_list_colons: false,
+    operator_declarations: false,
+    rvalue_references: false,
+    bracket_attributes: false,
+};
+
 pub fn analyze(
     filename: &str,
     tokens: Vec<Token>,
     context: &mut AnalysisContext,
 ) -> Result<(), String> {
-    let tokens = preprocess_c_like(tokens, context);
-    analyze_impl(&[], tokens, context, !filename.ends_with(".java"))
+    analyze_with_profile(filename, tokens, context, CPP_PROFILE)
 }
 
-fn preprocess_c_like(mut tokens: Vec<Token>, context: &mut AnalysisContext) -> Vec<Token> {
-    mark_rvalue_references(&mut tokens);
+pub fn analyze_with_profile(
+    _filename: &str,
+    tokens: Vec<Token>,
+    context: &mut AnalysisContext,
+    profile: ClikeProfile,
+) -> Result<(), String> {
+    let tokens = preprocess_c_like(tokens, context, profile);
+    analyze_impl(&[], tokens, context, profile)
+}
+
+fn preprocess_c_like(
+    mut tokens: Vec<Token>,
+    context: &mut AnalysisContext,
+    profile: ClikeProfile,
+) -> Vec<Token> {
+    if profile.rvalue_references {
+        mark_rvalue_references(&mut tokens);
+    }
     let mut result = Vec::new();
     let mut tilde = false;
     for token in tokens {
@@ -141,49 +199,51 @@ pub(crate) fn analyze_keywords(
     keywords: &[&str],
     tokens: Vec<Token>,
     context: &mut AnalysisContext,
+    profile: ClikeProfile,
 ) -> Result<(), String> {
-    analyze_impl(keywords, tokens, context, false)
+    analyze_impl(keywords, tokens, context, profile)
 }
 
 fn analyze_impl(
     keywords: &[&str],
     tokens: Vec<Token>,
     context: &mut AnalysisContext,
-    allow_initializer_list: bool,
+    profile: ClikeProfile,
 ) -> Result<(), String> {
     let mut pending: Option<PendingDeclaration> = None;
     let mut pending_namespace = false;
     let mut namespace_name = String::new();
+    let mut namespace_attribute_depth = 0_usize;
     let mut index = 0;
 
     while index < tokens.len() {
         let token = tokens[index].clone();
         if pending.is_none() && context.current_function.name == "*global*" {
-            if keywords.is_empty() && token.text == "operator" {
+            if keywords.is_empty() && profile.operator_declarations && token.text == "operator" {
                 pending = operator_declaration(
                     &tokens,
                     index,
                     context.current_line,
-                    allow_initializer_list,
+                    profile,
                 );
             } else if keywords.is_empty() && token.text == "(" {
-                pending = function_declaration(&tokens, index, allow_initializer_list).map(|(name, end, start_index)| {
+                pending = function_declaration(&tokens, index, profile).map(|(name, end, start_index)| {
                     PendingDeclaration {
                         name,
                         parameters: c_like_parameter_tokens(&tokens[index + 1..end]),
                         start_line: context.current_line,
                         start_index,
-                        suffix: ref_qualifier_suffix(&tokens, end),
+                        suffix: ref_qualifier_suffix(&tokens, end, profile),
                     }
                 });
             } else if keywords.iter().any(|keyword| token.text == *keyword) {
-                pending = keyword_declaration(&tokens, index).map(|(name, open, end, start_index)| {
+                pending = keyword_declaration(&tokens, index, profile).map(|(name, open, end, start_index)| {
                     PendingDeclaration {
                         name,
                         parameters: c_like_parameter_tokens(&tokens[open + 1..end]),
                         start_line: context.current_line,
                         start_index,
-                        suffix: ref_qualifier_suffix(&tokens, end),
+                        suffix: ref_qualifier_suffix(&tokens, end, profile),
                     }
                 });
             }
@@ -191,8 +251,17 @@ fn analyze_impl(
         if is_code(&token) && is_namespace_keyword(&token.text) {
             pending_namespace = true;
             namespace_name.clear();
-        } else if pending_namespace && is_code(&token) && token.text != "{" {
-            if namespace_name.is_empty() {
+            namespace_attribute_depth = 0;
+        } else if pending_namespace && is_code(&token) {
+            if namespace_attribute_depth > 0 {
+                match token.text.as_str() {
+                    "[" => namespace_attribute_depth += 1,
+                    "]" => namespace_attribute_depth = namespace_attribute_depth.saturating_sub(1),
+                    _ => {}
+                }
+            } else if profile.bracket_attributes && token.text == "[" {
+                namespace_attribute_depth = 1;
+            } else if token.text != "{" && namespace_name.is_empty() {
                 namespace_name = token.text.clone();
             }
         }
@@ -259,10 +328,10 @@ fn analyze_impl(
 fn function_declaration(
     tokens: &[Token],
     open: usize,
-    allow_initializer_list: bool,
+    profile: ClikeProfile,
 ) -> Option<(String, usize, usize)> {
     let close = matching_delimiter(tokens, open, "(", ")")?;
-    let after = next_code(tokens, close + 1)?;
+    let after = declaration_after(tokens, close, profile)?;
     let mut name_index = previous_code(tokens, open)?;
     let generic = tokens[name_index].text == ">";
     if !matches!(
@@ -270,7 +339,7 @@ fn function_declaration(
         "{" | ";" | "=" | "const" | "noexcept" | "->" | "throw" | "throws" | "override"
             | "final" | "requires" | "&" | "&&"
     ) && !(generic && tokens[after].text == "where")
-        && !(allow_initializer_list && tokens[after].text == ":")
+        && !(profile.initializer_list_colons && tokens[after].text == ":")
     {
         return None;
     }
@@ -334,7 +403,7 @@ fn operator_declaration(
     tokens: &[Token],
     operator: usize,
     start_line: i64,
-    allow_initializer_list: bool,
+    profile: ClikeProfile,
 ) -> Option<PendingDeclaration> {
     let mut cursor = next_code(tokens, operator + 1)?;
     let open = if tokens[cursor].text == "(" {
@@ -357,12 +426,12 @@ fn operator_declaration(
         cursor
     };
     let close = matching_delimiter(tokens, open, "(", ")")?;
-    let after = next_code(tokens, close + 1)?;
+    let after = declaration_after(tokens, close, profile)?;
     if !matches!(
         tokens[after].text.as_str(),
         "{" | ";" | "=" | "const" | "noexcept" | "->" | "throw" | "throws" | "override"
             | "final" | "requires" | "&" | "&&"
-    ) && !(allow_initializer_list && tokens[after].text == ":") {
+    ) && !(profile.initializer_list_colons && tokens[after].text == ":") {
         return None;
     }
     let mut start_index = operator;
@@ -394,11 +463,15 @@ fn operator_declaration(
         parameters: c_like_parameter_tokens(&tokens[open + 1..close]),
         start_line,
         start_index,
-        suffix: ref_qualifier_suffix(tokens, close),
+        suffix: ref_qualifier_suffix(tokens, close, profile),
     })
 }
 
-fn keyword_declaration(tokens: &[Token], keyword: usize) -> Option<(String, usize, usize, usize)> {
+fn keyword_declaration(
+    tokens: &[Token],
+    keyword: usize,
+    profile: ClikeProfile,
+) -> Option<(String, usize, usize, usize)> {
     let name_index = next_code(tokens, keyword + 1)?;
     if !is_code(&tokens[name_index]) || tokens[name_index].text == "(" {
         return None;
@@ -408,17 +481,41 @@ fn keyword_declaration(tokens: &[Token], keyword: usize) -> Option<(String, usiz
         return None;
     }
     let close = matching_delimiter(tokens, open, "(", ")")?;
-    let after = next_code(tokens, close + 1)?;
+    let after = declaration_after(tokens, close, profile)?;
     if tokens[after].text == ";" || super::brace::function_body_open(tokens, close).is_none() {
         return None;
     }
     Some((tokens[name_index].text.clone(), open, close, keyword))
 }
 
-fn ref_qualifier_suffix(tokens: &[Token], close: usize) -> String {
+fn declaration_after(
+    tokens: &[Token],
+    close: usize,
+    profile: ClikeProfile,
+) -> Option<usize> {
+    let mut index = next_code(tokens, close + 1)?;
+    while profile.bracket_attributes && tokens[index].text == "[" {
+        index = matching_delimiter(tokens, index, "[", "]")?;
+        index = next_code(tokens, index + 1)?;
+    }
+    Some(index)
+}
+
+fn ref_qualifier_suffix(
+    tokens: &[Token],
+    close: usize,
+    profile: ClikeProfile,
+) -> String {
     let mut suffix = String::new();
     let mut index = next_code(tokens, close + 1);
     while let Some(current) = index {
+        if profile.bracket_attributes && tokens[current].text == "[" {
+            let Some(end) = matching_delimiter(tokens, current, "[", "]") else {
+                break;
+            };
+            index = next_code(tokens, end + 1);
+            continue;
+        }
         match tokens[current].text.as_str() {
             "const" if suffix.is_empty() => suffix.push_str(" const"),
             "&" | "&&" => {

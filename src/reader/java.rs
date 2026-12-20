@@ -1,11 +1,20 @@
 use super::clike;
+use crate::analysis::AnalysisContext;
 use crate::reader::ReaderSpec;
-use crate::token::tokenize_c_like;
+use crate::token::{tokenize_c_like, Token};
 
 pub static SPEC: ReaderSpec = ReaderSpec {
     extensions: &["java"],
     language_names: &["java"],
     conditions: &["if", "for", "while", "catch", "&&", "||", "case", "?"],
     tokenize: tokenize_c_like,
-    analyze: clike::analyze,
+    analyze,
 };
+
+pub fn analyze(
+    filename: &str,
+    tokens: Vec<Token>,
+    context: &mut AnalysisContext,
+) -> Result<(), String> {
+    clike::analyze_with_profile(filename, tokens, context, clike::JAVA_PROFILE)
+}
