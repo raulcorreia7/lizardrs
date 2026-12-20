@@ -220,7 +220,28 @@ pub fn tokenize_perl(source: &str) -> Vec<Token> {
             result.push(token);
         }
     }
+    let mut previous = None;
+    for token in &mut result {
+        if !token.is_code() {
+            continue;
+        }
+        if previous.as_deref().is_some_and(|previous| matches!(previous, "->" | "::"))
+            && perl_member_name(&token.text)
+        {
+            token.member_name = true;
+        }
+        previous = Some(token.text.clone());
+    }
     result
+}
+
+fn perl_member_name(text: &str) -> bool {
+    matches!(
+        text,
+        "if" | "elsif" | "unless" | "while" | "until" | "for" | "foreach" | "when"
+            | "given" | "default" | "do" | "&&" | "||" | "and" | "or" | "?" | ":"
+            | "else" | "catch" | "switch" | "case"
+    )
 }
 
 pub fn tokenize_scala(source: &str) -> Vec<Token> {
