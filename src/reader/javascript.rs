@@ -1925,8 +1925,11 @@ fn computed_method_open(tokens: &[Token], close: usize) -> Option<usize> {
                 depth -= 1;
                 if depth == 0 {
                     let before = previous_code(tokens, index)?;
-                    return matches!(tokens[before].text.as_str(), "{" | "," | ";")
-                        .then_some(index);
+                    let newline_before = (before + 1..index)
+                        .any(|index| tokens[index].kind == TokenKind::Newline);
+                    return (matches!(tokens[before].text.as_str(), "{" | "," | ";")
+                        || newline_before)
+                    .then_some(index);
                 }
             }
             "{" | ";" if depth == 1 => return None,
