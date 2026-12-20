@@ -274,6 +274,7 @@ fn function_declaration(
     {
         return None;
     }
+    let mut generic_name = String::new();
     if generic {
         let mut depth = 0_usize;
         let mut generic_open = None;
@@ -293,7 +294,14 @@ fn function_declaration(
                 _ => {}
             }
         }
-        name_index = previous_code(tokens, generic_open?)?;
+        let generic_open = generic_open?;
+        let generic_end = name_index;
+        name_index = previous_code(tokens, generic_open)?;
+        generic_name = tokens[generic_open..=generic_end]
+            .iter()
+            .filter(|token| is_code(token))
+            .map(|token| token.text.as_str())
+            .collect();
     }
     let base_name = &tokens[name_index].text;
     if is_control_keyword(base_name)
@@ -303,7 +311,7 @@ fn function_declaration(
         return None;
     }
     let mut start_index = name_index;
-    let mut name = base_name.clone();
+    let mut name = format!("{base_name}{generic_name}");
     while let Some(scope) = previous_code(tokens, start_index) {
         if tokens[scope].text != "::" {
             break;
