@@ -12,6 +12,8 @@ pub(crate) struct CognitiveProfile {
     case_insensitive: bool,
     paren_heads: bool,
     nullable_types: bool,
+    reserved_structures: bool,
+    optional_chaining: bool,
     go: bool,
 }
 
@@ -28,6 +30,8 @@ const DEFAULT_PROFILE: CognitiveProfile = CognitiveProfile {
     case_insensitive: false,
     paren_heads: true,
     nullable_types: false,
+    reserved_structures: false,
+    optional_chaining: false,
     go: false,
 };
 
@@ -49,6 +53,8 @@ impl CognitiveProfile {
                 else_ifs: &["elseif"],
                 loops: &["for", "while"],
                 gotos: &[],
+                reserved_structures: true,
+                optional_chaining: true,
                 ..DEFAULT_PROFILE
             },
             "php" => Self {
@@ -234,6 +240,14 @@ impl CognitiveProfile {
 
     pub(crate) fn nullable_types(&self) -> bool {
         self.nullable_types
+    }
+
+    pub(crate) fn reserved_structures(&self) -> bool {
+        self.reserved_structures
+    }
+
+    pub(crate) fn optional_chaining(&self) -> bool {
+        self.optional_chaining
     }
 
     pub(crate) fn is_go(&self) -> bool {
