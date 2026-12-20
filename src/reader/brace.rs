@@ -10,9 +10,20 @@ enum BraceDisposition {
     Ignored,
 }
 
+struct Parameter {
+    declaration: String,
+    name: Option<String>,
+}
+
+#[derive(Default)]
+struct Parameters {
+    items: Vec<Parameter>,
+    trailing_comma: bool,
+}
+
 struct PendingFunction {
     name: String,
-    parameters: Vec<String>,
+    parameters: Parameters,
     start_line: i64,
     start_index: usize,
     capture_index: usize,
@@ -40,6 +51,7 @@ pub fn analyze(
     let mut bodyless_end = None;
     let mut brace_dispositions = Vec::new();
     let scala = context.language_names.iter().any(|name| name == "scala");
+    let kotlin = context.language_names.iter().any(|name| name == "kotlin");
     let swift = context.language_names.iter().any(|name| name == "swift");
     let newline_terminated = context.language_names.iter().any(|name| {
         matches!(name.as_str(), "kotlin" | "swift" | "scala")
@@ -67,7 +79,7 @@ pub fn analyze(
                 {
                     pending_accessor = Some(PendingFunction {
                         name: token.text.clone(),
-                        parameters: Vec::new(),
+                        parameters: Parameters::default(),
                         start_line: context.current_line,
                         start_index: body,
                         capture_index: body,
@@ -96,7 +108,10 @@ pub fn analyze(
                                 if declaration_body_open(&tokens, close, newline_terminated).is_some() {
                                     pending = Some(PendingFunction {
                                         name,
-                                        parameters: parameter_tokens(&tokens[open + 1..close]),
+                                        parameters: parameters_for_language(
+                                            &tokens[open + 1..close],
+                                            kotlin,
+                                        ),
                                         start_line: context.current_line,
                                         start_index: index,
                                         capture_index: name_index,
@@ -158,8 +173,18 @@ pub fn analyze(
                             context.current_function.nloc += opening_line_advance;
                         }
                         context.current_line = actual_line;
-                        for parameter in declaration.parameters {
-                            context.parameter(&parameter, None);
+                        let Parameters {
+                            items,
+                            trailing_comma,
+                        } = declaration.parameters;
+                        for parameter in items {
+                            context.parameter(
+                                &parameter.declaration,
+                                parameter.name.as_deref(),
+                            );
+                        }
+                        if trailing_comma {
+                            context.add_to_long_name(" ,");
                         }
                         false
                     } else if is_type_scope_brace(&tokens, index)
@@ -194,6 +219,143 @@ pub fn analyze(
         context.pop_nesting();
     }
     Ok(())
+}
+
+fn parameters_for_language(tokens: &[Token], kotlin: bool) -> Parameters {
+    if !kotlin {
+        return Parameters {
+            items: parameter_tokens(tokens)
+                .into_iter()
+                .map(|declaration| Parameter {
+                    declaration,
+                    name: None,
+                })
+                .collect(),
+            trailing_comma: false,
+        };
+    }
+    kotlin_parameters(tokens)
+}
+
+fn kotlin_parameters(tokens: &[Token]) -> Parameters {
+    let mut parser = KotlinParameterParser::default();
+    for token in tokens.iter().filter(|token| is_code(token)) {
+        parser.read(token);
+    }
+    parser.finish();
+    Parameters {
+        items: parser.parameters,
+        trailing_comma: parser.trailing_comma,
+    }
+}
+
+#[derive(Default)]
+struct KotlinParameterParser {
+    parameters: Vec<Parameter>,
+    tokens: Vec<String>,
+    name: Option<String>,
+    comma: Option<usize>,
+    angles: Vec<Option<usize>>,
+    depth: i64,
+    parentheses: usize,
+    previous: Option<String>,
+    trailing_comma: bool,
+}
+
+impl KotlinParameterParser {
+    fn read(&mut self, token: &Token) {
+        let text = token.text.as_str();
+        if text == "(" {
+            self.parentheses += 1;
+            self.previous = Some(text.to_owned());
+            return;
+        }
+        if text == ")" {
+            self.parentheses = self.parentheses.saturating_sub(1);
+            self.previous = Some(text.to_owned());
+            return;
+        }
+        self.depth += match text {
+            "[" | "{" => 1,
+            "]" | "}" => -1,
+            _ => 0,
+        };
+        if self.parentheses == 0 && self.depth == 0 {
+            self.read_outer(text);
+        }
+        self.tokens.push(text.to_owned());
+        self.previous = Some(text.to_owned());
+    }
+
+    fn read_outer(&mut self, text: &str) {
+        match text {
+            "<" => self.angles.push(self.comma),
+            ">" if !self.angles.is_empty() => {
+                self.comma = self.angles.pop().flatten();
+            }
+            "," => self.comma = Some(self.tokens.len()),
+            ":" => {
+                if self.tokens.len() > 1 && self.tokens[self.tokens.len() - 2] == "@" {
+                    return;
+                }
+                if self.previous.as_deref() != Some("object")
+                    && self.previous.as_deref().is_some_and(is_kotlin_identifier)
+                {
+                    self.start_parameter(self.previous.clone());
+                }
+            }
+            _ => {}
+        }
+    }
+
+    fn start_parameter(&mut self, name: Option<String>) {
+        if let Some(comma) = self.comma.take() {
+            let remaining = self.tokens.split_off(comma + 1);
+            let tokens = std::mem::replace(&mut self.tokens, remaining);
+            self.add_parameter(&tokens[..comma]);
+        }
+        self.angles.clear();
+        self.name = name;
+    }
+
+    fn add_parameter(&mut self, tokens: &[String]) {
+        if tokens.is_empty() {
+            return;
+        }
+        let name = self
+            .name
+            .as_ref()
+            .filter(|name| !name.is_empty())
+            .cloned()
+            .or_else(|| tokens.last().cloned())
+            .unwrap_or_default();
+        self.parameters.push(Parameter {
+            declaration: tokens.join(" "),
+            name: Some(name.trim_matches('`').to_owned()),
+        });
+    }
+
+    fn finish(&mut self) {
+        self.trailing_comma = self.previous.as_deref() == Some(",");
+        let end = self
+            .tokens
+            .len()
+            .saturating_sub(usize::from(self.trailing_comma));
+        let tokens = std::mem::take(&mut self.tokens);
+        self.add_parameter(&tokens[..end]);
+    }
+}
+
+fn is_kotlin_identifier(text: &str) -> bool {
+    if text.len() > 2 && text.starts_with('`') && text.ends_with('`') {
+        return true;
+    }
+    let mut characters = text.chars();
+    let Some(first) = characters.next() else {
+        return false;
+    };
+    (first.is_alphabetic() || first == '_')
+        && characters.all(|character| character.is_alphanumeric() || character == '_')
 }
 
 fn is_type_scope_brace(tokens: &[Token], open: usize) -> bool {
