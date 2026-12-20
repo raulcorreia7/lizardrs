@@ -122,22 +122,18 @@ pub fn analyze(
                 if let Some(name_index) = next_code(&tokens, index + 1) {
                 if is_code(&tokens[name_index]) && tokens[name_index].text != "(" {
                     let name = tokens[name_index].text.clone();
-                    if let Some(open) = next_code(&tokens, name_index + 1) {
-                        if tokens[open].text == "(" {
-                            if let Some(close) = matching_delimiter(&tokens, open, "(", ")") {
-                                if declaration_body_open(&tokens, close, newline_terminated, scala).is_some() {
-                                    pending = Some(PendingFunction {
-                                        name,
-                                        parameters: parameters_for_language(
-                                            &tokens[open + 1..close],
-                                            kotlin,
-                                        ),
-                                        start_line: context.current_line,
-                                        start_index: index,
-                                        capture_index: name_index,
-                                    });
-                                }
-                            }
+                    if let Some((open, close)) = declaration_parameter_open(&tokens, name_index) {
+                        if declaration_body_open(&tokens, close, newline_terminated, scala).is_some() {
+                            pending = Some(PendingFunction {
+                                name,
+                                parameters: parameters_for_language(
+                                    &tokens[open + 1..close],
+                                    kotlin,
+                                ),
+                                start_line: context.current_line,
+                                start_index: index,
+                                capture_index: name_index,
+                            });
                         }
                     }
                 }
@@ -480,6 +476,19 @@ fn is_parameterless_expression_scope(tokens: &[Token], open: usize) -> bool {
     tokens[keyword].text == "def"
 }
 
+fn declaration_parameter_open(tokens: &[Token], name: usize) -> Option<(usize, usize)> {
+    let mut open = next_code(tokens, name + 1)?;
+    if tokens[open].text == "[" {
+        let type_close = matching_delimiter(tokens, open, "[", "]")?;
+        open = next_code(tokens, type_close + 1)?;
+    }
+    if tokens[open].text != "(" {
+        return None;
+    }
+    let close = matching_delimiter(tokens, open, "(", ")")?;
+    Some((open, close))
+}
+
 fn expression_declaration(
     tokens: &[Token],
     keyword: usize,
@@ -494,11 +503,7 @@ fn expression_declaration(
     if !is_code(&tokens[name_index]) || !is_declaration_name(&tokens[name_index].text) {
         return None;
     }
-    let open = next_code(tokens, name_index + 1)?;
-    if tokens[open].text != "(" {
-        return None;
-    }
-    let close = matching_delimiter(tokens, open, "(", ")")?;
+    let (open, close) = declaration_parameter_open(tokens, name_index)?;
     if declaration_body_open(tokens, close, newline_terminated, scala).is_some() {
         return None;
     }
@@ -665,8 +670,8 @@ fn declaration_end(
         return None;
     }
     let after_name = next_code(tokens, name_index + 1)?;
-    if tokens[after_name].text == "(" {
-        let close = matching_delimiter(tokens, after_name, "(", ")")?;
+    if matches!(tokens[after_name].text.as_str(), "(" | "[") {
+        let (_, close) = declaration_parameter_open(tokens, name_index)?;
         if declaration_body_open(tokens, close, newline_terminated, scala).is_some() {
             return None;
         }
