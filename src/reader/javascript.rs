@@ -358,7 +358,6 @@ pub fn analyze(
                 pending_arrow = None;
                 pending_anonymous_block = None;
                 pending_single = None;
-                awaiting_body = None;
             }
         }
         if let Some(end) = type_only_end {
