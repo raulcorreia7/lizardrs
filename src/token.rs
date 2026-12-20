@@ -1551,13 +1551,14 @@ fn tokenize_with_options_impl(
         }
 
         if options.plain_templates && character == '`' {
-            let end = delimited_string_end(rest, '`');
-            if end > 1 {
-                tokens.push(Token::new("`"));
-                tokens.push(Token::new(&rest[..end]));
-                tokens.push(Token::new("`"));
-                position += end;
-                continue;
+            if let Some(end) = delimited_string_end(rest, '`') {
+                if end > 1 {
+                    tokens.push(Token::new("`"));
+                    tokens.push(Token::new(&rest[..end]));
+                    tokens.push(Token::new("`"));
+                    position += end;
+                    continue;
+                }
             }
         }
 
@@ -2613,18 +2614,15 @@ fn string_end(source: &str, options: TokenizeOptions) -> Option<usize> {
         let delimiter = quote.repeat(3);
         if source.starts_with(&delimiter) {
             let start = delimiter.len();
-            return Some(
-                source[start..]
-                    .find(&delimiter)
-                    .map(|end| start + end + delimiter.len())
-                    .unwrap_or(source.len()),
-            );
+            if let Some(end) = source[start..].find(&delimiter) {
+                return Some(start + end + delimiter.len());
+            }
         }
     }
-    Some(delimited_string_end(source, first))
+    delimited_string_end(source, first)
 }
 
-fn delimited_string_end(source: &str, delimiter: char) -> usize {
+fn delimited_string_end(source: &str, delimiter: char) -> Option<usize> {
     let mut position = delimiter.len_utf8();
     while position < source.len() {
         let rest = &source[position..];
@@ -2642,10 +2640,10 @@ fn delimited_string_end(source: &str, delimiter: char) -> usize {
         }
         position += character.len_utf8();
         if character == delimiter {
-            return position;
+            return Some(position);
         }
     }
-    source.len()
+    None
 }
 
 fn is_identifier_start(character: char) -> bool {
