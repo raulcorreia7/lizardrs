@@ -94,6 +94,7 @@ struct ExpressionArrow {
     depth: usize,
     braces: usize,
     angles: usize,
+    block_body: bool,
     arrow_seen: bool,
     runtime_arrow: usize,
     anonymous: bool,
@@ -501,6 +502,7 @@ pub fn analyze(
                     depth: 0,
                     braces: 0,
                     angles: 0,
+                    block_body: false,
                     arrow_seen: true,
                     runtime_arrow: index,
                     anonymous: declaration.name == "(anonymous)",
@@ -582,6 +584,7 @@ pub fn analyze(
                             depth: 0,
                             braces: 0,
                             angles: 0,
+                            block_body: false,
                             arrow_seen: false,
                             runtime_arrow: declaration.arrow,
                             anonymous: false,
@@ -624,6 +627,7 @@ pub fn analyze(
                             depth: 0,
                             braces: 0,
                             angles: 0,
+                            block_body: false,
                             arrow_seen: false,
                             runtime_arrow: declaration.arrow,
                             anonymous: true,
@@ -666,6 +670,7 @@ pub fn analyze(
                             depth: 0,
                             braces: 0,
                             angles: 0,
+                            block_body: false,
                             arrow_seen: true,
                             runtime_arrow: index,
                             anonymous: true,
@@ -692,6 +697,7 @@ pub fn analyze(
                     depth: 0,
                     braces: 0,
                     angles: 0,
+                    block_body: tokens[index].text == "{",
                     arrow_seen: true,
                     runtime_arrow: index,
                     anonymous: declaration.name == "(anonymous)",
@@ -755,7 +761,8 @@ pub fn analyze(
                     }
                     if state.depth == 0
                         && state.angles == 0
-                        && !closes_nested_brace
+                        && (!closes_nested_brace
+                            || (state.block_body && state.braces == 0 && state.depth == 0))
                         && !followed_by_jsx_attribute_end
                         && ((state.anonymous && matches!(token.text.as_str(), ")" | "]"))
                             || token.text == "}")
