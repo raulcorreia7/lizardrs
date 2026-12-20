@@ -74,6 +74,8 @@ enum FrameKind {
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Phase {
     Head,
+    ParenHead,
+    BodyPending,
     Body,
 }
 
@@ -216,20 +218,54 @@ impl<'a> CognitiveCounter<'a> {
                 continue;
             }
 
-            if self.profile.is_go()
-                && token.line != self.previous_line
-                && self.logical_depth() == 0
-                && self.previous.as_deref().is_some_and(|previous| {
-                    go_inserts_semicolon(previous, self.previous2.as_deref())
-                })
-            {
-                self.clear_logical(self.logical_depth());
+            if token.line != self.previous_line && self.previous_line != 0 {
+                if self.profile.is_go()
+                    && self.logical_depth() == 0
+                    && self.previous.as_deref().is_some_and(|previous| {
+                        go_inserts_semicolon(previous, self.previous2.as_deref())
+                    })
+                {
+                    self.clear_logical(self.logical_depth());
+                }
+                if !self.indented_language
+                    && self.profile.newline_ends_statement()
+                    && self.paren_depth == 0
+                    && self.bracket_depth == 0
+                    && self.previous.as_deref() != Some(",")
+                {
+                    if let Some(top) = self.frames.last() {
+                        if !top.closing && top.phase == Phase::Body && !top.braced {
+                            let ternary_in_brace_head = top.kind == FrameKind::Ternary
+                                && !self.profile.paren_heads()
+                                && self.frames.iter().rev().find(|f| f.kind != FrameKind::Ternary)
+                                    .is_some_and(|f| f.phase == Phase::Head);
+                            if !ternary_in_brace_head {
+                                self.newline_statement_end();
+                            }
+                        }
+                    }
+                }
             }
             if self.c_family && self.resolve_c_family_logical(token) {
                 self.remember(token);
                 continue;
             }
-            self.resolve_closing();
+            self.resolve_closing_for(token);
+            if !self.indented_language && text != "{" {
+                if let Some(top_idx) = self
+                    .frames
+                    .iter()
+                    .rposition(|frame| frame.kind != FrameKind::Ternary)
+                {
+                    if self.frames[top_idx].phase == Phase::BodyPending
+                        && !(text == "if" && self.pending_else_if)
+                    {
+                        self.frames[top_idx].phase = Phase::Body;
+                        self.frames[top_idx].braced = false;
+                        self.frames[top_idx].brace_depth = self.brace_depth;
+                    }
+                }
+            }
             let statement_start = if self.indented_language {
                 self.track_indentation(token)
             } else {
@@ -259,6 +295,15 @@ impl<'a> CognitiveCounter<'a> {
                 }
             } else if text == "if" && self.pending_else_if {
                 self.pending_else_if = false;
+                if let Some(top) = self
+                    .frames
+                    .iter_mut()
+                    .rev()
+                    .find(|frame| frame.kind != FrameKind::Ternary)
+                {
+                    top.phase = Phase::Head;
+                    top.paren_depth = self.paren_depth;
+                }
             } else if self.profile.is_else_if(text) && !token.member_name {
                 self.hybrid();
             } else if self.profile.is_structure(text)
@@ -312,6 +357,21 @@ impl<'a> CognitiveCounter<'a> {
                     self.paren_depth += 1;
                 }
                 "(" => {
+                    if !self.indented_language && self.profile.paren_heads() {
+                        if let Some(top) = self
+                            .frames
+                            .iter_mut()
+                            .rev()
+                            .find(|frame| frame.kind != FrameKind::Ternary)
+                        {
+                            if top.phase == Phase::Head
+                                && top.brace_depth == self.brace_depth
+                                && top.paren_depth == self.paren_depth
+                            {
+                                top.phase = Phase::ParenHead;
+                            }
+                        }
+                    }
                     self.paren_depth += 1;
                     self.clear_logical(self.logical_depth());
                 }
@@ -355,7 +415,7 @@ impl<'a> CognitiveCounter<'a> {
                     } else {
                         let in_header = self.frames.iter().rev().find(|frame| {
                             frame.kind != FrameKind::Ternary
-                        }).is_some_and(|frame| frame.phase == Phase::Head);
+                        }).is_some_and(|frame| matches!(frame.phase, Phase::Head | Phase::ParenHead));
                         if !in_header {
                             self.pop_ternaries(false);
                             self.clear_logical(self.logical_depth());
@@ -375,8 +435,11 @@ impl<'a> CognitiveCounter<'a> {
                     }
                     self.clear_logical(self.logical_depth());
                 }
-                "=" | "+=" | "-=" | "*=" | "/=" | "%=" | "&=" | "|=" | "^=" | "<<="
-                | ">>=" | "return" | "yield" => {
+                "=" | ":=" | "+=" | "-=" | "*=" | "/=" | "%=" | "&=" | "|=" | "^=" | "<<="
+                | ">>=" => {
+                    self.clear_logical(self.logical_depth());
+                }
+                "return" | "yield" if !token.member_name => {
                     self.clear_logical(self.logical_depth());
                 }
                 _ => {}
@@ -564,7 +627,7 @@ impl<'a> CognitiveCounter<'a> {
                 && self.frames.iter().rev().find(|frame| {
                     frame.kind != FrameKind::Ternary
                 }).is_some_and(|frame| {
-                    frame.phase == Phase::Head
+                    matches!(frame.phase, Phase::Head | Phase::ParenHead)
                         && (self.paren_depth > frame.paren_depth
                             || !self.profile.paren_heads())
                 });
@@ -582,7 +645,11 @@ impl<'a> CognitiveCounter<'a> {
     fn hybrid(&mut self) {
         self.complexity += 1;
         if self.brace_language || self.indented_language {
-            self.frames.push(Frame::new(FrameKind::Control, self));
+            let mut frame = Frame::new(FrameKind::Control, self);
+            if !self.indented_language && !self.profile.is_else_if(self.previous.as_deref().unwrap_or("")) {
+                frame.phase = Phase::BodyPending;
+            }
+            self.frames.push(frame);
         }
     }
 
@@ -661,7 +728,7 @@ impl<'a> CognitiveCounter<'a> {
         }
         let can_open = self.frames.iter().rposition(|frame| {
             frame.kind != FrameKind::Ternary
-                && frame.phase == Phase::Head
+                && matches!(frame.phase, Phase::Head | Phase::BodyPending)
                 && frame.brace_depth == self.brace_depth
                 && frame.paren_depth == self.paren_depth
                 && frame.bracket_depth == self.bracket_depth
@@ -692,7 +759,7 @@ impl<'a> CognitiveCounter<'a> {
     fn close_brace(&mut self) {
         let closes_frame = self.frames.last().is_some_and(|frame| {
             (frame.braced && frame.brace_depth == self.brace_depth)
-                || (frame.phase == Phase::Head
+                || (matches!(frame.phase, Phase::Head | Phase::BodyPending)
                     && frame.brace_depth == self.brace_depth
                     && frame.paren_depth == self.paren_depth
                     && frame.bracket_depth == self.bracket_depth)
@@ -708,9 +775,44 @@ impl<'a> CognitiveCounter<'a> {
         self.mark_closing_frames();
     }
 
-    fn resolve_closing(&mut self) {
+    fn resolve_closing_for(&mut self, token: &SourceToken) {
+        let text = token.text.as_str();
+        let continues = !token.member_name
+            && (text == "else"
+                || self.profile.is_else_if(text)
+                || self.profile.is_catch(text)
+                || text == "finally"
+                || (text == "while"
+                    && self
+                        .frames
+                        .iter()
+                        .any(|f| f.closing && f.kind == FrameKind::Do)));
+        if continues {
+            for frame in &mut self.frames {
+                if frame.closing && frame.kind == FrameKind::Do && text == "while" {
+                    self.do_tail = true;
+                }
+                frame.closing = false;
+            }
+        }
         while self.frames.last().is_some_and(|frame| frame.closing) {
             self.frames.pop();
+        }
+    }
+
+    fn newline_statement_end(&mut self) {
+        self.pop_ternaries(false);
+        for frame in self.frames.iter_mut().rev() {
+            if frame.braced
+                || frame.brace_depth != self.brace_depth
+                || frame.paren_depth != self.paren_depth
+                || frame.bracket_depth != self.bracket_depth
+                || !matches!(frame.phase, Phase::BodyPending | Phase::Body)
+            {
+                break;
+            }
+            frame.phase = Phase::Body;
+            frame.closing = true;
         }
     }
 
@@ -738,7 +840,8 @@ impl<'a> CognitiveCounter<'a> {
     fn statement_end(&mut self) {
         while self.frames.last().is_some_and(|frame| {
             ((matches!(frame.kind, FrameKind::Control | FrameKind::Do)
-                && frame.phase == Phase::Head
+                && !frame.braced
+                && matches!(frame.phase, Phase::Head | Phase::BodyPending | Phase::Body)
                 && self.profile.paren_heads())
                 || frame.kind == FrameKind::Ternary)
                 && frame.brace_depth == self.brace_depth
@@ -756,6 +859,18 @@ impl<'a> CognitiveCounter<'a> {
 
     fn close_paren(&mut self) {
         self.paren_depth = (self.paren_depth - 1).max(0);
+        if !self.indented_language {
+            if let Some(top) = self
+                .frames
+                .iter_mut()
+                .rev()
+                .find(|frame| frame.kind != FrameKind::Ternary)
+            {
+                if top.phase == Phase::ParenHead && top.paren_depth == self.paren_depth {
+                    top.phase = Phase::BodyPending;
+                }
+            }
+        }
         self.pop_ternaries(true);
         self.retain_logical(self.logical_depth());
     }
@@ -1039,7 +1154,7 @@ fn is_brace_language(languages: &[String]) -> bool {
             "c" | "cpp" | "java" | "csharp" | "objectivec" | "javascript" | "js"
                 | "typescript" | "ts" | "tsx" | "jsx" | "vue" | "svelte" | "go" | "rust"
                 | "kotlin" | "swift" | "scala" | "php" | "perl" | "r" | "R" | "solidity"
-                | "zig" | "ttcn" | "twig"
+                | "zig" | "ttcn" | "twig" | "groovy" | "dart"
         )
     })
 }

@@ -352,7 +352,25 @@ fn match_combined_symbol(rest: &[u8]) -> Option<usize> {
 }
 
 fn is_scala_keyword_for_member(tok: &str) -> bool {
-    matches!(tok, "if" | "for" | "while" | "catch" | "do" | "case")
+    matches!(
+        tok,
+        "if" | "else"
+            | "for"
+            | "foreach"
+            | "while"
+            | "catch"
+            | "do"
+            | "case"
+            | "switch"
+            | "match"
+            | "try"
+            | "finally"
+            | "break"
+            | "continue"
+            | "return"
+            | "goto"
+            | "yield"
+    )
 }
 
 fn is_identifier(tok: &str) -> bool {

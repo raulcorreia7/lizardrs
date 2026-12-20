@@ -11,6 +11,7 @@ pub(crate) struct CognitiveProfile {
     ternary: bool,
     case_insensitive: bool,
     paren_heads: bool,
+    newline_ends_statement: bool,
     nullable_types: bool,
     reserved_structures: bool,
     optional_chaining: bool,
@@ -29,6 +30,7 @@ const DEFAULT_PROFILE: CognitiveProfile = CognitiveProfile {
     ternary: true,
     case_insensitive: false,
     paren_heads: true,
+    newline_ends_statement: false,
     nullable_types: false,
     reserved_structures: false,
     optional_chaining: false,
@@ -53,6 +55,7 @@ impl CognitiveProfile {
                 else_ifs: &["elseif"],
                 loops: &["for", "while"],
                 gotos: &[],
+                newline_ends_statement: true,
                 reserved_structures: true,
                 optional_chaining: true,
                 ..DEFAULT_PROFILE
@@ -76,6 +79,7 @@ impl CognitiveProfile {
                 loops: &["for", "while"],
                 switches: &["when"],
                 gotos: &[],
+                newline_ends_statement: true,
                 nullable_types: true,
                 ..DEFAULT_PROFILE
             },
@@ -121,6 +125,7 @@ impl CognitiveProfile {
                 loops: &["for", "while"],
                 switches: if name == "scala" { &["match"] } else { &["switch"] },
                 gotos: if name == "scala" { &[] } else { &["goto"] },
+                newline_ends_statement: true,
                 ..DEFAULT_PROFILE
             },
             "swift" => Self {
@@ -129,6 +134,7 @@ impl CognitiveProfile {
                 do_likes: &["repeat"],
                 gotos: &[],
                 paren_heads: false,
+                newline_ends_statement: true,
                 nullable_types: true,
                 ..DEFAULT_PROFILE
             },
@@ -138,6 +144,7 @@ impl CognitiveProfile {
                 switches: &["select", "switch"],
                 ternary: false,
                 paren_heads: false,
+                newline_ends_statement: true,
                 go: true,
                 ..DEFAULT_PROFILE
             },
@@ -246,6 +253,10 @@ impl CognitiveProfile {
 
     pub(crate) fn paren_heads(&self) -> bool {
         self.paren_heads
+    }
+
+    pub(crate) fn newline_ends_statement(&self) -> bool {
+        self.newline_ends_statement
     }
 
     pub(crate) fn nullable_types(&self) -> bool {
