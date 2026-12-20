@@ -1226,19 +1226,22 @@ fn inside_angle_brackets(tokens: &[Token], open: usize) -> bool {
 }
 
 fn is_type_argument_open(tokens: &[Token], index: usize) -> bool {
-    if tokens[index].text != "<" || tokens[index].space_before {
+    if tokens[index].text != "<" {
         return false;
     }
     let Some(previous) = previous_code(tokens, index) else {
         return true;
     };
     let text = tokens[previous].text.as_str();
-    can_take_type_arguments(text)
-        || matches!(
-            text,
-            "=" | "(" | "[" | "," | "?" | ":" | "return" | "throw" | "yield" | "await"
-                | "async" | "=>" | "default"
-        )
+    let expression_prefix = matches!(
+        text,
+        "=" | "(" | "[" | "," | "?" | ":" | "return" | "throw" | "yield" | "await"
+            | "async" | "=>" | "default"
+    );
+    if tokens[index].space_before && !expression_prefix {
+        return false;
+    }
+    can_take_type_arguments(text) || expression_prefix
 }
 
 fn javascript_method_declaration(
