@@ -1,6 +1,6 @@
 use super::common::{is_code, previous_code};
 use crate::analysis::AnalysisContext;
-use crate::model::FunctionInfo;
+use crate::model::{FunctionInfo, SourceToken};
 use crate::reader::ReaderSpec;
 use crate::token::{tokenize_script, SoftKeyword, Token, TokenKind};
 
@@ -66,6 +66,9 @@ pub(crate) fn analyze_keyword(
     while index < tokens.len() {
         let token = &tokens[index];
         if token.is_newline() {
+            if python && token.in_string && token.interpolation_delimiter {
+                record_python_fstring_continuation(context);
+            }
             if inline_suite && delimiter_depth == 0 && !token.in_string {
                 finish_inline_suite(context);
                 inline_suite = false;
@@ -676,6 +679,35 @@ fn tokenize_python(source: &str) -> Vec<Token> {
 
 fn is_continuation(token: &Token) -> bool {
     token.text == "\\\n" || token.text == "\\\r\n"
+}
+
+fn record_python_fstring_continuation(context: &mut AnalysisContext) {
+    if !context.record_tokens {
+        return;
+    }
+    let Some((line, indent)) = context
+        .current_function
+        .tokens
+        .last()
+        .map(|token| (token.line, token.indent))
+    else {
+        return;
+    };
+    // Keep the physical line for cognitive; NS reads this as a continuation.
+    context.current_function.tokens.push(SourceToken {
+        text: "\\\n".to_owned(),
+        line,
+        member_name: true,
+        soft_keyword: SoftKeyword::None,
+        optional: true,
+        ignored_condition: true,
+        indent,
+        space_before: true,
+        formal_end: false,
+        jsx_markup: false,
+        jsx_child_brace: false,
+        jsx_attribute_end: false,
+    });
 }
 
 fn mark_python_keywords(tokens: &mut [Token]) {
