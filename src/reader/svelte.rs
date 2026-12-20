@@ -30,7 +30,7 @@ pub fn analyze(
     let mut owner_module = false;
     context.component_lines = Some(std::collections::BTreeSet::new());
     set_owner(context, &component);
-    let mut script: Option<(Vec<Token>, bool, i64)> = None;
+    let mut script: Option<(Vec<Token>, bool, i64, &'static str)> = None;
     let mut markup = Vec::new();
     let mut line = 1_i64;
     let mut shared_component_line = None;
@@ -83,10 +83,10 @@ pub fn analyze(
         }
         if token.text.starts_with("<script") {
             if !markup.is_empty() {
-                super::javascript::analyze("markup", std::mem::take(&mut markup), context)?;
+                super::javascript::analyze("markup.js", std::mem::take(&mut markup), context)?;
             }
-            if let Some((pending, _, _)) = script.take() {
-                super::javascript::analyze("script", pending, context)?;
+            if let Some((pending, _, _, pending_name)) = script.take() {
+                super::javascript::analyze(pending_name, pending, context)?;
             }
             if owner_module {
                 sync_owner(context, &mut module);
@@ -94,6 +94,12 @@ pub fn analyze(
                 sync_owner(context, &mut component);
             }
             let module_script = super::markup::is_module_script(&token.text);
+            let script_name = match super::markup::script_lang(&token.text).as_str() {
+                "ts" => "script.ts",
+                "tsx" => "script.tsx",
+                "jsx" => "script.jsx",
+                _ => "script.js",
+            };
             switch_owner(
                 context,
                 module_script,
@@ -102,16 +108,16 @@ pub fn analyze(
                 &mut owner_module,
             );
             emit_tag_newlines(context, token.newline_count());
-            script = Some((Vec::new(), module_script, context.current_line));
+            script = Some((Vec::new(), module_script, context.current_line, script_name));
             continue;
         }
         if token.text == "</script>" {
-            if let Some((script_tokens, module_script, script_start)) = script.take() {
+            if let Some((script_tokens, module_script, script_start, script_name)) = script.take() {
                 let first_line = first_code_line(&script_tokens, script_start);
                 if !module_script && component.start_line == 0 {
                     set_component_start(context, &mut component, first_line.unwrap_or(0));
                 }
-                super::javascript::analyze("script", script_tokens, context)?;
+                super::javascript::analyze(script_name, script_tokens, context)?;
                 context.record_implied_semicolon();
                 if module_script {
                     sync_owner(context, &mut module);
@@ -132,7 +138,7 @@ pub fn analyze(
             emit_tag_newlines(context, token.newline_count());
             continue;
         }
-        if let Some((script_tokens, _, _)) = script.as_mut() {
+        if let Some((script_tokens, _, _, _)) = script.as_mut() {
             script_tokens.push(token);
             continue;
         }
@@ -140,12 +146,12 @@ pub fn analyze(
         markup.push(token);
     }
 
-    if let Some((script_tokens, module_script, script_start)) = script.take() {
+    if let Some((script_tokens, module_script, script_start, script_name)) = script.take() {
         let first_line = first_code_line(&script_tokens, script_start);
         if !module_script && component.start_line == 0 {
             set_component_start(context, &mut component, first_line.unwrap_or(0));
         }
-        super::javascript::analyze("script", script_tokens, context)?;
+        super::javascript::analyze(script_name, script_tokens, context)?;
         if module_script {
             sync_owner(context, &mut module);
         } else {
@@ -164,7 +170,7 @@ pub fn analyze(
                 &mut owner_module,
             );
         }
-        super::javascript::analyze("markup", std::mem::take(&mut markup), context)?;
+        super::javascript::analyze("markup.js", std::mem::take(&mut markup), context)?;
     }
 
     if owner_module {

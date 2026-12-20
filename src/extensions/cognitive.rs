@@ -1,6 +1,6 @@
 use super::cognitive_profile::CognitiveProfile;
 use crate::extension::{Column, Extension};
-use crate::model::{FileInformation, MetricValue, SourceToken};
+use crate::model::{FileInformation, FunctionInfo, MetricValue, SourceToken};
 
 pub struct Cognitive;
 
@@ -36,7 +36,8 @@ impl Extension for Cognitive {
                 "javascript" | "js" | "typescript" | "ts" | "tsx" | "jsx" | "vue" | "svelte"
             )
         });
-        for function in &mut file.function_list {
+        let routed_tokens = route_function_tokens(file);
+        for (index, function) in file.function_list.iter_mut().enumerate() {
             let value = CognitiveCounter::new(
                 function.unqualified_name(),
                 &file.filename,
@@ -47,7 +48,7 @@ impl Extension for Cognitive {
                 super_ternary,
                 profile,
             )
-            .run(&function.tokens);
+            .run(&routed_tokens[index]);
             function.extra.insert(
                 "cognitive_complexity".to_owned(),
                 MetricValue::Integer(value),
@@ -398,10 +399,7 @@ impl<'a> CognitiveCounter<'a> {
                         self.interpolation_depth -= 1;
                         self.brace_depth = (self.brace_depth - 1).max(0);
                     }
-                    let has_ternary = self.frames.iter().any(|frame| {
-                        frame.kind == FrameKind::Ternary
-                    });
-                    let close_real_brace = !interpolation || !has_ternary;
+                    let close_real_brace = !interpolation;
                     if close_real_brace {
                         if self.indented_language {
                             self.brace_depth = (self.brace_depth - 1).max(0);
@@ -948,6 +946,159 @@ impl<'a> CognitiveCounter<'a> {
         self.previous = Some(token.text.clone());
         self.previous_line = token.line;
     }
+}
+
+type RoutedToken = (SourceToken, usize);
+
+fn route_function_tokens(file: &FileInformation) -> Vec<Vec<SourceToken>> {
+    let functions = &file.function_list;
+    let mut routed: Vec<Vec<RoutedToken>> = functions
+        .iter()
+        .map(|function| align_tokens(&file.tokens, &function.tokens))
+        .collect();
+    let parents: Vec<Option<usize>> = (0..functions.len())
+        .map(|index| parent_function(functions, index))
+        .collect();
+    let mut order: Vec<usize> = (0..functions.len()).collect();
+    order.sort_by_key(|index| {
+        let function = &functions[*index];
+        (
+            function.end_line - function.start_line,
+            std::cmp::Reverse(function.start_line),
+        )
+    });
+    for inner in order {
+        let Some(parent) = parents[inner] else {
+            continue;
+        };
+        let mut index = 0;
+        while index < routed[inner].len() {
+            if is_opening_markup(&routed[inner][index].0) {
+                move_routed_token(&mut routed, inner, parent, index);
+            } else {
+                index += 1;
+            }
+        }
+        for token_index in unmatched_closing_braces(&routed[inner]).into_iter().rev() {
+            move_routed_token(&mut routed, inner, parent, token_index);
+        }
+        let attribute_ends: Vec<usize> = routed[inner]
+            .iter()
+            .enumerate()
+            .filter(|(_, (token, _))| token.jsx_attribute_end)
+            .map(|(index, _)| index)
+            .collect();
+        for token_index in attribute_ends {
+            copy_routed_token(&mut routed, inner, parent, token_index);
+        }
+    }
+    routed
+        .into_iter()
+        .map(|tokens| tokens.into_iter().map(|(token, _)| token).collect())
+        .collect()
+}
+
+fn align_tokens(global: &[SourceToken], tokens: &[SourceToken]) -> Vec<RoutedToken> {
+    let mut cursor = 0;
+    tokens
+        .iter()
+        .map(|token| {
+            let position = (cursor..global.len()).find(|index| {
+                same_token(&global[*index], token)
+            });
+            if let Some(position) = position {
+                cursor = position + 1;
+                (token.clone(), position)
+            } else {
+                (token.clone(), usize::MAX)
+            }
+        })
+        .collect()
+}
+
+fn same_token(left: &SourceToken, right: &SourceToken) -> bool {
+    left.text == right.text
+        && left.line == right.line
+        && left.jsx_markup == right.jsx_markup
+        && left.jsx_child_brace == right.jsx_child_brace
+        && left.jsx_attribute_end == right.jsx_attribute_end
+}
+
+fn parent_function(functions: &[FunctionInfo], inner: usize) -> Option<usize> {
+    let child = &functions[inner];
+    (0..functions.len())
+        .filter(|index| {
+            *index != inner
+                && functions[*index].start_line <= child.start_line
+                && functions[*index].end_line >= child.end_line
+                && (functions[*index].start_line < child.start_line
+                    || functions[*index].end_line > child.end_line)
+        })
+        .min_by_key(|index| {
+            let function = &functions[*index];
+            (
+                function.end_line - function.start_line,
+                std::cmp::Reverse(function.start_line),
+            )
+        })
+}
+
+fn is_opening_markup(token: &SourceToken) -> bool {
+    token.jsx_markup
+        && token.text.trim_start().starts_with('<')
+        && !token.text.trim_start().starts_with("</")
+}
+
+fn unmatched_closing_braces(tokens: &[RoutedToken]) -> Vec<usize> {
+    let mut openings = 0_usize;
+    let mut unmatched = Vec::new();
+    for (index, (token, _)) in tokens.iter().enumerate() {
+        if token.jsx_markup {
+            continue;
+        }
+        match token.text.as_str() {
+            "{" | "${" => openings += 1,
+            "}" if openings > 0 => openings -= 1,
+            "}" => unmatched.push(index),
+            _ => {}
+        }
+    }
+    unmatched
+}
+
+fn move_routed_token(
+    routed: &mut [Vec<RoutedToken>],
+    from: usize,
+    to: usize,
+    token_index: usize,
+) {
+    let (token, order) = routed[from].remove(token_index);
+    let insertion = routed[to]
+        .iter()
+        .position(|(_, candidate)| *candidate > order)
+        .unwrap_or(routed[to].len());
+    routed[to].insert(insertion, (token, order));
+}
+
+fn copy_routed_token(
+    routed: &mut [Vec<RoutedToken>],
+    from: usize,
+    to: usize,
+    token_index: usize,
+) {
+    let (token, order) = routed[from][token_index].clone();
+    if routed[to].iter().any(|(candidate, candidate_order)| {
+        *candidate_order == order
+            && candidate.text == token.text
+            && candidate.jsx_attribute_end
+    }) {
+        return;
+    }
+    let insertion = routed[to]
+        .iter()
+        .position(|(_, candidate)| *candidate > order)
+        .unwrap_or(routed[to].len());
+    routed[to].insert(insertion, (token, order));
 }
 
 fn go_inserts_semicolon(previous: &str, previous2: Option<&str>) -> bool {

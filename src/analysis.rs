@@ -655,7 +655,8 @@ impl AnalysisContext {
         self.stacked_functions.push(enclosing.clone());
         self.try_new_function(name);
         self.confirm_new_function();
-        self.current_function.defined_in_function = enclosing.name != "*global*";
+        self.current_function.defined_in_function =
+            enclosing.name != "*global*" && enclosing.name != "(component)";
     }
 
     pub fn add_namespace(&mut self, name: &str) {
