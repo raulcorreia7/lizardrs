@@ -23,6 +23,7 @@ fn tokenize(source: &str) -> Vec<Token> {
             triple_quotes: true,
             backtick_strings: true,
             cpp_raw_strings: true,
+            wildcard_type_arguments: true,
             ..TokenizeOptions::default()
         },
     );

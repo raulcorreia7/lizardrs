@@ -5,7 +5,7 @@ use std::borrow::Cow;
 use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Arc;
 
-fn fold_wrapped_type_argument(token: &str) -> (String, i64) {
+pub(crate) fn fold_wrapped_type_argument(token: &str) -> (String, i64) {
     let lines: Vec<&str> = token
         .split('\n')
         .map(str::trim)

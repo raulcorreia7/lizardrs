@@ -45,6 +45,15 @@ fn add_brace_parameter(
     declaration: &str,
     name: Option<&str>,
 ) {
+    let folded;
+    let declaration = if declaration.contains('\n')
+        && crate::token::is_grouped_type_argument_token(declaration)
+    {
+        folded = crate::analysis::fold_wrapped_type_argument(declaration).0;
+        folded.as_str()
+    } else {
+        declaration
+    };
     if scala {
         context.parameter_declaration(declaration, name);
     } else {
