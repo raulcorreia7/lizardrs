@@ -1,5 +1,5 @@
 use super::common::{is_code, matching_delimiter, next_code};
-use crate::analysis::AnalysisContext;
+use crate::analysis::{AnalysisContext, Nesting};
 use crate::reader::ReaderSpec;
 use crate::token::{tokenize_c_like, Token};
 
@@ -29,6 +29,19 @@ pub fn analyze(
 
     for index in 0..tokens.len() {
         let token = tokens[index].clone();
+        let upper = token.text.to_uppercase();
+        if matches!(upper.as_str(), "MODULE" | "PROGRAM") {
+            if let Some(name_index) = next_code(&tokens, index + 1) {
+                let name = &tokens[name_index].text;
+                let procedure = matches!(
+                    name.to_uppercase().as_str(),
+                    "PROCEDURE" | "FUNCTION" | "SUBROUTINE"
+                );
+                if is_code(&tokens[name_index]) && (upper == "PROGRAM" || !procedure) {
+                    context.add_namespace(name);
+                }
+            }
+        }
         if token.text.eq_ignore_ascii_case("function")
             || token.text.eq_ignore_ascii_case("subroutine")
         {
@@ -65,7 +78,14 @@ pub fn analyze(
 
         if let Some(processed) = processed {
             let upper = processed.text.to_uppercase();
-            if upper == "THEN" || upper == "DO" {
+            if matches!(upper.as_str(), "ENDFUNCTION" | "ENDSUBROUTINE") {
+                while matches!(context.nesting_stack.last(), Some(Nesting::Bare)) {
+                    context.pop_nesting();
+                }
+                if matches!(context.nesting_stack.last(), Some(Nesting::Function(_))) {
+                    context.pop_nesting();
+                }
+            } else if upper == "THEN" || upper == "DO" {
                 context.add_bare_nesting();
             } else if upper == "ELSE" {
                 context.pop_nesting();
