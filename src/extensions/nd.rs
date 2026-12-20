@@ -262,11 +262,13 @@ fn nesting_depth(
             end_nd_statement(&mut machine.depth, &mut machine.awaiting);
         }
         if javascript
-            && token.text == "function"
-            && !token.member_name
+            && is_function_declaration_start(tokens, index)
             && machine.conditions == 0
         {
             end_nd_statement(&mut machine.depth, &mut machine.awaiting);
+        }
+        if javascript && token.text == ";" && !is_for_header_semicolon(tokens, index) {
+            machine.conditions = 0;
         }
         let count_condition = !javascript || !is_declaration_parameter_open(tokens, index);
         machine.process(token, count_condition);
@@ -318,6 +320,37 @@ fn js_line_end_impl(tokens: &[SourceToken], index: usize, allow_closer: bool) ->
             && matches!(tokens[previous_index - 1].text.as_str(), "." | "?.");
     }
     js_value_end(previous)
+}
+
+fn is_for_header_semicolon(tokens: &[SourceToken], index: usize) -> bool {
+    let mut closed = 0_usize;
+    let mut cursor = index;
+    while cursor > 0 {
+        cursor -= 1;
+        match tokens[cursor].text.as_str() {
+            ")" | "]" => closed += 1,
+            "(" | "[" => {
+                if closed > 0 {
+                    closed -= 1;
+                } else {
+                    return cursor > 0 && tokens[cursor - 1].text == "for";
+                }
+            }
+            _ => {}
+        }
+    }
+    false
+}
+
+fn is_function_declaration_start(tokens: &[SourceToken], index: usize) -> bool {
+    if tokens[index].text != "function" || tokens[index].member_name {
+        return false;
+    }
+    index == 0
+        || matches!(
+            tokens[index - 1].text.as_str(),
+            "{" | "}" | ";" | ")" | "else" | "do" | "try" | "finally" | "catch"
+        )
 }
 
 fn is_declaration_parameter_open(tokens: &[SourceToken], index: usize) -> bool {
