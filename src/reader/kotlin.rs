@@ -322,12 +322,264 @@ pub fn analyze(
 ) -> Result<(), String> {
     let lines = kotlin_lines(&tokens);
     let backtick_names = kotlin_backtick_names(&tokens, &lines);
+    let anonymous = kotlin_anonymous_functions(&tokens, &lines);
+    let (tokens, anonymous_tokens) = insert_kotlin_anonymous_functions(tokens, &anonymous);
+    let lines = kotlin_lines(&tokens);
     let accessors = kotlin_accessor_declarations(&tokens, &lines);
     let (tokens, synthetic_tokens) = insert_kotlin_accessor_functions(tokens, &accessors);
     let result = super::brace::analyze("fun", tokens, context);
     normalize_kotlin_accessors(context, &accessors, synthetic_tokens);
     restore_kotlin_backtick_names(context, &backtick_names);
+    normalize_kotlin_nested_functions(context);
+    normalize_kotlin_anonymous_functions(context, &anonymous, anonymous_tokens);
     result
+}
+
+const KOTLIN_ANONYMOUS_SENTINEL: &str = "__kotlin_anonymous_function__";
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum KotlinAnonymousKind {
+    Function,
+    Lambda,
+}
+
+#[derive(Clone, Copy)]
+struct KotlinAnonymousDeclaration {
+    index: usize,
+    start_line: i64,
+    synthetic_tokens: usize,
+    header_advance: i64,
+    kind: KotlinAnonymousKind,
+}
+
+fn kotlin_anonymous_functions(
+    tokens: &[Token],
+    lines: &[i64],
+) -> Vec<KotlinAnonymousDeclaration> {
+    let significant = kotlin_significant(tokens);
+    let mut result = Vec::new();
+    for position in 0..significant.len() {
+        let index = significant[position];
+        if tokens[index].text != "fun" || tokens[index].member_name {
+            continue;
+        }
+        let Some(open) = significant.get(position + 1).copied() else {
+            continue;
+        };
+        if tokens[open].text != "(" {
+            continue;
+        }
+        let Some(close) = kotlin_parenthesis_close(&significant, tokens, position + 1) else {
+            continue;
+        };
+        if significant.get(close + 1).is_some_and(|next| {
+            matches!(tokens[*next].text.as_str(), "." | "->")
+        }) {
+            continue;
+        }
+        if position > 0
+            && matches!(
+                tokens[significant[position - 1]].text.as_str(),
+                "," | "(" | "[" | "." | "::"
+            )
+        {
+            continue;
+        }
+        let mut body_line = lines[index];
+        for next in close + 1..significant.len() {
+            let next_index = significant[next];
+            match tokens[next_index].text.as_str() {
+                "{" | "=" => {
+                    body_line = lines[next_index];
+                    break;
+                }
+                ";" | "}" => break,
+                _ => {}
+            }
+        }
+        result.push(KotlinAnonymousDeclaration {
+            index,
+            start_line: lines[index],
+            synthetic_tokens: 1,
+            header_advance: (body_line - lines[index]).max(0),
+            kind: KotlinAnonymousKind::Function,
+        });
+    }
+    for position in 1..significant.len() {
+        let index = significant[position];
+        if tokens[index].text != "{"
+            || tokens[significant[position - 1]].text != "="
+            || !kotlin_lambda_initializer(&significant, tokens, position)
+        {
+            continue;
+        }
+        result.push(KotlinAnonymousDeclaration {
+            index,
+            start_line: lines[index],
+            synthetic_tokens: 4,
+            header_advance: 0,
+            kind: KotlinAnonymousKind::Lambda,
+        });
+    }
+    result.sort_by_key(|declaration| declaration.index);
+    result
+}
+
+fn kotlin_lambda_initializer(
+    significant: &[usize],
+    tokens: &[Token],
+    brace: usize,
+) -> bool {
+    let equals = brace - 1;
+    let mut start = equals;
+    while start > 0 {
+        let previous = significant[start - 1];
+        if matches!(tokens[previous].text.as_str(), ";" | "{" | "}") {
+            break;
+        }
+        start -= 1;
+    }
+    let mut parentheses = 0_usize;
+    let mut brackets = 0_usize;
+    let mut angles = 0_usize;
+    let mut declaration = false;
+    let mut arrow = false;
+    for position in start..equals {
+        let text = tokens[significant[position]].text.as_str();
+        let root = parentheses == 0 && brackets == 0 && angles == 0;
+        if root && matches!(text, "val" | "var") {
+            declaration = true;
+        }
+        if root && text == "->" {
+            arrow = true;
+        }
+        if root && text == "=" {
+            return false;
+        }
+        match text {
+            "(" => parentheses += 1,
+            ")" => parentheses = parentheses.saturating_sub(1),
+            "[" => brackets += 1,
+            "]" => brackets = brackets.saturating_sub(1),
+            "<" => angles += 1,
+            ">" => angles = angles.saturating_sub(1),
+            _ => {}
+        }
+    }
+    declaration && arrow
+}
+
+fn insert_kotlin_anonymous_functions(
+    tokens: Vec<Token>,
+    declarations: &[KotlinAnonymousDeclaration],
+) -> (Vec<Token>, usize) {
+    let synthetic_tokens = declarations
+        .iter()
+        .map(|declaration| declaration.synthetic_tokens)
+        .sum();
+    let mut output = Vec::with_capacity(tokens.len() + synthetic_tokens);
+    let mut declaration_position = 0;
+    for (index, token) in tokens.into_iter().enumerate() {
+        if declaration_position < declarations.len() && declarations[declaration_position].index == index {
+            let declaration = declarations[declaration_position];
+            match declaration.kind {
+                KotlinAnonymousKind::Function => {
+                    output.push(token);
+                    output.push(Token::new(KOTLIN_ANONYMOUS_SENTINEL));
+                }
+                KotlinAnonymousKind::Lambda => {
+                    let mut function = Token::new("fun");
+                    function.space_before = token.space_before;
+                    output.push(function);
+                    output.push(Token::new("(anonymous)"));
+                    output.push(Token::new("("));
+                    output.push(Token::new(")"));
+                    output.push(token);
+                }
+            }
+            declaration_position += 1;
+        } else {
+            output.push(token);
+        }
+    }
+    (output, synthetic_tokens)
+}
+
+fn normalize_kotlin_anonymous_functions(
+    context: &mut AnalysisContext,
+    declarations: &[KotlinAnonymousDeclaration],
+    synthetic_tokens: usize,
+) {
+    context.fileinfo.token_count -= synthetic_tokens as i64;
+    for declaration in declarations {
+        let Some(target) = context.fileinfo.function_list.iter().position(|function| {
+            if function.start_line != declaration.start_line {
+                return false;
+            }
+            match declaration.kind {
+                KotlinAnonymousKind::Function => {
+                    function.name == KOTLIN_ANONYMOUS_SENTINEL
+                        || function.name.ends_with(&format!(".{KOTLIN_ANONYMOUS_SENTINEL}"))
+                }
+                KotlinAnonymousKind::Lambda => {
+                    function.name == "(anonymous)"
+                        || function.name.ends_with(".(anonymous)")
+                }
+            }
+        }) else {
+            continue;
+        };
+        let target_end = context.fileinfo.function_list[target].end_line;
+        let enclosing = context
+            .fileinfo
+            .function_list
+            .iter()
+            .enumerate()
+            .filter(|(index, function)| {
+                *index != target
+                    && function.start_line <= declaration.start_line
+                    && function.end_line >= target_end
+            })
+            .min_by_key(|(_, function)| function.end_line - function.start_line)
+            .map(|(index, _)| index);
+        if let Some(enclosing) = enclosing {
+            context.fileinfo.function_list[enclosing].nloc -= declaration.header_advance;
+        } else if context.current_function.name == "*global*" {
+            context.current_function.nloc -= declaration.header_advance;
+            context.global_pseudo_function.nloc -= declaration.header_advance;
+        }
+        let function = &mut context.fileinfo.function_list[target];
+        function.token_count -= declaration.synthetic_tokens as i64;
+        if declaration.kind == KotlinAnonymousKind::Function {
+            function.name.clear();
+            if function.long_name.starts_with(KOTLIN_ANONYMOUS_SENTINEL) {
+                function
+                    .long_name
+                    .replace_range(..KOTLIN_ANONYMOUS_SENTINEL.len(), "");
+            }
+        }
+    }
+}
+
+fn normalize_kotlin_nested_functions(context: &mut AnalysisContext) {
+    for function in &mut context.fileinfo.function_list {
+        if !function.defined_in_function || function.name == "*global*" {
+            continue;
+        }
+        let qualified = function.name.clone();
+        let unqualified = qualified
+            .rsplit(|character| matches!(character, '.' | ':'))
+            .next()
+            .unwrap_or(qualified.as_str())
+            .to_owned();
+        if function.long_name.starts_with(&qualified) {
+            function
+                .long_name
+                .replace_range(..qualified.len(), &unqualified);
+        }
+        function.name = unqualified;
+        function.top_nesting_level = 0;
+    }
 }
 
 struct KotlinAccessorDeclaration {
