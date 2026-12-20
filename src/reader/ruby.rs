@@ -159,17 +159,17 @@ pub fn analyze(
         if let Some(processed) = processed {
             if !processed.member_name && !skip_structure {
                 match processed.text.as_str() {
-                    "if" | "unless" | "while" | "until" | "for" | "case" | "begin" => {
-                        let expression_block = endless.is_some()
-                            && match processed.text.as_str() {
-                                "if" | "unless" | "while" | "until" | "for" => {
-                                    !ruby_follows_value(&tokens, index, starts_line)
-                                }
-                                _ => true,
-                            };
+                    "if" | "unless" | "while" | "until" | "for" | "case" | "begin"
+                    | "class" | "module" => {
+                        let opens_block = match processed.text.as_str() {
+                            "if" | "unless" | "while" | "until" | "for" => {
+                                !ruby_follows_value(&tokens, index, starts_line)
+                            }
+                            _ => true,
+                        };
                         let loop_do = matches!(processed.text.as_str(), "while" | "until" | "for")
                             && ruby_loop_do_ahead(&tokens, index);
-                        if (starts_line || expression_block) && !loop_do {
+                        if opens_block && !loop_do {
                             context.add_bare_nesting();
                         }
                     }
