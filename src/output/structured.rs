@@ -12,61 +12,72 @@ pub fn csv_with_scheme(
     scheme: &OutputScheme,
 ) -> String {
     let extension_items = scheme.extension_items();
-    let mut output = String::new();
+    let mut total_functions = 0_usize;
+    for file in files {
+        total_functions += file.function_list.len();
+    }
+    let mut output = String::with_capacity(total_functions * 140 + 128);
     if verbose {
-        let mut header = vec![
-            "NLOC".to_owned(),
-            "CCN".to_owned(),
-            "token".to_owned(),
-            "PARAM".to_owned(),
-            "length".to_owned(),
-            "location".to_owned(),
-            "file".to_owned(),
-            "function".to_owned(),
-            "long_name".to_owned(),
-            "start".to_owned(),
-            "end".to_owned(),
-        ];
-        header.extend(extension_items.iter().map(|item| {
-            item.caption
-                .clone()
-                .unwrap_or_else(|| "No_caption".to_owned())
-        }));
-        writeln!(output, "{}", header.join(",")).expect("string write");
+        output.push_str("NLOC,CCN,token,PARAM,length,location,file,function,long_name,start,end");
+        for idx in 0..extension_items.len() {
+            output.push(',');
+            match &extension_items[idx].caption {
+                Some(caption) => output.push_str(caption),
+                None => output.push_str("No_caption"),
+            }
+        }
+        output.push('\n');
     }
     for file in files {
         for function in &file.function_list {
-            let location = format!(
-                "{}@{}-{}@{}",
-                function.name, function.start_line, function.end_line, file.filename
-            );
-            let mut fields = vec![
-                function.nloc.to_string(),
-                function.cyclomatic_complexity.to_string(),
-                function.token_count.to_string(),
-                function.parameter_count().to_string(),
-                function.length().to_string(),
-                csv_quote(&location),
-                csv_quote(&file.filename),
-                csv_quote(&function.name),
-                csv_quote(&function.long_name),
-                function.start_line.to_string(),
-                function.end_line.to_string(),
-            ];
-            fields.extend(extension_items.iter().map(|item| {
-                function
-                    .metric(&item.value)
-                    .map(|value| value.to_string())
-                    .unwrap_or_else(|| "None".to_owned())
-            }));
-            writeln!(output, "{}", fields.join(",")).expect("string write");
+            write!(
+                output,
+                "{},{},{},{},{},\"",
+                function.nloc,
+                function.cyclomatic_complexity,
+                function.token_count,
+                function.parameter_count(),
+                function.length()
+            )
+            .expect("string write");
+            push_csv_escaped(&mut output, &function.name);
+            write!(output, "@{}-{}@", function.start_line, function.end_line)
+                .expect("string write");
+            push_csv_escaped(&mut output, &file.filename);
+            output.push_str("\",\"");
+            push_csv_escaped(&mut output, &file.filename);
+            output.push_str("\",\"");
+            push_csv_escaped(&mut output, &function.name);
+            output.push_str("\",\"");
+            push_csv_escaped(&mut output, &function.long_name);
+            write!(output, "\",{},{}", function.start_line, function.end_line)
+                .expect("string write");
+            for idx in 0..extension_items.len() {
+                output.push(',');
+                match function.metric(&extension_items[idx].value) {
+                    Some(value) => write!(output, "{value}").expect("string write"),
+                    None => output.push_str("None"),
+                }
+            }
+            output.push('\n');
         }
     }
     output
 }
 
-fn csv_quote(text: &str) -> String {
-    format!("\"{}\"", text.replace('"', "\"\""))
+#[inline]
+fn push_csv_escaped(output: &mut String, text: &str) {
+    if !text.as_bytes().contains(&b'"') {
+        output.push_str(text);
+        return;
+    }
+    for ch in text.chars() {
+        if ch == '"' {
+            output.push_str("\"\"");
+        } else {
+            output.push(ch);
+        }
+    }
 }
 
 pub fn xml(files: &[FileInformation], verbose: bool) -> String {

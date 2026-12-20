@@ -54,11 +54,20 @@ pub fn analyze_source_code_with_extensions(
     for extension in extensions {
         extension.start_file(&mut context);
     }
-    let mut tokens = reader.tokenize_source(filename, code);
-    for extension in extensions {
-        tokens = extension.preprocess_tokens(tokens, &mut context);
+    if extensions.is_empty() {
+        if let Some(result) = crate::reader::analyze_direct(reader, filename, code, &mut context) {
+            result?;
+        } else {
+            let tokens = reader.tokenize_source(filename, code);
+            (reader.analyze)(filename, tokens, &mut context)?;
+        }
+    } else {
+        let mut tokens = reader.tokenize_source(filename, code);
+        for extension in extensions {
+            tokens = extension.preprocess_tokens(tokens, &mut context);
+        }
+        (reader.analyze)(filename, tokens, &mut context)?;
     }
-    (reader.analyze)(filename, tokens, &mut context)?;
     for extension in extensions {
         extension.end_file(&mut context);
     }

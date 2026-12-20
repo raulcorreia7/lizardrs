@@ -128,6 +128,30 @@ impl FunctionInfo {
         }
     }
 
+    pub fn reset_in_place(&mut self, start_line: i64, top_nesting_level: i64) {
+        self.cyclomatic_complexity = 1;
+        self.nloc = 1;
+        self.token_count = 1;
+        self.name.clear();
+        self.long_name.clear();
+        self.start_line = start_line;
+        self.end_line = start_line;
+        self.full_parameters.clear();
+        self.parameter_names = None;
+        self.top_nesting_level = top_nesting_level;
+        self.nesting_depth = 0;
+        self.max_nesting_depth = 0;
+        self.max_nested_structures = 0;
+        self.fan_in = 0;
+        self.fan_out = 0;
+        self.general_fan_out = 0;
+        self.complex_tags = None;
+        self.tokens.clear();
+        self.defined_in_function = false;
+        self.forgiven_metrics.clear();
+        self.extra.clear();
+    }
+
     pub fn unqualified_name(&self) -> &str {
         self.name.rsplit("::").next().unwrap_or(&self.name)
     }

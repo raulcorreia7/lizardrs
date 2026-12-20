@@ -25,12 +25,12 @@ impl ReaderSpec {
     }
 
     pub fn matches(&self, filename: &str) -> bool {
-        let lowercase = filename.to_lowercase();
-        self.extensions.iter().any(|extension| {
-            lowercase
-                .rsplit_once('.')
-                .is_some_and(|(_, actual)| actual == extension.to_lowercase())
-        })
+        let Some((_, actual)) = filename.rsplit_once('.') else {
+            return false;
+        };
+        self.extensions
+            .iter()
+            .any(|extension| actual.eq_ignore_ascii_case(extension))
     }
 
     pub fn supports_language(&self, languages: &[String]) -> bool {
@@ -92,6 +92,18 @@ pub fn reader_for_filename(filename: &str) -> Option<&'static ReaderSpec> {
 
 pub fn fallback_reader() -> &'static ReaderSpec {
     &clike::SPEC
+}
+
+pub(crate) fn analyze_direct(
+    reader: &ReaderSpec,
+    filename: &str,
+    code: &str,
+    context: &mut AnalysisContext,
+) -> Option<Result<(), String>> {
+    match reader.language_names.first().copied() {
+        Some("cpp") => Some(clike::analyze_direct(filename, code, context)),
+        _ => None,
+    }
 }
 
 pub(crate) mod brace;

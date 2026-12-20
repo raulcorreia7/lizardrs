@@ -1,15 +1,43 @@
 use crate::token::Token;
 
 pub struct ReferenceClassifier {
-    classifier: Classifier,
-    tokens: Vec<(usize, Token)>,
+    inner: OwnedInner,
+}
+
+struct OwnedInner {
+    recognize_references: bool,
+    count_and: bool,
+    state: State,
+    events: Events,
+    deduction: Deduction,
+    before_last: String,
+    last: String,
+    type_before_paren: bool,
+    typedef_and_count: i64,
+    headers: Vec<LambdaHeader>,
+    groups: Vec<char>,
+    current_lambda: Option<usize>,
+    adjustment: i64,
 }
 
 impl ReferenceClassifier {
     pub fn new(recognize_references: bool, count_and: bool) -> Self {
         Self {
-            classifier: Classifier::new(recognize_references, count_and, 0),
-            tokens: Vec::new(),
+            inner: OwnedInner {
+                recognize_references,
+                count_and,
+                state: State::Global,
+                events: Events::Idle,
+                deduction: Deduction::Unknown,
+                before_last: String::new(),
+                last: String::new(),
+                type_before_paren: false,
+                typedef_and_count: 0,
+                headers: Vec::new(),
+                groups: Vec::new(),
+                current_lambda: None,
+                adjustment: 0,
+            },
         }
     }
 
@@ -17,12 +45,395 @@ impl ReferenceClassifier {
         if !token.is_code() {
             return 0;
         }
-        let position = self.tokens.len();
-        self.tokens.push((position, token.clone()));
-        let tokens = std::mem::take(&mut self.tokens);
-        let adjustment = self.classifier.process(position, &tokens);
-        self.tokens = tokens;
-        adjustment
+        let countable =
+            self.inner.count_and && token.text == "&&" && !token.ignored_condition && !token.member_name;
+        let text = token.text.as_str();
+        self.inner.adjustment = 0;
+        if self.inner.events.contains(text) {
+            let mut view = BorrowedView {
+                recognize_references: self.inner.recognize_references,
+                state: &mut self.inner.state,
+                events: &mut self.inner.events,
+                deduction: &mut self.inner.deduction,
+                before_last: self.inner.before_last.as_str(),
+                last: self.inner.last.as_str(),
+                type_before_paren: &mut self.inner.type_before_paren,
+                typedef_and_count: &mut self.inner.typedef_and_count,
+                headers: &mut self.inner.headers,
+                groups: &mut self.inner.groups,
+                current_lambda: &mut self.inner.current_lambda,
+                adjustment: &mut self.inner.adjustment,
+            };
+            view.dispatch(text, countable);
+        }
+        std::mem::swap(&mut self.inner.before_last, &mut self.inner.last);
+        self.inner.last.clear();
+        self.inner.last.push_str(text);
+        self.inner.adjustment
+    }
+}
+
+pub struct BorrowedReferenceClassifier<'a> {
+    recognize_references: bool,
+    count_and: bool,
+    state: State,
+    events: Events,
+    deduction: Deduction,
+    before_last: &'a str,
+    last: &'a str,
+    type_before_paren: bool,
+    typedef_and_count: i64,
+    headers: Vec<LambdaHeader>,
+    groups: Vec<char>,
+    current_lambda: Option<usize>,
+    adjustment: i64,
+}
+
+impl<'a> BorrowedReferenceClassifier<'a> {
+    pub fn new(recognize_references: bool, count_and: bool) -> Self {
+        Self {
+            recognize_references,
+            count_and,
+            state: State::Global,
+            events: Events::Idle,
+            deduction: Deduction::Unknown,
+            before_last: "",
+            last: "",
+            type_before_paren: false,
+            typedef_and_count: 0,
+            headers: Vec::new(),
+            groups: Vec::new(),
+            current_lambda: None,
+            adjustment: 0,
+        }
+    }
+
+    #[inline]
+    pub fn process_str(&mut self, text: &'a str) -> i64 {
+        self.adjustment = 0;
+        if self.events.contains(text) {
+            let countable = self.count_and && text == "&&";
+            let mut view = BorrowedView {
+                recognize_references: self.recognize_references,
+                state: &mut self.state,
+                events: &mut self.events,
+                deduction: &mut self.deduction,
+                before_last: self.before_last,
+                last: self.last,
+                type_before_paren: &mut self.type_before_paren,
+                typedef_and_count: &mut self.typedef_and_count,
+                headers: &mut self.headers,
+                groups: &mut self.groups,
+                current_lambda: &mut self.current_lambda,
+                adjustment: &mut self.adjustment,
+            };
+            view.dispatch(text, countable);
+        }
+        self.before_last = self.last;
+        self.last = text;
+        self.adjustment
+    }
+}
+
+struct BorrowedView<'b> {
+    recognize_references: bool,
+    state: &'b mut State,
+    events: &'b mut Events,
+    deduction: &'b mut Deduction,
+    before_last: &'b str,
+    last: &'b str,
+    type_before_paren: &'b mut bool,
+    typedef_and_count: &'b mut i64,
+    headers: &'b mut Vec<LambdaHeader>,
+    groups: &'b mut Vec<char>,
+    current_lambda: &'b mut Option<usize>,
+    adjustment: &'b mut i64,
+}
+
+impl<'b> BorrowedView<'b> {
+    #[inline]
+    fn set_state(&mut self, state: State, events: Events) {
+        *self.state = state;
+        *self.events = events;
+    }
+
+    #[inline]
+    fn deduct(&mut self) {
+        *self.adjustment -= 1;
+    }
+
+    fn dispatch(&mut self, text: &str, countable_and: bool) {
+        match *self.state {
+            State::Global => self.state_global(text, countable_and),
+            State::RValueRef => self.r_value_ref(text, countable_and),
+            State::ReferenceEnd => self.read_reference_end(text, countable_and),
+            State::UnnamedReferenceEnd => self.read_unnamed_reference_end(text, countable_and),
+            State::Typedef => self.typedef(text, countable_and),
+            State::GroupedArgument => self.read_grouped_argument(text, countable_and),
+            State::GroupedAssignmentRhs => self.read_grouped_assignment_rhs(text, countable_and),
+            State::LambdaHead => self.lambda_head(text, countable_and),
+        }
+    }
+
+    fn state_global(&mut self, text: &str, countable_and: bool) {
+        match text {
+            "&&" => {
+                *self.deduction = Deduction::Unknown;
+                self.read_reference(countable_and);
+            }
+            "typedef" => {
+                *self.typedef_and_count = 0;
+                self.set_state(State::Typedef, Events::All);
+            }
+            "(" if self.recognize_references => {
+                *self.type_before_paren = is_reference_type_keyword(self.last);
+            }
+            "[" if self.recognize_references && is_lambda_before(self.last) => {
+                self.start_lambda();
+            }
+            _ => {}
+        }
+    }
+
+    fn read_reference(&mut self, countable_and: bool) {
+        self.set_state(State::RValueRef, Events::Reference);
+        if !countable_and {
+            return;
+        }
+        let previous_text = self.last;
+        if *self.deduction == Deduction::Unknown {
+            *self.deduction = Deduction::True;
+            if matches!(self.before_last, "return" | "=" | "(")
+                || (!previous_text.is_empty()
+                    && previous_text.bytes().all(|b| b.is_ascii_digit()))
+            {
+                *self.deduction = Deduction::PossibleCall;
+            }
+        }
+        if *self.deduction != Deduction::False
+            && (is_label_address_prefix(previous_text)
+                || previous_text == "operator" && self.recognize_references)
+        {
+            *self.deduction = Deduction::NonLogicalAnd;
+        }
+        if !self.recognize_references || matches!(previous_text, "operator" | ",") {
+            return;
+        }
+        if previous_text == "(" {
+            if *self.type_before_paren {
+                self.set_state(State::UnnamedReferenceEnd, Events::All);
+            }
+        } else if is_reference_type_keyword(previous_text) {
+            self.deduct();
+            *self.deduction = Deduction::False;
+        } else {
+            self.set_state(State::ReferenceEnd, Events::All);
+        }
+    }
+
+    fn read_unnamed_reference_end(&mut self, text: &str, countable_and: bool) {
+        if text == ")" {
+            self.deduct();
+        }
+        self.continue_reference(text, countable_and);
+    }
+
+    fn read_reference_end(&mut self, text: &str, countable_and: bool) {
+        if text == "..." {
+            return;
+        }
+        if is_reference_end(text) && (self.last != "..." || matches!(text, ">" | ",")) {
+            self.deduct();
+            *self.deduction = Deduction::False;
+        } else if self.current_lambda_in_parameter() && is_identifier(text) {
+            if let Some(idx) = *self.current_lambda {
+                self.headers[idx].references += 1;
+            }
+        }
+        self.continue_reference(text, countable_and);
+    }
+
+    fn continue_reference(&mut self, text: &str, countable_and: bool) {
+        self.set_state(State::RValueRef, Events::Reference);
+        if is_reference_scan_token(text) {
+            self.r_value_ref(text, countable_and);
+        }
+    }
+
+    fn r_value_ref(&mut self, text: &str, countable_and: bool) {
+        if text == "&&" {
+            self.read_reference(countable_and);
+            return;
+        }
+        if matches!(text, "[" | "(") {
+            if text == "(" {
+                if *self.deduction == Deduction::PossibleCall && is_identifier(self.last) {
+                    self.set_state(State::Global, Events::Idle);
+                } else if self.last == "&&"
+                    && matches!(*self.deduction, Deduction::True | Deduction::PossibleCall)
+                {
+                    *self.deduction = Deduction::GroupedOperand;
+                } else if *self.deduction == Deduction::GroupedOperand
+                    && self.recognize_references
+                    && !matches!(self.last, "&&" | "(")
+                {
+                    self.set_state(State::GroupedArgument, Events::All);
+                }
+            } else if *self.deduction == Deduction::GroupedOperand && self.recognize_references {
+                *self.deduction = Deduction::GroupedSubscript;
+            }
+            self.state_global(text, countable_and);
+            return;
+        }
+        if text == "=" && self.deduction.truthy() {
+            if *self.deduction != Deduction::True && self.has_grouped_assignment() {
+                self.set_state(State::GroupedAssignmentRhs, Events::All);
+                return;
+            }
+            self.deduct();
+        }
+        self.set_state(State::Global, Events::Idle);
+    }
+
+    fn has_grouped_assignment(&self) -> bool {
+        if *self.deduction == Deduction::GroupedSubscript {
+            self.last == "]"
+        } else {
+            *self.deduction == Deduction::GroupedOperand && self.last != "operator"
+        }
+    }
+
+    fn read_grouped_argument(&mut self, text: &str, countable_and: bool) {
+        if self.last == "(" && is_identifier(text) && !is_parameter_type_keyword(text) {
+            return;
+        }
+        if text != "=" {
+            *self.deduction = Deduction::True;
+        }
+        self.continue_reference(text, countable_and);
+    }
+
+    fn read_grouped_assignment_rhs(&mut self, text: &str, countable_and: bool) {
+        self.set_state(State::Global, Events::Idle);
+        if text == "&&" {
+            if countable_and {
+                self.deduct();
+            }
+        } else {
+            self.state_global(text, countable_and);
+        }
+    }
+
+    fn typedef(&mut self, text: &str, countable_and: bool) {
+        if countable_and {
+            *self.typedef_and_count += 1;
+        }
+        if text != ";" {
+            return;
+        }
+        *self.adjustment -= *self.typedef_and_count;
+        *self.typedef_and_count = 0;
+        self.set_state(State::Global, Events::Idle);
+    }
+
+    fn start_lambda(&mut self) {
+        if self.current_lambda.is_none() {
+            self.groups.clear();
+            self.groups.push(']');
+            let header = LambdaHeader::new(None, self.groups.len());
+            self.headers.push(header);
+            let idx = self.headers.len() - 1;
+            *self.current_lambda = Some(idx);
+            self.track_lambda(idx);
+        } else if self.current_lambda_in_group() {
+            let parent = self.current_lambda.expect("current lambda");
+            let header = LambdaHeader::new(Some(parent), self.groups.len());
+            self.headers.push(header);
+            *self.current_lambda = Some(self.headers.len() - 1);
+        }
+    }
+
+    fn current_lambda_in_group(&self) -> bool {
+        self.current_lambda
+            .is_some_and(|index| self.headers[index].in_group(self.groups))
+    }
+
+    fn current_lambda_in_parameter(&self) -> bool {
+        self.current_lambda
+            .is_some_and(|index| self.headers[index].in_parameter(self.groups))
+    }
+
+    fn track_lambda(&mut self, index: usize) {
+        self.headers[index].resume = Some((*self.state, *self.events));
+        let header = &self.headers[index];
+        let mut events = Events::All;
+        if header.in_group(self.groups) && !header.in_capture_prefix(self.groups) {
+            events = match *self.events {
+                Events::Idle => Events::LambdaIdle,
+                Events::Reference => Events::LambdaScan,
+                _ => Events::All,
+            };
+        }
+        self.set_state(State::LambdaHead, events);
+    }
+
+    fn lambda_head(&mut self, text: &str, countable_and: bool) {
+        let Some(index) = *self.current_lambda else {
+            return;
+        };
+        let (state, events) = self.headers[index]
+            .resume
+            .unwrap_or((State::Global, Events::All));
+        *self.state = state;
+        *self.events = events;
+        self.advance_lambda(text);
+        let header = *self.current_lambda;
+        let in_return_type = self
+            .current_lambda
+            .is_some_and(|index| self.headers[index].in_return_type(self.groups));
+        if text == "&&" && in_return_type && countable_and {
+            if let Some(current) = *self.current_lambda {
+                self.scan_lambda_return_reference(current, text, countable_and);
+            }
+        } else if self.events.contains(text) {
+            self.dispatch(text, countable_and);
+        }
+        if header.is_some() {
+            if let Some(current) = *self.current_lambda {
+                self.track_lambda(current);
+            }
+        }
+    }
+
+    fn advance_lambda(&mut self, text: &str) {
+        while let Some(index) = *self.current_lambda {
+            let header = &self.headers[index];
+            if header.in_group(self.groups)
+                && !header.in_capture_prefix(self.groups)
+                && !is_lambda_group_token(text)
+            {
+                return;
+            }
+            let adjustment = self.headers[index].advance(self.groups, text, self.last);
+            let Some(adjustment) = adjustment else {
+                return;
+            };
+            *self.current_lambda = self.headers[index].parent;
+            if adjustment > 0 {
+                *self.adjustment -= adjustment as i64;
+            }
+        }
+    }
+
+    fn scan_lambda_return_reference(&mut self, index: usize, text: &str, countable_and: bool) {
+        if self.headers[index].has_parameter_list {
+            self.headers[index].return_reference_pending = true;
+            *self.deduction = Deduction::False;
+            self.set_state(State::RValueRef, Events::Reference);
+        } else {
+            self.dispatch(text, countable_and);
+            self.headers[index].return_reference_pending = *self.state == State::ReferenceEnd;
+        }
     }
 }
 
@@ -48,15 +459,14 @@ enum Events {
 }
 
 impl Events {
+    #[inline]
     fn contains(self, text: &str) -> bool {
         match self {
             Self::All => true,
             Self::Idle => is_idle_token(text),
             Self::Reference => is_reference_scan_token(text),
             Self::LambdaIdle => is_lambda_group_token(text) || is_idle_token(text),
-            Self::LambdaScan => {
-                is_lambda_group_token(text) || is_reference_scan_token(text)
-            }
+            Self::LambdaScan => is_lambda_group_token(text) || is_reference_scan_token(text),
         }
     }
 }
@@ -132,18 +542,13 @@ impl LambdaHeader {
             && !self.capture_has_initializer
     }
 
-    fn advance(
-        &mut self,
-        groups: &mut Vec<char>,
-        token: &str,
-        previous: &str,
-    ) -> Option<usize> {
+    fn advance(&mut self, groups: &mut Vec<char>, token: &str, previous: &str) -> Option<usize> {
         if !self.in_group(groups) {
             return self.after_group(groups, token, previous);
         }
         if groups
             .last()
-            .is_some_and(|close| token.len() == 1 && token.chars().next() == Some(*close))
+            .is_some_and(|close| token.len() == 1 && token.as_bytes()[0] == *close as u8)
         {
             groups.pop();
             if self.section == Section::Parameters && !self.in_group(groups) {
@@ -231,428 +636,117 @@ impl LambdaHeader {
                 return Some(0);
             }
         }
-        if token == "{" {
-            if self.section == Section::Requires && previous == "requires" {
-                return Some(0);
+        match token {
+            "{" => {
+                if self.section == Section::Requires && previous == "requires" {
+                    return Some(0);
+                }
+                if self.section != Section::RequiresExpression {
+                    return Some(self.references);
+                }
+                self.section = Section::Requires;
+                groups.push('}');
             }
-            if self.section != Section::RequiresExpression {
-                return Some(self.references);
+            "(" if previous == "noexcept" => groups.push(')'),
+            "->" if self.section == Section::AfterParameters => {
+                self.section = Section::ReturnType;
             }
-            self.section = Section::Requires;
-            groups.push('}');
-        } else if token == "(" && previous == "noexcept" {
-            groups.push(')');
-        } else if token == "->" && self.section == Section::AfterParameters {
-            self.section = Section::ReturnType;
-        } else if token == "requires" {
-            self.section = if self.section == Section::Requires {
-                Section::RequiresExpression
-            } else {
-                Section::Requires
-            };
-        } else if matches!(
-            self.section,
-            Section::ReturnType | Section::Requires | Section::RequiresExpression
-        ) {
-            if let Some(close) = group_close(token) {
-                groups.push(close);
-            } else if !is_suffix_token(token) && !is_identifier(token) {
-                return Some(0);
+            "requires" => {
+                self.section = if self.section == Section::Requires {
+                    Section::RequiresExpression
+                } else {
+                    Section::Requires
+                };
             }
-        } else if !is_modifier(token) {
-            return Some(0);
+            _ if matches!(
+                self.section,
+                Section::ReturnType | Section::Requires | Section::RequiresExpression
+            ) =>
+            {
+                if let Some(close) = group_close(token) {
+                    groups.push(close);
+                } else if !is_suffix_token(token) && !is_identifier(token) {
+                    return Some(0);
+                }
+            }
+            _ if !is_modifier(token) => return Some(0),
+            _ => {}
         }
         None
     }
 }
 
-struct Classifier {
-    recognize_references: bool,
-    count_and: bool,
-    state: State,
-    events: Events,
-    deduction: Deduction,
-    before_last: Option<usize>,
-    last: Option<usize>,
-    type_before_paren: bool,
-    typedef_start: Option<usize>,
-    headers: Vec<LambdaHeader>,
-    groups: Vec<char>,
-    current_lambda: Option<usize>,
-    adjustments: Vec<i64>,
+#[inline]
+fn is_idle_token(text: &str) -> bool {
+    matches!(text, "&&" | "typedef" | "(" | "[")
 }
 
-impl Classifier {
-    fn new(recognize_references: bool, count_and: bool, len: usize) -> Self {
-        Self {
-            recognize_references,
-            count_and,
-            state: State::Global,
-            events: Events::Idle,
-            deduction: Deduction::Unknown,
-            before_last: None,
-            last: None,
-            type_before_paren: false,
-            typedef_start: None,
-            headers: Vec::new(),
-            groups: Vec::new(),
-            current_lambda: None,
-            adjustments: vec![0; len],
-        }
-    }
-
-    fn process(&mut self, position: usize, tokens: &[(usize, Token)]) -> i64 {
-        self.adjustments.resize(position + 1, 0);
-        if self.events.contains(&tokens[position].1.text) {
-            self.dispatch(position, tokens);
-        }
-        self.before_last = self.last;
-        self.last = Some(position);
-        let adjustment = self.adjustments[position];
-        self.adjustments[position] = 0;
-        adjustment
-    }
-
-    fn dispatch(&mut self, position: usize, tokens: &[(usize, Token)]) {
-        match self.state {
-            State::Global => self.state_global(position, tokens),
-            State::RValueRef => self.r_value_ref(position, tokens),
-            State::ReferenceEnd => self.read_reference_end(position, tokens),
-            State::UnnamedReferenceEnd => self.read_unnamed_reference_end(position, tokens),
-            State::Typedef => self.typedef(position, tokens),
-            State::GroupedArgument => self.read_grouped_argument(position, tokens),
-            State::GroupedAssignmentRhs => self.read_grouped_assignment_rhs(position, tokens),
-            State::LambdaHead => self.lambda_head(position, tokens),
-        }
-    }
-
-    fn set_state(&mut self, state: State, events: Events) {
-        self.state = state;
-        self.events = events;
-    }
-
-    fn text_at<'a>(tokens: &'a [(usize, Token)], index: Option<usize>) -> &'a str {
-        index.map_or("", |index| tokens[index].1.text.as_str())
-    }
-
-    fn last_text<'a>(&self, tokens: &'a [(usize, Token)]) -> &'a str {
-        Self::text_at(tokens, self.last)
-    }
-
-    fn before_last_text<'a>(&self, tokens: &'a [(usize, Token)]) -> &'a str {
-        Self::text_at(tokens, self.before_last)
-    }
-
-    fn counts_and(&self, tokens: &[(usize, Token)], position: usize) -> bool {
-        let token = &tokens[position].1;
-        self.count_and && token.text == "&&" && !token.ignored_condition && !token.member_name
-    }
-
-    fn deduct(&mut self, position: usize) {
-        self.adjustments[position] -= 1;
-    }
-
-    fn state_global(&mut self, position: usize, tokens: &[(usize, Token)]) {
-        let text = tokens[position].1.text.as_str();
-        match text {
-            "&&" => {
-                self.deduction = Deduction::Unknown;
-                self.read_reference(position, tokens);
-            }
-            "typedef" => {
-                self.typedef_start = Some(position);
-                self.set_state(State::Typedef, Events::All);
-            }
-            "(" if self.recognize_references => {
-                self.type_before_paren =
-                    is_reference_type_keyword(self.last_text(tokens));
-            }
-            "[" if self.recognize_references
-                && is_lambda_before(self.last_text(tokens)) =>
-            {
-                self.start_lambda();
-            }
-            _ => {}
-        }
-    }
-
-    fn read_reference(&mut self, position: usize, tokens: &[(usize, Token)]) {
-        self.set_state(State::RValueRef, Events::Reference);
-        if !self.counts_and(tokens, position) {
-            return;
-        }
-        let previous = self.last;
-        let previous_text = Self::text_at(tokens, previous);
-        if self.deduction == Deduction::Unknown {
-            self.deduction = Deduction::True;
-            if matches!(self.before_last_text(tokens), "return" | "=" | "(")
-                || previous_text.chars().all(|character| character.is_ascii_digit())
-                    && !previous_text.is_empty()
-            {
-                self.deduction = Deduction::PossibleCall;
-            }
-        }
-        if self.deduction != Deduction::False
-            && (is_label_address_prefix(previous_text)
-                || previous_text == "operator" && self.recognize_references)
-        {
-            self.deduction = Deduction::NonLogicalAnd;
-        }
-        if !self.recognize_references || matches!(previous_text, "operator" | ",") {
-            return;
-        }
-        if previous_text == "(" {
-            if self.type_before_paren {
-                self.set_state(State::UnnamedReferenceEnd, Events::All);
-            }
-        } else if is_reference_type_keyword(previous_text) {
-            self.deduct(position);
-            self.deduction = Deduction::False;
-        } else {
-            self.set_state(State::ReferenceEnd, Events::All);
-        }
-    }
-
-    fn read_unnamed_reference_end(&mut self, position: usize, tokens: &[(usize, Token)]) {
-        if tokens[position].1.text == ")" {
-            self.deduct(position);
-        }
-        self.continue_reference(position, tokens);
-    }
-
-    fn read_reference_end(&mut self, position: usize, tokens: &[(usize, Token)]) {
-        let text = tokens[position].1.text.as_str();
-        if text == "..." {
-            return;
-        }
-        if is_reference_end(text)
-            && (self.last_text(tokens) != "..." || matches!(text, ">" | ","))
-        {
-            self.deduct(position);
-            self.deduction = Deduction::False;
-        } else if self.current_lambda_in_parameter() && is_identifier(text) {
-            self.add_lambda_reference();
-        }
-        self.continue_reference(position, tokens);
-    }
-
-    fn continue_reference(&mut self, position: usize, tokens: &[(usize, Token)]) {
-        self.set_state(State::RValueRef, Events::Reference);
-        if is_reference_scan_token(&tokens[position].1.text) {
-            self.r_value_ref(position, tokens);
-        }
-    }
-
-    fn r_value_ref(&mut self, position: usize, tokens: &[(usize, Token)]) {
-        let text = tokens[position].1.text.as_str();
-        if text == "&&" {
-            self.read_reference(position, tokens);
-            return;
-        }
-        if matches!(text, "[" | "(") {
-            if text == "(" {
-                if self.deduction == Deduction::PossibleCall
-                    && is_identifier(self.last_text(tokens))
-                {
-                    self.set_state(State::Global, Events::Idle);
-                } else if self.last_text(tokens) == "&&"
-                    && matches!(self.deduction, Deduction::True | Deduction::PossibleCall)
-                {
-                    self.deduction = Deduction::GroupedOperand;
-                } else if self.deduction == Deduction::GroupedOperand
-                    && self.recognize_references
-                    && !matches!(self.last_text(tokens), "&&" | "(")
-                {
-                    self.set_state(State::GroupedArgument, Events::All);
-                }
-            } else if self.deduction == Deduction::GroupedOperand
-                && self.recognize_references
-            {
-                self.deduction = Deduction::GroupedSubscript;
-            }
-            self.state_global(position, tokens);
-            return;
-        }
-        if text == "=" && self.deduction.truthy() {
-            if self.deduction != Deduction::True && self.has_grouped_assignment(tokens) {
-                self.set_state(State::GroupedAssignmentRhs, Events::All);
-                return;
-            }
-            self.deduct(position);
-        }
-        self.set_state(State::Global, Events::Idle);
-    }
-
-    fn has_grouped_assignment(&self, tokens: &[(usize, Token)]) -> bool {
-        if self.deduction == Deduction::GroupedSubscript {
-            self.last_text(tokens) == "]"
-        } else {
-            self.deduction == Deduction::GroupedOperand
-                && self.last_text(tokens) != "operator"
-        }
-    }
-
-    fn read_grouped_argument(&mut self, position: usize, tokens: &[(usize, Token)]) {
-        let text = tokens[position].1.text.as_str();
-        if self.last_text(tokens) == "("
-            && is_identifier(text)
-            && !is_parameter_type_keyword(text)
-        {
-            return;
-        }
-        if text != "=" {
-            self.deduction = Deduction::True;
-        }
-        self.continue_reference(position, tokens);
-    }
-
-    fn read_grouped_assignment_rhs(&mut self, position: usize, tokens: &[(usize, Token)]) {
-        self.set_state(State::Global, Events::Idle);
-        if tokens[position].1.text == "&&" {
-            if self.counts_and(tokens, position) {
-                self.deduct(position);
-            }
-        } else {
-            self.state_global(position, tokens);
-        }
-    }
-
-    fn typedef(&mut self, position: usize, tokens: &[(usize, Token)]) {
-        if tokens[position].1.text != ";" {
-            return;
-        }
-        if let Some(start) = self.typedef_start.take() {
-            for index in start..=position {
-                if self.counts_and(tokens, index) {
-                    self.adjustments[position] -= 1;
-                }
-            }
-        }
-        self.set_state(State::Global, Events::Idle);
-    }
-
-    fn start_lambda(&mut self) {
-        if self.current_lambda.is_none() {
-            self.groups.clear();
-            self.groups.push(']');
-            let header = LambdaHeader::new(None, self.groups.len());
-            self.headers.push(header);
-            self.current_lambda = Some(self.headers.len() - 1);
-            let index = self.current_lambda.expect("new lambda");
-            self.track_lambda(index);
-        } else if self.current_lambda_in_group() {
-            let parent = self.current_lambda.expect("current lambda");
-            let header = LambdaHeader::new(Some(parent), self.groups.len());
-            self.headers.push(header);
-            self.current_lambda = Some(self.headers.len() - 1);
-        }
-    }
-
-    fn current_lambda_in_group(&self) -> bool {
-        self.current_lambda.is_some_and(|index| {
-            self.headers[index].in_group(&self.groups)
-        })
-    }
-
-    fn current_lambda_in_parameter(&self) -> bool {
-        self.current_lambda.is_some_and(|index| {
-            self.headers[index].in_parameter(&self.groups)
-        })
-    }
-
-    fn track_lambda(&mut self, index: usize) {
-        self.headers[index].resume = Some((self.state, self.events));
-        let header = &self.headers[index];
-        let mut events = Events::All;
-        if header.in_group(&self.groups) && !header.in_capture_prefix(&self.groups) {
-            events = match self.events {
-                Events::Idle => Events::LambdaIdle,
-                Events::Reference => Events::LambdaScan,
-                _ => Events::All,
-            };
-        }
-        self.set_state(State::LambdaHead, events);
-    }
-
-    fn lambda_head(&mut self, position: usize, tokens: &[(usize, Token)]) {
-        let Some(index) = self.current_lambda else {
-            return;
-        };
-        let (state, events) = self.headers[index]
-            .resume
-            .unwrap_or((State::Global, Events::All));
-        self.state = state;
-        self.events = events;
-        self.advance_lambda(position, tokens);
-        let header = self.current_lambda;
-        let in_return_type = self.current_lambda.is_some_and(|index| {
-            self.headers[index].in_return_type(&self.groups)
-        });
-        let text = tokens[position].1.text.as_str();
-        if text == "&&" && in_return_type && self.counts_and(tokens, position) {
-            if let Some(current) = self.current_lambda {
-                self.scan_lambda_return_reference(current, position, tokens);
-            }
-        } else if self.events.contains(text) {
-            self.dispatch(position, tokens);
-        }
-        if header.is_some() && self.current_lambda.is_some() {
-            let current = self.current_lambda.expect("current lambda");
-            self.track_lambda(current);
-        }
-    }
-
-    fn advance_lambda(&mut self, position: usize, tokens: &[(usize, Token)]) {
-        let text = tokens[position].1.text.as_str();
-        while let Some(index) = self.current_lambda {
-            let header = &self.headers[index];
-            if header.in_group(&self.groups)
-                && !header.in_capture_prefix(&self.groups)
-                && !is_lambda_group_token(text)
-            {
-                return;
-            }
-            let previous = self.last_text(tokens);
-            let adjustment = self.headers[index].advance(&mut self.groups, text, previous);
-            let Some(adjustment) = adjustment else {
-                return;
-            };
-            self.current_lambda = self.headers[index].parent;
-            if adjustment > 0 {
-                self.adjustments[position] -= adjustment as i64;
-            }
-        }
-    }
-
-    fn scan_lambda_return_reference(
-        &mut self,
-        index: usize,
-        position: usize,
-        tokens: &[(usize, Token)],
-    ) {
-        if self.headers[index].has_parameter_list {
-            self.headers[index].return_reference_pending = true;
-            self.deduction = Deduction::False;
-            self.set_state(State::RValueRef, Events::Reference);
-        } else {
-            self.dispatch(position, tokens);
-            self.headers[index].return_reference_pending =
-                self.state == State::ReferenceEnd;
-        }
-    }
-
-    fn add_lambda_reference(&mut self) {
-        let Some(index) = self.current_lambda else {
-            return;
-        };
-        if self.headers[index].in_parameter(&self.groups) {
-            self.headers[index].references += 1;
-        }
-    }
+#[inline]
+fn is_reference_scan_token(text: &str) -> bool {
+    matches!(text, "=" | ";" | "{" | "}" | ")" | "&&" | "[" | "(")
 }
 
-fn group_close(token: &str) -> Option<char> {
-    match token {
+#[inline]
+fn is_lambda_group_token(text: &str) -> bool {
+    matches!(text, "[" | "]" | "(" | ")" | "{" | "}" | "<" | ">" | ";" | "=")
+}
+
+fn is_lambda_before(text: &str) -> bool {
+    matches!(
+        text,
+        "=" | "(" | "return" | "co_return" | "?" | "&&" | "||" | "!" | "+" | "{" | "," | ":"
+    )
+}
+
+fn is_reference_type_keyword(text: &str) -> bool {
+    matches!(
+        text,
+        "auto"
+            | "char"
+            | "short"
+            | "int"
+            | "long"
+            | "signed"
+            | "unsigned"
+            | "float"
+            | "double"
+            | "const"
+            | "volatile"
+    )
+}
+
+fn is_parameter_type_keyword(text: &str) -> bool {
+    is_reference_type_keyword(text)
+        || matches!(
+            text,
+            "bool" | "wchar_t" | "char8_t" | "char16_t" | "char32_t"
+        )
+}
+
+fn is_reference_end(text: &str) -> bool {
+    matches!(text, ">" | ")" | "," | ";")
+}
+
+fn is_label_address_prefix(text: &str) -> bool {
+    matches!(
+        text,
+        "(" | "==" | "!=" | "not_eq" | "!" | "not" | "sizeof" | "__extension__"
+    )
+}
+
+fn is_modifier(text: &str) -> bool {
+    matches!(
+        text,
+        "mutable" | "consteval" | "constexpr" | "noexcept" | "static"
+    )
+}
+
+fn is_suffix_token(text: &str) -> bool {
+    matches!(text, "::" | "*" | "&" | "&&" | "||" | "!" | "...")
+}
+
+fn group_close(text: &str) -> Option<char> {
+    match text {
         "[" => Some(']'),
         "(" => Some(')'),
         "{" => Some('}'),
@@ -661,62 +755,10 @@ fn group_close(token: &str) -> Option<char> {
     }
 }
 
-fn is_idle_token(token: &str) -> bool {
-    matches!(token, "&&" | "typedef" | "(" | "[")
-}
-
-fn is_reference_scan_token(token: &str) -> bool {
-    matches!(token, "=" | ";" | "{" | "}" | ")" | "&&" | "[" | "(")
-}
-
-fn is_lambda_group_token(token: &str) -> bool {
-    matches!(token, "[" | "]" | "(" | ")" | "{" | "}" | "<" | ">" | ";" | "=")
-}
-
-fn is_reference_end(token: &str) -> bool {
-    matches!(token, ">" | ")" | "," | ";")
-}
-
-fn is_lambda_before(token: &str) -> bool {
-    matches!(
-        token,
-        "=" | "(" | "return" | "co_return" | "?" | "&&" | "||" | "!" | "+" | "{"
-            | "," | ":"
-    )
-}
-
-fn is_label_address_prefix(token: &str) -> bool {
-    matches!(
-        token,
-        "(" | "==" | "!=" | "not_eq" | "!" | "not" | "sizeof" | "__extension__"
-    )
-}
-
-fn is_reference_type_keyword(token: &str) -> bool {
-    matches!(
-        token,
-        "auto" | "char" | "short" | "int" | "long" | "signed" | "unsigned" | "float"
-            | "double" | "const" | "volatile"
-    )
-}
-
-fn is_parameter_type_keyword(token: &str) -> bool {
-    is_reference_type_keyword(token)
-        || matches!(token, "bool" | "wchar_t" | "char8_t" | "char16_t" | "char32_t")
-}
-
-fn is_modifier(token: &str) -> bool {
-    matches!(token, "mutable" | "consteval" | "constexpr" | "noexcept" | "static")
-}
-
-fn is_suffix_token(token: &str) -> bool {
-    matches!(token, "::" | "*" | "&" | "&&" | "||" | "!" | "...")
-}
-
-fn is_identifier(token: &str) -> bool {
-    let mut characters = token.chars();
-    characters
+fn is_identifier(text: &str) -> bool {
+    let mut chars = text.chars();
+    chars
         .next()
-        .is_some_and(|character| character.is_alphabetic() || character == '_')
-        && characters.all(|character| character.is_alphanumeric() || character == '_')
+        .is_some_and(|c| c.is_alphabetic() || c == '_')
+        && chars.all(|c| c.is_alphanumeric() || c == '_')
 }

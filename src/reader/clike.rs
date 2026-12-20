@@ -720,3 +720,602 @@ pub fn analyze(
 
     Ok(())
 }
+
+// =========================================================================
+// Zero-allocation single-pass direct streaming C/C++ lexer + analyzer
+// =========================================================================
+
+const IDENT_CONT: [bool; 256] = {
+    let mut table = [false; 256];
+    let mut i = 0;
+    while i < 256 {
+        table[i] = (i as u8).is_ascii_alphanumeric() || i as u8 == b'_';
+        i += 1;
+    }
+    table
+};
+
+#[inline]
+fn skip_c_line_splices(bytes: &[u8], mut pos: usize) -> usize {
+    let len = bytes.len();
+    while pos < len {
+        let start = pos;
+        if bytes[pos] == b'\\' {
+            pos += 1;
+        } else if pos + 2 < len
+            && bytes[pos] == b'?'
+            && bytes[pos + 1] == b'?'
+            && bytes[pos + 2] == b'/'
+        {
+            pos += 3;
+        } else {
+            break;
+        }
+        while pos < len && matches!(bytes[pos], b' ' | b'\t' | 0x0b | 0x0c) {
+            pos += 1;
+        }
+        if pos + 1 < len && bytes[pos] == b'\r' && bytes[pos + 1] == b'\n' {
+            pos += 2;
+        } else if pos < len && bytes[pos] == b'\n' {
+            pos += 1;
+        } else {
+            pos = start;
+            break;
+        }
+    }
+    pos
+}
+
+#[inline]
+fn match_c_digraph_bytes(bytes: &[u8], pos: usize) -> Option<usize> {
+    let len = bytes.len();
+    if bytes[pos] == b'<' {
+        let colon = skip_c_line_splices(bytes, pos + 1);
+        if colon >= len || bytes[colon] != b':' {
+            return None;
+        }
+        let end = colon + 1;
+        let second = skip_c_line_splices(bytes, end);
+        if second < len && bytes[second] == b':' {
+            let after = skip_c_line_splices(bytes, second + 1);
+            if after >= len || !matches!(bytes[after], b':' | b'>') {
+                return None;
+            }
+        }
+        return Some(end);
+    }
+    if bytes[pos] == b':' {
+        let end = skip_c_line_splices(bytes, pos + 1);
+        if end < len && matches!(bytes[end], b':' | b'>') {
+            return Some(end + 1);
+        }
+    }
+    None
+}
+
+#[inline]
+fn match_cpp_raw_string_bytes(bytes: &[u8], pos: usize) -> Option<usize> {
+    let len = bytes.len();
+    let mut i = pos;
+    match bytes[i] {
+        b'R' => i += 1,
+        b'u' => {
+            i += 1;
+            if i < len && bytes[i] == b'8' {
+                i += 1;
+            }
+            if i < len && bytes[i] == b'R' {
+                i += 1;
+            } else {
+                return None;
+            }
+        }
+        b'U' | b'L' => {
+            i += 1;
+            if i < len && bytes[i] == b'R' {
+                i += 1;
+            } else {
+                return None;
+            }
+        }
+        _ => return None,
+    }
+    if i >= len || bytes[i] != b'"' {
+        return None;
+    }
+    i += 1;
+    let delim_start = i;
+    while i < len && i - delim_start <= 16 {
+        let b = bytes[i];
+        if b == b'(' {
+            let delim = &bytes[delim_start..i];
+            i += 1;
+            let dlen = delim.len();
+            while i < len {
+                if bytes[i] == b')'
+                    && i + 1 + dlen < len
+                    && &bytes[i + 1..i + 1 + dlen] == delim
+                    && bytes[i + 1 + dlen] == b'"'
+                {
+                    return Some(i + 2 + dlen);
+                }
+                i += 1;
+            }
+            return None;
+        }
+        if b.is_ascii_whitespace() || matches!(b, b')' | b'\\') {
+            return None;
+        }
+        i += 1;
+    }
+    None
+}
+
+#[inline]
+fn feed_direct_code<'a>(
+    tok: &'a str,
+    may_have_nl: bool,
+    context: &mut AnalysisContext,
+    rvalue: &mut Option<clike_rvalue::BorrowedReferenceClassifier<'a>>,
+    machine: &mut CppMachine,
+    nesting: &mut CLikeNesting,
+) {
+    let Some(processed) = context.process_code_direct(tok, may_have_nl) else {
+        return;
+    };
+    if let Some(rv) = rvalue.as_mut() {
+        let adj = rv.process_str(tok);
+        if adj != 0 {
+            context.add_condition(adj);
+        }
+    }
+    let text = processed.as_ref();
+    machine.step(text, context);
+    nesting.feed(text, context);
+}
+
+pub fn analyze_direct(
+    filename: &str,
+    source: &str,
+    context: &mut AnalysisContext,
+) -> Result<(), String> {
+    context.discard_unclosed_function = true;
+    let recognize_references = !filename.to_ascii_lowercase().ends_with(".c");
+    let count_and = context.conditions.contains("&&");
+    let mut machine = CppMachine::new();
+    let mut nesting = CLikeNesting::new();
+    let mut rvalue = (count_and && source.contains("&&"))
+        .then(|| clike_rvalue::BorrowedReferenceClassifier::new(recognize_references, count_and));
+    let mut tilde = false;
+    let mut tilde_buf = String::new();
+
+    let bytes = source.as_bytes();
+    let len = bytes.len();
+    let mut i = 0;
+
+    while i < len {
+        let b = bytes[i];
+
+        // Fast-path whitespace & newlines
+        if b == b' ' || b == b'\t' || b == 0x0c || b == 0x0b {
+            i += 1;
+            while i < len && matches!(bytes[i], b' ' | b'\t' | 0x0c | 0x0b) {
+                i += 1;
+            }
+            continue;
+        }
+        if b == b'\n' {
+            if !tilde {
+                context.process_newline_direct();
+            } else {
+                tilde = false;
+                if context.process_code_direct("~\n", true).is_some() {
+                    if let Some(rv) = rvalue.as_mut() {
+                        let adj = rv.process_str("~\n");
+                        if adj != 0 {
+                            context.add_condition(adj);
+                        }
+                    }
+                    machine.step("~\n", context);
+                    nesting.feed("~\n", context);
+                }
+            }
+            i += 1;
+            continue;
+        }
+        if b == b'\r' {
+            i += 1;
+            if i < len && bytes[i] == b'\n' {
+                i += 1;
+                context.process_newline_direct();
+            }
+            continue;
+        }
+
+        // Fast-path ASCII identifiers (and C++ raw strings R"..."/u8R"..."/uR"..."/UR"..."/LR"...")
+        if b.is_ascii_alphabetic() || b == b'_' {
+            if matches!(b, b'R' | b'u' | b'U' | b'L') {
+                if let Some(end) = match_cpp_raw_string_bytes(bytes, i) {
+                    let tok = &source[i..end];
+                    i = end;
+                    if tilde {
+                        tilde = false;
+                        tilde_buf.clear();
+                        tilde_buf.push('~');
+                        tilde_buf.push_str(tok);
+                        if context.process_code_direct(&tilde_buf, true).is_some() {
+                            if let Some(rv) = rvalue.as_mut() {
+                                let adj = rv.process_str("~raw");
+                                if adj != 0 {
+                                    context.add_condition(adj);
+                                }
+                            }
+                            machine.step(&tilde_buf, context);
+                            nesting.feed(&tilde_buf, context);
+                        }
+                    } else {
+                        feed_direct_code(tok, true, context, &mut rvalue, &mut machine, &mut nesting);
+                    }
+                    continue;
+                }
+            }
+            let start = i;
+            i += 1;
+            while i < len && IDENT_CONT[bytes[i] as usize] {
+                i += 1;
+            }
+            // Handle non-ASCII continuation if any
+            if i < len && bytes[i] >= 0x80 {
+                while let Some(ch) = source[i..].chars().next() {
+                    if ch.is_alphanumeric() || ch == '_' {
+                        i += ch.len_utf8();
+                    } else {
+                        break;
+                    }
+                }
+            }
+            let tok = &source[start..i];
+            if tilde {
+                tilde = false;
+                tilde_buf.clear();
+                tilde_buf.push('~');
+                tilde_buf.push_str(tok);
+                if context.process_code_direct(&tilde_buf, false).is_some() {
+                    if let Some(rv) = rvalue.as_mut() {
+                        let adj = rv.process_str("~ident");
+                        if adj != 0 {
+                            context.add_condition(adj);
+                        }
+                    }
+                    machine.step(&tilde_buf, context);
+                    nesting.feed(&tilde_buf, context);
+                }
+            } else {
+                feed_direct_code(tok, false, context, &mut rvalue, &mut machine, &mut nesting);
+            }
+            continue;
+        }
+
+        // Comments // (with C backslash continuation) and /* ... */
+        if b == b'/' && i + 1 < len {
+            let next = bytes[i + 1];
+            if next == b'/' {
+                let start = i;
+                i += 2;
+                while i < len {
+                    if bytes[i] == b'\\' && i + 1 < len && bytes[i + 1] == b'\n' {
+                        i += 2;
+                        continue;
+                    }
+                    if bytes[i] == b'\n' {
+                        break;
+                    }
+                    i += 1;
+                }
+                context.process_comment_direct(&source[start..i]);
+                continue;
+            }
+            if next == b'*' {
+                let start = i;
+                i += 2;
+                while i + 1 < len && !(bytes[i] == b'*' && bytes[i + 1] == b'/') {
+                    i += 1;
+                }
+                i = if i + 1 < len { i + 2 } else { len };
+                context.process_comment_direct(&source[start..i]);
+                continue;
+            }
+        }
+
+        // Preprocessor macro #...
+        if b == b'#' {
+            let start = i;
+            i += 1;
+            while i < len {
+                if bytes[i] == b'\\' && i + 1 < len && bytes[i + 1] == b'\n' {
+                    i += 2;
+                    continue;
+                }
+                if bytes[i] == b'\n' {
+                    break;
+                }
+                i += 1;
+            }
+            let raw = &source[start..i];
+            if let Some((directive, remainder)) = parse_macro(raw) {
+                match directive {
+                    "if" | "ifdef" | "elif" => context.add_condition(1),
+                    "include" => {
+                        let arg = if remainder.is_empty() { "\"\"" } else { remainder };
+                        feed_direct_code("#include", false, context, &mut rvalue, &mut machine, &mut nesting);
+                        feed_direct_code(arg, true, context, &mut rvalue, &mut machine, &mut nesting);
+                    }
+                    _ => {}
+                }
+                if remainder.as_bytes().contains(&b'\n') {
+                    for _ in remainder.as_bytes().iter().filter(|&&c| c == b'\n') {
+                        context.process_newline_direct();
+                    }
+                }
+            }
+            continue;
+        }
+
+        // String or char literal
+        if b == b'"' || b == b'\'' {
+            let quote = b;
+            let start = i;
+            i += 1;
+            while i < len {
+                let c = bytes[i];
+                if c == b'\\' && i + 1 < len {
+                    i += 2;
+                    continue;
+                }
+                if c == quote {
+                    i += 1;
+                    break;
+                }
+                if c == b'\n' {
+                    break;
+                }
+                i += 1;
+            }
+            let tok = &source[start..i];
+            feed_direct_code(tok, true, context, &mut rvalue, &mut machine, &mut nesting);
+            continue;
+        }
+
+        // Numbers (including C/C++ floats `1.`, `1.0`, `1.e-10`, `.5`, hex `0xFF`, digit sep `'`)
+        if b.is_ascii_digit() || (b == b'.' && i + 1 < len && bytes[i + 1].is_ascii_digit()) {
+            let start = i;
+            if b == b'.' {
+                i += 1;
+                while i < len && bytes[i].is_ascii_digit() {
+                    i += 1;
+                }
+                if i < len && matches!(bytes[i], b'e' | b'E') {
+                    let e_pos = i;
+                    i += 1;
+                    if i < len && matches!(bytes[i], b'+' | b'-') {
+                        i += 1;
+                    }
+                    if i < len && bytes[i].is_ascii_digit() {
+                        while i < len && bytes[i].is_ascii_digit() {
+                            i += 1;
+                        }
+                    } else {
+                        i = e_pos;
+                    }
+                }
+            } else {
+                while i < len && bytes[i].is_ascii_digit() {
+                    i += 1;
+                }
+                if i < len && bytes[i] == b'.' {
+                    i += 1;
+                    while i < len && bytes[i].is_ascii_digit() {
+                        i += 1;
+                    }
+                    if i < len && matches!(bytes[i], b'e' | b'E') {
+                        let e_pos = i;
+                        i += 1;
+                        if i < len && matches!(bytes[i], b'+' | b'-') {
+                            i += 1;
+                        }
+                        if i < len && bytes[i].is_ascii_digit() {
+                            while i < len && bytes[i].is_ascii_digit() {
+                                i += 1;
+                            }
+                        } else {
+                            i = e_pos;
+                        }
+                    }
+                } else {
+                    while i < len && (IDENT_CONT[bytes[i] as usize] || bytes[i] == b'\'') {
+                        i += 1;
+                    }
+                }
+            }
+            let tok = &source[start..i];
+            feed_direct_code(tok, false, context, &mut rvalue, &mut machine, &mut nesting);
+            continue;
+        }
+
+        // Destructor `~` prefix join (matching CLikeReader.preprocess)
+        if b == b'~' {
+            if !tilde {
+                tilde = true;
+                i += 1;
+                continue;
+            }
+            tilde = false;
+            feed_direct_code("~~", false, context, &mut rvalue, &mut machine, &mut nesting);
+            i += 1;
+            continue;
+        }
+
+        // Wildcard type arguments `<...>` & C++ digraphs `<:` / `:>` / `::`
+        if b == b'<' {
+            if let Some(wlen) = crate::token::match_wildcard_type_arguments(&source[i..]) {
+                let tok = &source[i..i + wlen];
+                i += wlen;
+                feed_direct_code(tok, true, context, &mut rvalue, &mut machine, &mut nesting);
+                continue;
+            }
+            if let Some(end) = match_c_digraph_bytes(bytes, i) {
+                let tok = &source[i..end];
+                i = end;
+                feed_direct_code(tok, true, context, &mut rvalue, &mut machine, &mut nesting);
+                continue;
+            }
+        } else if b == b':' {
+            if let Some(end) = match_c_digraph_bytes(bytes, i) {
+                let tok = &source[i..end];
+                i = end;
+                feed_direct_code(tok, true, context, &mut rvalue, &mut machine, &mut nesting);
+                continue;
+            }
+        }
+
+        // O(1) operator & punctuation dispatch matching token.rs OPERATORS
+        let op_end = match b {
+            b';' | b',' | b'(' | b')' | b'{' | b'}' | b'[' | b']' | b'?' | b'@' | b'\\' => i + 1,
+            b'&' => {
+                if i + 1 < len && matches!(bytes[i + 1], b'&' | b'=') {
+                    i + 2
+                } else {
+                    i + 1
+                }
+            }
+            b'|' => {
+                if i + 1 < len && matches!(bytes[i + 1], b'|' | b'=') {
+                    i + 2
+                } else {
+                    i + 1
+                }
+            }
+            b'=' => {
+                if i + 2 < len && bytes[i + 1] == b'=' && bytes[i + 2] == b'=' {
+                    i + 3
+                } else if i + 1 < len && matches!(bytes[i + 1], b'=' | b'>') {
+                    i + 2
+                } else {
+                    i + 1
+                }
+            }
+            b'!' => {
+                if i + 2 < len && bytes[i + 1] == b'=' && bytes[i + 2] == b'=' {
+                    i + 3
+                } else if i + 1 < len && bytes[i + 1] == b'=' {
+                    i + 2
+                } else {
+                    i + 1
+                }
+            }
+            b'<' => {
+                if i + 2 < len && bytes[i + 1] == b'<' && bytes[i + 2] == b'=' {
+                    i + 3
+                } else if i + 1 < len && bytes[i + 1] == b'=' {
+                    i + 2
+                } else {
+                    i + 1
+                }
+            }
+            b'>' => {
+                if i + 2 < len && bytes[i + 1] == b'>' && bytes[i + 2] == b'=' {
+                    i + 3
+                } else if i + 1 < len && bytes[i + 1] == b'=' {
+                    i + 2
+                } else {
+                    i + 1
+                }
+            }
+            b'-' => {
+                if i + 1 < len && matches!(bytes[i + 1], b'-' | b'=' | b'>') {
+                    i + 2
+                } else {
+                    i + 1
+                }
+            }
+            b'+' => {
+                if i + 1 < len && matches!(bytes[i + 1], b'+' | b'=') {
+                    i + 2
+                } else {
+                    i + 1
+                }
+            }
+            b'*' => {
+                if i + 1 < len && bytes[i + 1] == b'*' {
+                    i + 2
+                } else {
+                    i + 1
+                }
+            }
+            b'/' | b'%' => i + 1,
+            b'^' => {
+                if i + 1 < len && bytes[i + 1] == b'=' {
+                    i + 2
+                } else {
+                    i + 1
+                }
+            }
+            b'.' => {
+                if i + 2 < len && bytes[i + 1] == b'.' && bytes[i + 2] == b'.' {
+                    i + 3
+                } else {
+                    i + 1
+                }
+            }
+            b':' => {
+                if i + 1 < len && matches!(bytes[i + 1], b':' | b'=') {
+                    i + 2
+                } else {
+                    i + 1
+                }
+            }
+            _ => {
+                // Non-ASCII identifier or punctuation
+                let ch = source[i..].chars().next().expect("valid char");
+                if ch.is_alphabetic() {
+                    let mut end = i + ch.len_utf8();
+                    while let Some(c) = source[end..].chars().next() {
+                        if c.is_alphanumeric() || c == '_' {
+                            end += c.len_utf8();
+                        } else {
+                            break;
+                        }
+                    }
+                    end
+                } else if ch.is_whitespace() {
+                    i += ch.len_utf8();
+                    continue;
+                } else {
+                    i + ch.len_utf8()
+                }
+            }
+        };
+        let tok = &source[i..op_end];
+        i = op_end;
+        if tilde {
+            tilde = false;
+            tilde_buf.clear();
+            tilde_buf.push('~');
+            tilde_buf.push_str(tok);
+            if context.process_code_direct(&tilde_buf, false).is_some() {
+                if let Some(rv) = rvalue.as_mut() {
+                    let adj = rv.process_str("~op");
+                    if adj != 0 {
+                        context.add_condition(adj);
+                    }
+                }
+                machine.step(&tilde_buf, context);
+                nesting.feed(&tilde_buf, context);
+            }
+        } else {
+            feed_direct_code(tok, false, context, &mut rvalue, &mut machine, &mut nesting);
+        }
+    }
+
+    Ok(())
+}

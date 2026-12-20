@@ -256,6 +256,67 @@ impl AnalysisContext {
         result
     }
 
+    #[inline]
+    pub fn process_newline_direct(&mut self) {
+        if !self.generated_code {
+            self.consume_newline();
+        }
+    }
+
+    #[inline]
+    pub fn process_comment_direct(&mut self, text: &str) {
+        if self.generated_code {
+            return;
+        }
+        if text.contains("lizard") || text.contains("GENERATED") {
+            self.handle_comment(text);
+            if self.generated_code {
+                return;
+            }
+        }
+        if text.as_bytes().contains(&b'\n') {
+            for _ in text.lines().skip(1) {
+                self.consume_newline();
+            }
+        }
+    }
+
+    #[inline]
+    pub fn process_code_direct<'a>(&mut self, text: &'a str, may_have_newlines: bool) -> Option<Cow<'a, str>> {
+        if self.generated_code {
+            return None;
+        }
+        if may_have_newlines && text.as_bytes().contains(&b'\n') {
+            let newlines = text.as_bytes().iter().filter(|&&b| b == b'\n').count() as i64;
+            if crate::token::is_grouped_type_argument_token(text) {
+                let (folded, continuation_lines) = fold_wrapped_type_argument(text);
+                self.current_line += newlines;
+                let count = continuation_lines + i64::from(self.newline);
+                self.add_nloc(count);
+                self.newline = false;
+                self.fileinfo.token_count += 1;
+                self.current_function.token_count += 1;
+                if self.conditions.contains(&folded) {
+                    self.add_condition(1);
+                }
+                return Some(Cow::Owned(folded));
+            }
+            self.current_line += newlines;
+            let count = newlines + i64::from(self.newline);
+            self.add_nloc(count);
+            self.newline = false;
+        } else if self.newline {
+            self.add_nloc(1);
+            self.newline = false;
+        }
+        self.fileinfo.token_count += 1;
+        self.current_function.token_count += 1;
+        if self.conditions.contains(text) {
+            self.add_condition(1);
+        }
+        Some(Cow::Borrowed(text))
+    }
+
     pub fn process_token_ref<'a>(&mut self, token: &'a Token) -> Option<Cow<'a, Token>> {
         if self.extensions.is_empty() {
             if self.generated_code {
@@ -531,16 +592,57 @@ impl AnalysisContext {
     pub fn try_new_function(&mut self, name: &str) {
         self.forgive_waiting = Some(self.forgive);
         if self.current_function.name == "*global*" {
-            self.global_pseudo_function = self.current_function.clone();
+            self.global_pseudo_function.nloc = self.current_function.nloc;
+            self.global_pseudo_function.token_count = self.current_function.token_count;
+            self.global_pseudo_function.cyclomatic_complexity =
+                self.current_function.cyclomatic_complexity;
+            self.global_pseudo_function.end_line = self.current_function.end_line;
+            self.global_pseudo_function.nesting_depth = self.current_function.nesting_depth;
+            self.global_pseudo_function.max_nesting_depth =
+                self.current_function.max_nesting_depth;
+            self.global_pseudo_function.max_nested_structures =
+                self.current_function.max_nested_structures;
+            if !self.current_function.tokens.is_empty() {
+                self.global_pseudo_function.tokens =
+                    std::mem::take(&mut self.current_function.tokens);
+            }
+            if !self.current_function.extra.is_empty() {
+                self.global_pseudo_function.extra =
+                    std::mem::take(&mut self.current_function.extra);
+            }
         }
-        let qualified_name = self.with_namespace(name);
         let top_nesting_level = self.nesting_stack.len() as i64;
-        self.current_function = FunctionInfo::new(
-            qualified_name,
-            self.fileinfo.filename.clone(),
-            self.current_line,
-        );
-        self.current_function.top_nesting_level = top_nesting_level;
+        self.current_function
+            .reset_in_place(self.current_line, top_nesting_level);
+        if self.nesting_stack.is_empty() {
+            self.current_function.name.push_str(name);
+        } else {
+            let mut start = 0;
+            for (idx, nesting) in self.nesting_stack.iter().enumerate().rev() {
+                if matches!(nesting, Nesting::Function(_)) {
+                    start = idx;
+                    break;
+                }
+            }
+            for nesting in &self.nesting_stack[start..] {
+                match nesting {
+                    Nesting::Bare => {}
+                    Nesting::Function(n) => {
+                        self.current_function.name.push_str(n);
+                        self.current_function.name.push('.');
+                    }
+                    Nesting::Namespace(n) if n.is_empty() => {}
+                    Nesting::Namespace(n) => {
+                        self.current_function.name.push_str(n);
+                        self.current_function.name.push_str("::");
+                    }
+                }
+            }
+            self.current_function.name.push_str(name);
+        }
+        self.current_function
+            .long_name
+            .push_str(&self.current_function.name);
     }
 
     pub fn confirm_new_function(&mut self) {
