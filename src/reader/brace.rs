@@ -31,12 +31,19 @@ struct PendingFunction {
 
 struct PendingExpression {
     name: String,
-    parameters: Vec<String>,
+    parameters: Parameters,
     start_line: i64,
     start_index: usize,
     capture_index: usize,
     equals: usize,
     end: usize,
+}
+
+#[derive(Default)]
+struct KotlinWhenConditions {
+    pending_block: bool,
+    brace_depth: usize,
+    blocks: Vec<usize>,
 }
 
 pub fn analyze(
@@ -56,10 +63,17 @@ pub fn analyze(
     let newline_terminated = context.language_names.iter().any(|name| {
         matches!(name.as_str(), "kotlin" | "swift" | "scala")
     });
+    let mut kotlin_when = KotlinWhenConditions::default();
     let mut index = 0;
     while index < tokens.len() {
         let token = tokens[index].clone();
-        if expression_end == Some(index) {
+        let expression_boundary = expression_end == Some(index);
+        let boundary_processed = kotlin && expression_boundary;
+        let mut processed: Option<Token> = None;
+        if expression_boundary {
+            if boundary_processed {
+                processed = context.process_token(token.clone());
+            }
             context.pop_nesting();
             expression_end = None;
         }
@@ -88,18 +102,23 @@ pub fn analyze(
             }
         }
         if token.text == keyword {
-            if scala && pending.is_none() && pending_expression.is_none() {
-                pending_expression = expression_declaration(
-                    &tokens,
-                    index,
-                    newline_terminated,
-                    context.current_line,
-                );
+            if (scala || kotlin) && pending.is_none() && pending_expression.is_none() {
+                pending_expression = if kotlin {
+                    kotlin_expression_declaration(&tokens, index, context.current_line)
+                } else {
+                    expression_declaration(
+                        &tokens,
+                        index,
+                        newline_terminated,
+                        context.current_line,
+                    )
+                };
             }
             if pending_expression.is_none() && bodyless_end.is_none() {
                 bodyless_end = declaration_end(&tokens, index, newline_terminated);
             }
-            if let Some(name_index) = next_code(&tokens, index + 1) {
+            if pending_expression.is_none() {
+                if let Some(name_index) = next_code(&tokens, index + 1) {
                 if is_code(&tokens[name_index]) && tokens[name_index].text != "(" {
                     let name = tokens[name_index].text.clone();
                     if let Some(open) = next_code(&tokens, name_index + 1) {
@@ -121,10 +140,20 @@ pub fn analyze(
                         }
                     }
                 }
+                }
             }
         }
 
-        let processed = context.process_token(token);
+        let processed = if boundary_processed {
+            processed
+        } else {
+            context.process_token(token)
+        };
+        if kotlin {
+            if let Some(processed_token) = &processed {
+                kotlin_when.process(processed_token, context);
+            }
+        }
         let actual_line = context.current_line;
         if processed.is_some()
             && pending_expression
@@ -147,8 +176,18 @@ pub fn analyze(
                 context.current_function.nloc += opening_line_advance;
             }
             context.current_line = actual_line;
-            for parameter in declaration.parameters {
-                context.parameter(&parameter, None);
+            let Parameters {
+                items,
+                trailing_comma,
+            } = declaration.parameters;
+            for parameter in items {
+                context.parameter(
+                    &parameter.declaration,
+                    parameter.name.as_deref(),
+                );
+            }
+            if trailing_comma {
+                context.add_to_long_name(" ,");
             }
             expression_end = Some(declaration.end);
         }
@@ -219,6 +258,35 @@ pub fn analyze(
         context.pop_nesting();
     }
     Ok(())
+}
+
+impl KotlinWhenConditions {
+    fn process(&mut self, token: &Token, context: &mut AnalysisContext) {
+        let text = token.text.as_str();
+        if text == "when" && !token.member_name {
+            self.pending_block = true;
+        }
+        if text == "->" && self.blocks.last() == Some(&self.brace_depth) {
+            context.add_condition(1);
+        }
+        match text {
+            "{" => {
+                self.brace_depth += 1;
+                if self.pending_block {
+                    self.blocks.push(self.brace_depth);
+                    self.pending_block = false;
+                }
+            }
+            "}" => {
+                if self.blocks.last() == Some(&self.brace_depth) {
+                    self.blocks.pop();
+                    context.add_condition(-1);
+                }
+                self.brace_depth = self.brace_depth.saturating_sub(1);
+            }
+            _ => {}
+        }
+    }
 }
 
 fn parameters_for_language(tokens: &[Token], kotlin: bool) -> Parameters {
@@ -456,13 +524,118 @@ fn expression_declaration(
     }
     Some(PendingExpression {
         name: tokens[name_index].text.clone(),
-        parameters: parameter_tokens(&tokens[open + 1..close]),
+        parameters: parameters_for_language(&tokens[open + 1..close], false),
         start_line,
         start_index: keyword,
         capture_index: name_index,
         equals,
         end,
     })
+}
+
+fn kotlin_expression_declaration(
+    tokens: &[Token],
+    keyword: usize,
+    start_line: i64,
+) -> Option<PendingExpression> {
+    let name_index = next_code(tokens, keyword + 1)?;
+    if !is_code(&tokens[name_index]) || !is_declaration_name(&tokens[name_index].text) {
+        return None;
+    }
+    let open = next_code(tokens, name_index + 1)?;
+    if tokens[open].text != "(" {
+        return None;
+    }
+    let close = matching_delimiter(tokens, open, "(", ")")?;
+    let equals = kotlin_expression_equals(tokens, close)?;
+    let end = kotlin_expression_end(tokens, equals);
+    let body = next_code(tokens, equals + 1)?;
+    if body >= end {
+        return None;
+    }
+    Some(PendingExpression {
+        name: tokens[name_index].text.clone(),
+        parameters: parameters_for_language(&tokens[open + 1..close], true),
+        start_line,
+        start_index: keyword,
+        capture_index: name_index,
+        equals,
+        end,
+    })
+}
+
+fn kotlin_expression_equals(tokens: &[Token], close: usize) -> Option<usize> {
+    let mut parentheses = 0_usize;
+    let mut brackets = 0_usize;
+    let mut braces = 0_usize;
+    let mut angles = 0_usize;
+    for index in close + 1..tokens.len() {
+        if !is_code(&tokens[index]) {
+            continue;
+        }
+        let text = tokens[index].text.as_str();
+        let at_root = parentheses == 0 && brackets == 0 && braces == 0 && angles == 0;
+        if at_root && text == "=" {
+            return Some(index);
+        }
+        let class_reference = text == "class"
+            && previous_code(tokens, index)
+                .is_some_and(|previous| tokens[previous].text == "::");
+        if at_root
+            && !class_reference
+            && matches!(text, "fun" | "class" | "interface" | "val" | "var" | ";" | "{" | "}")
+        {
+            return None;
+        }
+        match text {
+            "(" => parentheses += 1,
+            ")" => parentheses = parentheses.saturating_sub(1),
+            "[" => brackets += 1,
+            "]" => brackets = brackets.saturating_sub(1),
+            "{" => braces += 1,
+            "}" => braces = braces.saturating_sub(1),
+            "<" => angles += 1,
+            ">" => angles = angles.saturating_sub(1),
+            _ => {}
+        }
+    }
+    None
+}
+
+fn kotlin_expression_end(tokens: &[Token], equals: usize) -> usize {
+    let mut parentheses = 0_usize;
+    let mut brackets = 0_usize;
+    let mut braces = 0_usize;
+    let mut previous: Option<usize> = None;
+    for index in equals + 1..tokens.len() {
+        if !is_code(&tokens[index]) {
+            continue;
+        }
+        let text = tokens[index].text.as_str();
+        let at_root = parentheses == 0 && brackets == 0 && braces == 0;
+        if at_root && text == "}" {
+            return index;
+        }
+        let class_reference = text == "class"
+            && previous.is_some_and(|previous| tokens[previous].text == "::");
+        if at_root
+            && !class_reference
+            && matches!(text, "fun" | "class" | "interface" | "val" | "var")
+        {
+            return index;
+        }
+        match text {
+            "(" => parentheses += 1,
+            ")" => parentheses = parentheses.saturating_sub(1),
+            "[" => brackets += 1,
+            "]" => brackets = brackets.saturating_sub(1),
+            "{" => braces += 1,
+            "}" => braces = braces.saturating_sub(1),
+            _ => {}
+        }
+        previous = Some(index);
+    }
+    tokens.len()
 }
 
 fn declaration_body_open(
