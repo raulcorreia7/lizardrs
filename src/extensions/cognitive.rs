@@ -1,7 +1,6 @@
 use super::cognitive_profile::CognitiveProfile;
 use crate::extension::{Column, Extension};
 use crate::model::{FileInformation, MetricValue, SourceToken};
-use std::collections::BTreeMap;
 
 pub struct Cognitive;
 
@@ -125,7 +124,7 @@ struct CognitiveCounter<'a> {
     bracket_depth: i64,
     object_brace_depth: i64,
     object_braces: Vec<bool>,
-    logical: BTreeMap<i64, String>,
+    logical: Vec<Option<String>>,
     previous: Option<String>,
     previous2: Option<String>,
     previous_line: i64,
@@ -164,7 +163,7 @@ impl<'a> CognitiveCounter<'a> {
             bracket_depth: 0,
             object_brace_depth: 0,
             object_braces: Vec::new(),
-            logical: BTreeMap::new(),
+            logical: Vec::new(),
             previous: None,
             previous2: None,
             previous_line: 0,
@@ -207,7 +206,7 @@ impl<'a> CognitiveCounter<'a> {
                     go_inserts_semicolon(previous, self.previous2.as_deref())
                 })
             {
-                self.logical.remove(&self.logical_depth());
+                self.clear_logical(self.logical_depth());
             }
             if self.c_family && self.resolve_c_family_logical(token) {
                 self.remember(token);
@@ -274,12 +273,12 @@ impl<'a> CognitiveCounter<'a> {
             match text {
                 "(" => {
                     self.paren_depth += 1;
-                    self.logical.remove(&self.logical_depth());
+                    self.clear_logical(self.logical_depth());
                 }
                 ")" => self.close_paren(),
                 "[" | "<:" => {
                     self.bracket_depth += 1;
-                    self.logical.remove(&self.logical_depth());
+                    self.clear_logical(self.logical_depth());
                 }
                 "]" | ":>" => self.close_bracket(),
                 "{" => {
@@ -295,8 +294,7 @@ impl<'a> CognitiveCounter<'a> {
                     } else {
                         if self.object_braces.pop().unwrap_or(false) {
                             self.object_brace_depth = (self.object_brace_depth - 1).max(0);
-                            let limit = self.logical_depth();
-                            self.logical.retain(|depth, _| *depth <= limit);
+                            self.retain_logical(self.logical_depth());
                         }
                         self.close_brace();
                     }
@@ -304,17 +302,17 @@ impl<'a> CognitiveCounter<'a> {
                 ";" => self.statement_end(),
                 "," => {
                     self.pop_ternaries(false);
-                    self.logical.remove(&self.logical_depth());
+                    self.clear_logical(self.logical_depth());
                 }
                 ":" => {
                     if self.previous.as_deref() != Some("?") {
                         self.conditional_alternate();
                     }
-                    self.logical.remove(&self.logical_depth());
+                    self.clear_logical(self.logical_depth());
                 }
                 "=" | "+=" | "-=" | "*=" | "/=" | "%=" | "&=" | "|=" | "^=" | "<<="
                 | ">>=" | "return" | "yield" => {
-                    self.logical.remove(&self.logical_depth());
+                    self.clear_logical(self.logical_depth());
                 }
                 _ => {}
             }
@@ -365,10 +363,34 @@ impl<'a> CognitiveCounter<'a> {
 
     fn logical_operator(&mut self, operator: &str) {
         let depth = self.logical_depth();
-        if self.logical.get(&depth).map(String::as_str) != Some(operator) {
+        if self
+            .logical
+            .get(depth as usize)
+            .and_then(|value| value.as_ref())
+            .map(String::as_str)
+            != Some(operator)
+        {
             self.complexity += 1;
-            self.logical.insert(depth, operator.to_owned());
+            self.set_logical(depth, operator);
         }
+    }
+
+    fn clear_logical(&mut self, depth: i64) {
+        if let Some(slot) = self.logical.get_mut(depth as usize) {
+            *slot = None;
+        }
+    }
+
+    fn retain_logical(&mut self, limit: i64) {
+        self.logical.truncate((limit + 1) as usize);
+    }
+
+    fn set_logical(&mut self, depth: i64, operator: &str) {
+        let index = depth as usize;
+        if self.logical.len() <= index {
+            self.logical.resize_with(index + 1, || None);
+        }
+        self.logical[index] = Some(operator.to_owned());
     }
 
     fn track_indentation(&mut self, token: &SourceToken) -> bool {
@@ -605,21 +627,19 @@ impl<'a> CognitiveCounter<'a> {
                 }
             }
         }
-        self.logical.remove(&self.logical_depth());
+        self.clear_logical(self.logical_depth());
     }
 
     fn close_paren(&mut self) {
         self.paren_depth = (self.paren_depth - 1).max(0);
         self.pop_ternaries(true);
-        let limit = self.logical_depth();
-        self.logical.retain(|depth, _| *depth <= limit);
+        self.retain_logical(self.logical_depth());
     }
 
     fn close_bracket(&mut self) {
         self.bracket_depth = (self.bracket_depth - 1).max(0);
         self.pop_ternaries(true);
-        let limit = self.logical_depth();
-        self.logical.retain(|depth, _| *depth <= limit);
+        self.retain_logical(self.logical_depth());
     }
 
     fn pop_ternaries(&mut self, closing_bracket: bool) {
