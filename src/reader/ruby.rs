@@ -7,8 +7,8 @@ pub static SPEC: ReaderSpec = ReaderSpec {
     extensions: &["rb"],
     language_names: &["ruby"],
     conditions: &[
-        "if", "unless", "elsif", "elseif", "elif", "while", "until", "for", "case", "when",
-        "&&", "||", "and", "or", "rescue",
+        "if", "unless", "elsif", "elseif", "while", "until", "for", "when", "ensure",
+        "&&", "||", "and", "or", "rescue", "?",
     ],
     tokenize: tokenize_ruby,
     analyze,
