@@ -254,7 +254,93 @@ pub fn tokenize_tsx(source: &str) -> Vec<Token> {
     } else {
         tokenize_with_options(source, options)
     };
-    finish_javascript_tokens(tokens)
+    finish_javascript_tokens(pack_tsx_type_arguments(tokens))
+}
+
+fn pack_tsx_type_arguments(tokens: Vec<Token>) -> Vec<Token> {
+    let mut result = Vec::with_capacity(tokens.len());
+    let mut index = 0;
+    while index < tokens.len() {
+        if tokens[index].text == "<" {
+            if let Some((end, text)) = packed_tsx_type_argument(&tokens, index) {
+                if tsx_type_argument_allowed(&result) {
+                    let mut packed = Token::new(text);
+                    packed.space_before = tokens[index].space_before;
+                    result.push(packed);
+                    index = end + 1;
+                    continue;
+                }
+            }
+        }
+        result.push(tokens[index].clone());
+        index += 1;
+    }
+    result
+}
+
+fn packed_tsx_type_argument(tokens: &[Token], start: usize) -> Option<(usize, String)> {
+    let mut cursor = start + 1;
+    let mut text = "<".to_owned();
+    let mut expect_name = true;
+    loop {
+        let token = tokens.get(cursor)?;
+        if token.space_before || token.is_whitespace() || token.is_comment() {
+            return None;
+        }
+        if token.text == ">" && !expect_name {
+            text.push('>');
+            return packed_type_argument_text(&text).then_some((cursor, text));
+        }
+        if expect_name {
+            if matches!(token.text.as_str(), "." | ">") {
+                return None;
+            }
+            text.push_str(&token.text);
+            expect_name = false;
+        } else if token.text == "." {
+            text.push('.');
+            expect_name = true;
+        } else {
+            return None;
+        }
+        cursor += 1;
+    }
+}
+
+fn tsx_type_argument_allowed(tokens: &[Token]) -> bool {
+    let Some(previous) = tokens
+        .iter()
+        .rev()
+        .find(|token| token.is_code() && !token.text.trim().is_empty())
+    else {
+        return false;
+    };
+    !matches!(
+        previous.text.as_str(),
+        "(" | "[" | "{" | "}" | ">" | "," | "=" | "=>" | "return" | "?" | ":"
+            | "&&" | "||" | "??" | "!" | "yield" | "default" | "case" | ";"
+    )
+}
+
+pub(crate) fn is_packed_type_argument(token: &Token) -> bool {
+    packed_type_argument_text(&token.text)
+}
+
+fn packed_type_argument_text(text: &str) -> bool {
+    let Some(inner) = text
+        .strip_prefix('<')
+        .and_then(|text| text.strip_suffix('>'))
+    else {
+        return false;
+    };
+    !inner.is_empty()
+        && inner.split('.').all(|segment| {
+            let mut characters = segment.chars();
+            characters
+                .next()
+                .is_some_and(|character| character.is_ascii_alphabetic())
+                && characters.all(|character| character.is_ascii_alphanumeric())
+        })
 }
 
 fn finish_javascript_tokens(tokens: Vec<Token>) -> Vec<Token> {

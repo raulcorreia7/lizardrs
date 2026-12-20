@@ -2,7 +2,7 @@ use super::brace::function_body_open;
 use super::common::{is_code, matching_delimiter, next_code, previous_code};
 use crate::analysis::AnalysisContext;
 use crate::reader::ReaderSpec;
-use crate::token::{tokenize_javascript, tokenize_tsx, Token};
+use crate::token::{is_packed_type_argument, tokenize_javascript, tokenize_tsx, Token};
 
 pub static SPEC: ReaderSpec = ReaderSpec {
     extensions: &["js", "cjs", "mjs"],
@@ -121,8 +121,7 @@ pub fn analyze(
                     && previous_code(&tokens, index).is_some_and(|previous| {
                         can_end_expression(&tokens[previous])
                             || is_assertion_type_end(&tokens, previous)
-                            || (tokens[previous].text == ">"
-                                && is_type_argument_end(&tokens, previous))
+                            || is_type_argument_end(&tokens, previous)
                     })
                     && starts_statement(&token)
             });
@@ -730,6 +729,9 @@ fn followed_by_type_argument_close(tokens: &[Token], index: usize) -> bool {
 }
 
 fn is_type_argument_end(tokens: &[Token], close: usize) -> bool {
+    if is_packed_type_argument(&tokens[close]) {
+        return followed_by_new_statement(tokens, close, true);
+    }
     if tokens[close].text != ">" {
         return false;
     }
