@@ -119,6 +119,7 @@ pub fn analyze(
                     && state.depth == 0
                     && previous_code(&tokens, index).is_some_and(|previous| {
                         can_end_expression(&tokens[previous])
+                            || is_assertion_type_end(&tokens, previous)
                             || (tokens[previous].text == ">"
                                 && is_type_argument_end(&tokens, previous))
                     })
@@ -608,6 +609,83 @@ fn apply_incomplete_parameters(context: &mut AnalysisContext, parameters: Parame
         context.current_function.full_parameters = parameters.full;
         context.add_condition(parameters.defaults);
     }
+}
+
+fn is_assertion_type_end(tokens: &[Token], close: usize) -> bool {
+    if tokens[close].text == "." {
+        return false;
+    }
+    let mut parentheses = 0_usize;
+    let mut brackets = 0_usize;
+    let mut braces = 0_usize;
+    let mut angles = 0_usize;
+    let mut assertion = None;
+    for index in (0..=close).rev() {
+        if !is_code(&tokens[index]) {
+            continue;
+        }
+        let text = tokens[index].text.as_str();
+        let at_root = parentheses == 0 && brackets == 0 && braces == 0 && angles == 0;
+        if at_root && matches!(text, "as" | "satisfies") {
+            assertion = Some(index);
+            break;
+        }
+        if at_root && matches!(text, ";" | "=" | "=>" | "," | "?" | ":") {
+            return false;
+        }
+        match text {
+            ")" => parentheses += 1,
+            "(" => parentheses = parentheses.saturating_sub(1),
+            "]" => brackets += 1,
+            "[" => brackets = brackets.saturating_sub(1),
+            "}" => braces += 1,
+            "{" => braces = braces.saturating_sub(1),
+            ">" => angles += 1,
+            "<" => angles = angles.saturating_sub(1),
+            _ => {}
+        }
+    }
+    let Some(assertion) = assertion else {
+        return false;
+    };
+    let mut cursor = assertion + 1;
+    let mut saw_type = false;
+    let mut expect_type = true;
+    let mut parentheses = 0_usize;
+    let mut brackets = 0_usize;
+    let mut braces = 0_usize;
+    let mut angles = 0_usize;
+    while cursor <= close {
+        if !is_code(&tokens[cursor]) {
+            cursor += 1;
+            continue;
+        }
+        let text = tokens[cursor].text.as_str();
+        let at_root = parentheses == 0 && brackets == 0 && braces == 0 && angles == 0;
+        if at_root && cursor < close
+            && matches!(text, ";" | "=" | "=>" | "," | "?" | ":" | "<<" | ">>")
+        {
+            return false;
+        }
+        if at_root && cursor < close && matches!(text, "<" | ">") {
+            return false;
+        }
+        match text {
+            "(" => parentheses += 1,
+            ")" => parentheses = parentheses.saturating_sub(1),
+            "[" => brackets += 1,
+            "]" => brackets = brackets.saturating_sub(1),
+            "{" => braces += 1,
+            "}" => braces = braces.saturating_sub(1),
+            "<" => angles += 1,
+            ">" => angles = angles.saturating_sub(1),
+            _ => {}
+        }
+        saw_type |= !matches!(text, "(" | ")" | "[" | "]" | "{" | "}" | "<" | ">" | "," | "|" | "&" | ".");
+        expect_type = matches!(text, "|" | "&" | "keyof" | "readonly" | "typeof" | "extends" | "as");
+        cursor += 1;
+    }
+    saw_type && !expect_type && parentheses == 0 && brackets == 0 && braces == 0 && angles == 0
 }
 
 fn can_end_expression(token: &Token) -> bool {
