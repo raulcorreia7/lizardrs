@@ -1,6 +1,7 @@
+use crate::analysis::AnalysisContext;
 use crate::extension::{Column, Extension};
 use crate::model::{FileInformation, SourceToken};
-use crate::token::SoftKeyword;
+use crate::token::{SoftKeyword, Token};
 
 pub struct NestedStructures;
 
@@ -11,6 +12,10 @@ impl Extension for NestedStructures {
 
     fn needs_tokens(&self) -> bool {
         true
+    }
+
+    fn preprocess_tokens(&self, tokens: Vec<Token>, context: &mut AnalysisContext) -> Vec<Token> {
+        super::nd::normalize_language_tokens(tokens, context)
     }
 
     fn process_file(&self, file: &mut FileInformation) {
