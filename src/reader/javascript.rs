@@ -94,6 +94,7 @@ struct ExpressionArrow {
     depth: usize,
     braces: usize,
     angles: usize,
+    block_body: bool,
     arrow_seen: bool,
     runtime_arrow: usize,
     anonymous: bool,
@@ -279,6 +280,7 @@ pub fn analyze(
     let mut function_keyword_line = 1_i64;
     let mut binding_defaults_handled = BTreeSet::new();
     let mut type_annotation_indices = BTreeSet::new();
+    let method_name_indices = keyword_method_name_indices(&tokens);
 
     let implied_semicolons = context
         .record_tokens
@@ -291,6 +293,14 @@ pub fn analyze(
             context.record_implied_semicolon();
         }
         let token = &tokens[index];
+        let mut marked_token;
+        let token = if method_name_indices.contains(&index) {
+            marked_token = token.clone();
+            marked_token.member_name = true;
+            &marked_token
+        } else {
+            token
+        };
         if return_type_conditions.is_some_and(|(_, end)| index > end) {
             return_type_conditions = None;
         }
@@ -501,6 +511,7 @@ pub fn analyze(
                     depth: 0,
                     braces: 0,
                     angles: 0,
+                    block_body: false,
                     arrow_seen: true,
                     runtime_arrow: index,
                     anonymous: declaration.name == "(anonymous)",
@@ -582,6 +593,7 @@ pub fn analyze(
                             depth: 0,
                             braces: 0,
                             angles: 0,
+                            block_body: false,
                             arrow_seen: false,
                             runtime_arrow: declaration.arrow,
                             anonymous: false,
@@ -624,6 +636,7 @@ pub fn analyze(
                             depth: 0,
                             braces: 0,
                             angles: 0,
+                            block_body: false,
                             arrow_seen: false,
                             runtime_arrow: declaration.arrow,
                             anonymous: true,
@@ -666,6 +679,7 @@ pub fn analyze(
                             depth: 0,
                             braces: 0,
                             angles: 0,
+                            block_body: false,
                             arrow_seen: true,
                             runtime_arrow: index,
                             anonymous: true,
@@ -692,6 +706,7 @@ pub fn analyze(
                     depth: 0,
                     braces: 0,
                     angles: 0,
+                    block_body: tokens[index].text == "{",
                     arrow_seen: true,
                     runtime_arrow: index,
                     anonymous: declaration.name == "(anonymous)",
@@ -755,7 +770,8 @@ pub fn analyze(
                     }
                     if state.depth == 0
                         && state.angles == 0
-                        && !closes_nested_brace
+                        && (!closes_nested_brace
+                            || (state.block_body && state.braces == 0 && state.depth == 0))
                         && !followed_by_jsx_attribute_end
                         && ((state.anonymous && matches!(token.text.as_str(), ")" | "]"))
                             || token.text == "}")
@@ -1267,6 +1283,34 @@ fn finish_expression_arrow(
     *current = stack.pop();
 }
 
+fn keyword_method_name_indices(tokens: &[Token]) -> BTreeSet<usize> {
+    let mut indices = BTreeSet::new();
+    for open in 0..tokens.len() {
+        if tokens[open].text != "(" || !is_code(&tokens[open]) {
+            continue;
+        }
+        let Some(name) = previous_code(tokens, open) else {
+            continue;
+        };
+        if !is_method_control_keyword(&tokens[name].text) {
+            continue;
+        }
+        let Some(close) = matching_delimiter(tokens, open, "(", ")") else {
+            continue;
+        };
+        if arrow_after_parameters(tokens, close).is_some() {
+            continue;
+        }
+        let Some(body) = javascript_function_body_open(tokens, close) else {
+            continue;
+        };
+        if is_keyword_method_scope(tokens, body) {
+            indices.insert(name);
+        }
+    }
+    indices
+}
+
 fn return_type_condition_range(tokens: &[Token], colon: usize) -> Option<(usize, usize)> {
     if tokens[colon].text != ":"
         || previous_code(tokens, colon).is_none_or(|previous| tokens[previous].text != ")")
@@ -1543,6 +1587,7 @@ fn anonymous_arrow_declaration(
     start_line: i64,
 ) -> Option<PendingArrow> {
     let previous = generic_arrow_prefix(tokens, open).unwrap_or_else(|| previous_code(tokens, open));
+    let previous = unwrap_async_prefix(tokens, previous);
     if previous.is_some_and(|previous| {
         !matches!(
             tokens[previous].text.as_str(),
@@ -1769,7 +1814,42 @@ fn is_object_literal_open(tokens: &[Token], open: usize) -> bool {
     matches!(
         tokens[previous].text.as_str(),
         "=" | "(" | "[" | "," | ":" | "?" | "return" | "yield"
-    )
+    ) || is_await_catch_object(tokens, open)
+}
+
+fn is_await_catch_object(tokens: &[Token], open: usize) -> bool {
+    if previous_code(tokens, open).is_none_or(|previous| tokens[previous].text != "await") {
+        return false;
+    }
+    let mut depth = 0_usize;
+    for index in open + 1..tokens.len() {
+        if !is_code(&tokens[index]) {
+            continue;
+        }
+        match tokens[index].text.as_str() {
+            "{" => depth += 1,
+            "}" if depth == 0 => return false,
+            "}" => depth -= 1,
+            "catch" if depth == 0 => {
+                let Some(paren) = next_code(tokens, index + 1) else {
+                    return false;
+                };
+                if tokens[paren].text != "(" {
+                    continue;
+                }
+                let Some(close) = matching_delimiter(tokens, paren, "(", ")") else {
+                    return false;
+                };
+                if next_code(tokens, close + 1)
+                    .is_some_and(|next| tokens[next].text == "{")
+                {
+                    return true;
+                }
+            }
+            _ => {}
+        }
+    }
+    false
 }
 
 fn is_statement_label_colon(tokens: &[Token], colon: usize) -> bool {
@@ -1816,7 +1896,8 @@ fn is_js_ignored_scope(tokens: &[Token], open: usize) -> bool {
     if matches!(
         tokens[previous].text.as_str(),
         "=" | "(" | "[" | "," | ":" | "?" | "return"
-    ) {
+    ) || is_await_catch_object(tokens, open)
+    {
         return true;
     }
     let mut cursor = open;
@@ -1864,15 +1945,31 @@ fn javascript_declaration(
     start_line: i64,
 ) -> Option<PendingFunction> {
     let name_index = next_code(tokens, keyword + 1)?;
-    if !is_code(&tokens[name_index]) || tokens[name_index].text == "(" {
+    if !is_code(&tokens[name_index]) {
         return None;
     }
-    let name = tokens[name_index].text.clone();
-    let mut open = next_code(tokens, name_index + 1)?;
-    if tokens[open].text == "<" {
-        let type_end = matching_delimiter(tokens, open, "<", ">")?;
-        open = next_code(tokens, type_end + 1)?;
-    }
+    let (name, mut open) = if tokens[name_index].text == "*" {
+        let open = next_code(tokens, name_index + 1)?;
+        if tokens[open].text != "(" {
+            return None;
+        }
+        (
+            anonymous_function_assignment_name(tokens, keyword)
+                .unwrap_or_else(|| "(anonymous)".to_owned()),
+            open,
+        )
+    } else {
+        if tokens[name_index].text == "(" {
+            return None;
+        }
+        let name = tokens[name_index].text.clone();
+        let mut open = next_code(tokens, name_index + 1)?;
+        if tokens[open].text == "<" {
+            let type_end = matching_delimiter(tokens, open, "<", ">")?;
+            open = next_code(tokens, type_end + 1)?;
+        }
+        (name, open)
+    };
     if tokens[open].text != "(" {
         return None;
     }
@@ -1887,6 +1984,18 @@ fn javascript_declaration(
         start_line,
         optimistic_owner: false,
     })
+}
+
+fn anonymous_function_assignment_name(tokens: &[Token], keyword: usize) -> Option<String> {
+    let mut cursor = previous_code(tokens, keyword)?;
+    if tokens[cursor].text == "async" {
+        cursor = previous_code(tokens, cursor)?;
+    }
+    if tokens[cursor].text != "=" {
+        return None;
+    }
+    let name = previous_code(tokens, cursor)?;
+    is_identifier(&tokens[name].text).then(|| tokens[name].text.clone())
 }
 
 fn parenthesized_arrow(
@@ -2132,6 +2241,7 @@ fn arrow_assignment_name(tokens: &[Token], open: usize) -> Option<String> {
     let equal = generic_arrow_prefix(tokens, open)
         .flatten()
         .or_else(|| previous_code(tokens, open))?;
+    let equal = unwrap_async_prefix(tokens, Some(equal))?;
     if tokens[equal].text == "?" {
         return Some("(anonymous)".to_owned());
     }
@@ -2152,6 +2262,15 @@ fn arrow_assignment_name(tokens: &[Token], open: usize) -> Option<String> {
         return None;
     }
     Some(tokens[name_index].text.clone())
+}
+
+fn unwrap_async_prefix(tokens: &[Token], prefix: Option<usize>) -> Option<usize> {
+    let prefix = prefix?;
+    if tokens[prefix].text == "async" {
+        previous_code(tokens, prefix)
+    } else {
+        Some(prefix)
+    }
 }
 
 fn generic_arrow_prefix(tokens: &[Token], open: usize) -> Option<Option<usize>> {
@@ -2679,6 +2798,7 @@ fn function_parameter_binding(tokens: &[Token], open: usize) -> bool {
 }
 
 fn javascript_parameter_tokens(tokens: &[Token]) -> ParameterList {
+    let tokens = without_this_receiver(tokens);
     if has_root_binding_pattern(tokens) || has_annotated_default(tokens) {
         return binding_parameter_tokens(tokens);
     }
@@ -2727,6 +2847,34 @@ fn javascript_parameter_tokens(tokens: &[Token]) -> ParameterList {
         index += 1;
     }
     result
+}
+
+fn without_this_receiver(tokens: &[Token]) -> &[Token] {
+    let Some(first) = next_code(tokens, 0) else {
+        return tokens;
+    };
+    if tokens[first].text != "this" {
+        return tokens;
+    }
+    let Some(colon) = next_code(tokens, first + 1) else {
+        return tokens;
+    };
+    if tokens[colon].text != ":" {
+        return tokens;
+    }
+    let mut depth = 0_usize;
+    for index in colon + 1..tokens.len() {
+        if !is_code(&tokens[index]) {
+            continue;
+        }
+        match tokens[index].text.as_str() {
+            "(" | "[" | "{" | "<" | "${" => depth += 1,
+            ")" | "]" | "}" | ">" => depth = depth.saturating_sub(1),
+            "," if depth == 0 => return &tokens[index + 1..],
+            _ => {}
+        }
+    }
+    &tokens[tokens.len()..]
 }
 
 fn has_annotated_default(tokens: &[Token]) -> bool {
