@@ -273,6 +273,7 @@ pub fn analyze(
     let mut expression_arrow_stack = Vec::new();
     let mut formal_ends = Vec::new();
     let mut type_only_end = None;
+    let mut return_type_conditions = None;
     let mut brace_dispositions = Vec::new();
     let mut function_keyword_line = 1_i64;
     let mut binding_defaults_handled = BTreeSet::new();
@@ -288,6 +289,16 @@ pub fn analyze(
             context.record_implied_semicolon();
         }
         let token = &tokens[index];
+        if return_type_conditions.is_some_and(|(_, end)| index > end) {
+            return_type_conditions = None;
+        }
+        if return_type_conditions.is_none() {
+            if let Some(range) = return_type_condition_range(&tokens, index) {
+                return_type_conditions = Some(range);
+            }
+        }
+        let in_return_type = return_type_conditions
+            .is_some_and(|(start, end)| index >= start && index <= end);
         if matches!(token.text.as_str(), "const" | "let" | "var" | "catch" | "for") {
             if let Some((open, defaults)) = declaration_binding_defaults(&tokens, index) {
                 binding_defaults_handled.insert(open);
@@ -461,7 +472,13 @@ pub fn analyze(
             );
         }
 
-        let processed = context.process_token_ref(token);
+        let ignored_token;
+        let processed = if in_return_type {
+            ignored_token = token.clone().with_ignored_condition();
+            context.process_token_ref(&ignored_token)
+        } else {
+            context.process_token_ref(token)
+        };
         if jsx_attribute_end
             && expression_arrow.as_ref().is_some_and(|state| {
                 state.arrow_seen && state.depth == 0
@@ -1202,6 +1219,19 @@ fn finish_expression_arrow(
 ) {
     context.pop_nesting();
     *current = stack.pop();
+}
+
+fn return_type_condition_range(tokens: &[Token], colon: usize) -> Option<(usize, usize)> {
+    if tokens[colon].text != ":"
+        || previous_code(tokens, colon).is_none_or(|previous| tokens[previous].text != ")")
+        || is_ternary_colon(tokens, colon)
+    {
+        return None;
+    }
+    let close = previous_code(tokens, colon)?;
+    let arrow = arrow_after_parameters(tokens, close)?;
+    let end = previous_code(tokens, arrow)?;
+    (end > colon).then_some((colon + 1, end))
 }
 
 fn type_only_region(tokens: &[Token], index: usize) -> Option<usize> {
@@ -2101,6 +2131,7 @@ fn arrow_after_parameters(tokens: &[Token], close: usize) -> Option<usize> {
 
     let alternate = is_alternate_parenthesized(tokens, close);
     let type_start = next_code(tokens, index + 1)?;
+    let colon = index;
     let arrow = if tokens[type_start].text == "{" {
         let type_close = matching_delimiter(tokens, type_start, "{", "}")?;
         let arrow = next_code(tokens, type_close + 1)?;
@@ -2137,7 +2168,7 @@ fn arrow_after_parameters(tokens: &[Token], close: usize) -> Option<usize> {
     };
     let arrow = arrow?;
     if !alternate
-        && is_ternary_colon(tokens, index)
+        && is_ternary_colon(tokens, colon)
         && !has_following_ternary_colon(tokens, arrow)
     {
         return None;
