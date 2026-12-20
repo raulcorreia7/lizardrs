@@ -129,6 +129,7 @@ struct CognitiveCounter<'a> {
     bracket_depth: i64,
     object_brace_depth: i64,
     object_braces: Vec<bool>,
+    interpolation_depth: usize,
     logical: Vec<Option<String>>,
     previous: Option<String>,
     previous2: Option<String>,
@@ -176,6 +177,7 @@ impl<'a> CognitiveCounter<'a> {
             bracket_depth: 0,
             object_brace_depth: 0,
             object_braces: Vec::new(),
+            interpolation_depth: 0,
             logical: Vec::new(),
             previous: None,
             previous2: None,
@@ -295,6 +297,10 @@ impl<'a> CognitiveCounter<'a> {
                     self.clear_logical(self.logical_depth());
                 }
                 "]" | ":>" => self.close_bracket(),
+                "${" => {
+                    self.brace_depth += 1;
+                    self.interpolation_depth += 1;
+                }
                 "{" => {
                     if self.indented_language {
                         self.brace_depth += 1;
@@ -303,14 +309,33 @@ impl<'a> CognitiveCounter<'a> {
                     }
                 }
                 "}" => {
-                    if self.indented_language {
+                    let interpolation = self.interpolation_depth > 0;
+                    if interpolation {
+                        self.interpolation_depth -= 1;
                         self.brace_depth = (self.brace_depth - 1).max(0);
-                    } else {
-                        if self.object_braces.pop().unwrap_or(false) {
-                            self.object_brace_depth = (self.object_brace_depth - 1).max(0);
-                            self.retain_logical(self.logical_depth());
+                    }
+                    let has_ternary = self.frames.iter().any(|frame| {
+                        frame.kind == FrameKind::Ternary
+                    });
+                    let close_real_brace = !interpolation || !has_ternary;
+                    if close_real_brace {
+                        if self.indented_language {
+                            self.brace_depth = (self.brace_depth - 1).max(0);
+                        } else {
+                            if self.object_braces.pop().unwrap_or(false) {
+                                self.object_brace_depth = (self.object_brace_depth - 1).max(0);
+                                self.retain_logical(self.logical_depth());
+                            }
+                            self.close_brace();
                         }
-                        self.close_brace();
+                    } else {
+                        let in_header = self.frames.iter().rev().find(|frame| {
+                            frame.kind != FrameKind::Ternary
+                        }).is_some_and(|frame| frame.phase == Phase::Head);
+                        if !in_header {
+                            self.pop_ternaries(false);
+                            self.clear_logical(self.logical_depth());
+                        }
                     }
                 }
                 ";" => self.statement_end(),
@@ -512,11 +537,12 @@ impl<'a> CognitiveCounter<'a> {
     fn structural(&mut self, kind: FrameKind) {
         if self.brace_language || self.indented_language {
             let header_ternary = kind == FrameKind::Ternary
-                && self.paren_depth > 0
                 && self.frames.iter().rev().find(|frame| {
                     frame.kind != FrameKind::Ternary
                 }).is_some_and(|frame| {
-                    frame.phase == Phase::Head && self.paren_depth > frame.paren_depth
+                    frame.phase == Phase::Head
+                        && (self.paren_depth > frame.paren_depth
+                            || !self.profile.paren_heads())
                 });
             if header_ternary {
                 self.complexity += self.frames.len() as i64;
@@ -540,7 +566,25 @@ impl<'a> CognitiveCounter<'a> {
         if token.optional || token.ignored_condition || token.member_name {
             return false;
         }
-        let next = next_code(tokens, index + 1);
+        let next_index = next_code_index(tokens, index + 1);
+        let next = next_index.map(|index| &tokens[index]);
+        if self.profile.nullable_types() {
+            if let Some(next_index) = next_index {
+                let next = &tokens[next_index];
+                if is_word(&next.text) && next.line == token.line {
+                    let nullable_end = next_code_index(tokens, next_index + 1)
+                        .is_none_or(|after| {
+                            matches!(
+                                tokens[after].text.as_str(),
+                                "=" | ";" | "," | ")" | "{" | "}" | "in" | "=>" | ">" | ":"
+                            )
+                        });
+                    if nullable_end {
+                        return false;
+                    }
+                }
+            }
+        }
         if !token.space_before
             && next.is_some_and(|next| next.space_before)
             && self.previous.as_deref().is_some_and(is_type_name)
@@ -587,19 +631,20 @@ impl<'a> CognitiveCounter<'a> {
         if grouped_object {
             self.object_brace_depth += 1;
         }
-        let can_open = self.frames.last().is_some_and(|frame| {
-            frame.phase == Phase::Head
+        let can_open = self.frames.iter().rposition(|frame| {
+            frame.kind != FrameKind::Ternary
+                && frame.phase == Phase::Head
                 && frame.brace_depth == self.brace_depth
                 && frame.paren_depth == self.paren_depth
                 && frame.bracket_depth == self.bracket_depth
         });
-        if can_open {
+        if let Some(index) = can_open {
+            self.frames.truncate(index + 1);
             self.brace_depth += 1;
-            if let Some(frame) = self.frames.last_mut() {
-                frame.phase = Phase::Body;
-                frame.braced = true;
-                frame.brace_depth = self.brace_depth;
-            }
+            let frame = &mut self.frames[index];
+            frame.phase = Phase::Body;
+            frame.braced = true;
+            frame.brace_depth = self.brace_depth;
             return;
         }
         self.brace_depth += 1;
@@ -715,7 +760,10 @@ impl<'a> CognitiveCounter<'a> {
             let current_depth = self.paren_depth + self.bracket_depth;
             let pop = if closing_bracket {
                 frame_depth > current_depth
-            } else if self.c_family && frame.brace_depth != self.brace_depth {
+            } else if frame.brace_depth != self.brace_depth
+                && self.previous.as_deref() != Some("`")
+                && self.previous2.as_deref() != Some("`")
+            {
                 false
             } else {
                 frame_depth > current_depth
@@ -778,14 +826,18 @@ fn go_inserts_semicolon(previous: &str, previous2: Option<&str>) -> bool {
     }) || matches!(previous, "break" | "continue" | "fallthrough" | "return" | "++" | "--" | ")" | "]" | "}")
 }
 
-fn next_code(tokens: &[SourceToken], mut index: usize) -> Option<&SourceToken> {
+fn next_code_index(tokens: &[SourceToken], mut index: usize) -> Option<usize> {
     while index < tokens.len() {
         if !tokens[index].text.trim().is_empty() {
-            return Some(&tokens[index]);
+            return Some(index);
         }
         index += 1;
     }
     None
+}
+
+fn next_code(tokens: &[SourceToken], index: usize) -> Option<&SourceToken> {
+    next_code_index(tokens, index).map(|index| &tokens[index])
 }
 
 fn arrow_lambda(tokens: &[SourceToken], index: usize) -> bool {

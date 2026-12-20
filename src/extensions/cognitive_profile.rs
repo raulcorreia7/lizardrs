@@ -11,6 +11,7 @@ pub(crate) struct CognitiveProfile {
     ternary: bool,
     case_insensitive: bool,
     paren_heads: bool,
+    nullable_types: bool,
     go: bool,
 }
 
@@ -26,6 +27,7 @@ const DEFAULT_PROFILE: CognitiveProfile = CognitiveProfile {
     ternary: true,
     case_insensitive: false,
     paren_heads: true,
+    nullable_types: false,
     go: false,
 };
 
@@ -33,6 +35,11 @@ impl CognitiveProfile {
     pub(crate) fn for_languages(languages: &[String]) -> Self {
         let name = languages.first().map(String::as_str).unwrap_or("");
         match name {
+            "csharp" => Self {
+                loops: &["for", "while", "foreach"],
+                nullable_types: true,
+                ..DEFAULT_PROFILE
+            },
             "java" => Self {
                 loops: &["for", "while"],
                 ..DEFAULT_PROFILE
@@ -53,6 +60,7 @@ impl CognitiveProfile {
                 loops: &["for", "while"],
                 switches: &["when"],
                 gotos: &[],
+                nullable_types: true,
                 ..DEFAULT_PROFILE
             },
             "rust" => Self {
@@ -105,6 +113,7 @@ impl CognitiveProfile {
                 do_likes: &["repeat"],
                 gotos: &[],
                 paren_heads: false,
+                nullable_types: true,
                 ..DEFAULT_PROFILE
             },
             "go" => Self {
@@ -221,6 +230,10 @@ impl CognitiveProfile {
 
     pub(crate) fn paren_heads(&self) -> bool {
         self.paren_heads
+    }
+
+    pub(crate) fn nullable_types(&self) -> bool {
+        self.nullable_types
     }
 
     pub(crate) fn is_go(&self) -> bool {
