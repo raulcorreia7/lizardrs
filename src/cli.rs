@@ -26,8 +26,11 @@ struct Options {
     verbose: bool,
     ccn: i64,
     nd: i64,
+    nd_set: bool,
     ns: i64,
+    ns_set: bool,
     cogc: i64,
+    cogc_set: bool,
     input_file: Option<String>,
     output_file: Option<String>,
     length: i64,
@@ -56,8 +59,11 @@ impl Default for Options {
             verbose: false,
             ccn: 15,
             nd: 7,
+            nd_set: false,
             ns: 3,
+            ns_set: false,
             cogc: 15,
+            cogc_set: false,
             input_file: None,
             output_file: None,
             length: 1000,
@@ -91,7 +97,19 @@ pub fn main() -> i32 {
     }
 }
 
-fn run(arguments: Vec<String>) -> Result<i32, String> {
+pub fn validate_cli_args(arguments: Vec<String>) -> Result<(), String> {
+    let mut options = parse_args(arguments)?;
+    if options.help || options.version {
+        return Ok(());
+    }
+    let extensions = get_extensions(&options.extension_names)?;
+    let scheme = OutputScheme::for_extensions(&extensions);
+    validate_fields(&options, &scheme)?;
+    apply_default_thresholds(&mut options);
+    Ok(())
+}
+
+pub fn run(arguments: Vec<String>) -> Result<i32, String> {
     let mut options = parse_args(arguments)?;
     if options.help {
         print_help();
@@ -261,9 +279,18 @@ fn parse_args(arguments: Vec<String>) -> Result<Options, String> {
                 options.extension_names.push(extension);
             }
             "-C" | "--CCN" => options.ccn = parse_integer(&value(name)?, name)?,
-            "-N" | "--ND" => options.nd = parse_integer(&value(name)?, name)?,
-            "--NS" => options.ns = parse_integer(&value(name)?, name)?,
-            "--CogC" => options.cogc = parse_integer(&value(name)?, name)?,
+            "-N" | "--ND" => {
+                options.nd = parse_integer(&value(name)?, name)?;
+                options.nd_set = true;
+            }
+            "--NS" => {
+                options.ns = parse_integer(&value(name)?, name)?;
+                options.ns_set = true;
+            }
+            "--CogC" => {
+                options.cogc = parse_integer(&value(name)?, name)?;
+                options.cogc_set = true;
+            }
             "-L" | "--length" => options.length = parse_integer(&value(name)?, name)?,
             "-a" | "--arguments" => options.arguments = parse_integer(&value(name)?, name)?,
             "-i" | "--ignore_warnings" => {
@@ -295,7 +322,10 @@ fn parse_args(arguments: Vec<String>) -> Result<Options, String> {
                     let option = &argument[..2];
                     match option {
                         "-C" => options.ccn = parse_integer(value, option)?,
-                        "-N" => options.nd = parse_integer(value, option)?,
+                        "-N" => {
+                            options.nd = parse_integer(value, option)?;
+                            options.nd_set = true;
+                        }
                         "-L" => options.length = parse_integer(value, option)?,
                         "-a" => options.arguments = parse_integer(value, option)?,
                         "-i" => options.ignore_warnings = parse_integer(value, option)?,
@@ -325,6 +355,15 @@ fn parse_args(arguments: Vec<String>) -> Result<Options, String> {
             }
         }
         index += 1;
+    }
+    if options.nd_set && !has_extension(&options.extension_names, "nd") {
+        return Err("Error: unrecognized arguments: --ND".to_owned());
+    }
+    if options.ns_set && !has_extension(&options.extension_names, "ns") {
+        return Err("Error: unrecognized arguments: --NS".to_owned());
+    }
+    if options.cogc_set && !has_extension(&options.extension_names, "cognitive") {
+        return Err("Error: unrecognized arguments: --CogC".to_owned());
     }
     Ok(options)
 }

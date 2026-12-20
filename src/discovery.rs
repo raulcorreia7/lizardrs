@@ -255,9 +255,14 @@ impl Gitignore {
         let relative = relative.to_string_lossy().replace('\\', "/");
         let mut ignored = false;
         for pattern in &self.patterns {
-            let (negative, pattern) = pattern
+            let normalized = if pattern.contains('\\') {
+                pattern.replace('\\', "/")
+            } else {
+                pattern.clone()
+            };
+            let (negative, pattern) = normalized
                 .strip_prefix('!')
-                .map_or((false, pattern.as_str()), |pattern| (true, pattern));
+                .map_or((false, normalized.as_str()), |pattern| (true, pattern));
             let directory_only = pattern.ends_with('/');
             let pattern = pattern.trim_start_matches('/').trim_end_matches('/');
             if pattern.is_empty() {

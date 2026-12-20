@@ -41,6 +41,11 @@ name = "extensions"
 path = "tests/extensions.rs"
 harness = false
 
+[[test]]
+name = "cli_and_outputs"
+path = "tests/cli_and_outputs.rs"
+harness = false
+
 [[bin]]
 name = "original_suite"
 path = "src/bin/original_suite.rs"
