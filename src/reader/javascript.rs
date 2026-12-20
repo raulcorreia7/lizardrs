@@ -439,8 +439,12 @@ pub fn analyze(
                 );
             }
         }
+        let active_runtime_arrow = expression_arrow
+            .as_ref()
+            .is_some_and(|state| index == state.runtime_arrow);
         if token.text == "=>"
             && pending_arrow.is_none()
+            && !active_runtime_arrow
             && !type_annotation_indices.contains(&index)
         {
             pending_single =
