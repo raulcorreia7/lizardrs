@@ -364,5 +364,89 @@ pub fn analyze(
 }
 
 fn tokenize(source: &str) -> Vec<Token> {
-    tokenize_perl(source)
+    let cleaned = strip_perl_documentation(source);
+    tokenize_perl(&cleaned)
+}
+
+fn strip_perl_documentation(source: &str) -> String {
+    if !source.starts_with('=')
+        && !source.contains("\n=")
+        && !source.contains("__DATA__")
+        && !source.contains("__END__")
+    {
+        return source.to_owned();
+    }
+    let mut out = String::with_capacity(source.len());
+    let mut in_pod = false;
+    let mut ended = false;
+    for chunk in source.split_inclusive('\n') {
+        let has_nl = chunk.ends_with('\n');
+        let line = chunk.strip_suffix('\n').unwrap_or(chunk);
+        let line_no_cr = line.strip_suffix('\r').unwrap_or(line);
+        if ended {
+            if has_nl {
+                out.push('\n');
+            }
+            continue;
+        }
+        if in_pod {
+            if is_pod_cut(line_no_cr) {
+                in_pod = false;
+            }
+            if has_nl {
+                out.push('\n');
+            }
+            continue;
+        }
+        if is_pod_start(line_no_cr) {
+            in_pod = true;
+            if has_nl {
+                out.push('\n');
+            }
+            continue;
+        }
+        if is_data_or_end_marker(line_no_cr) {
+            ended = true;
+            if has_nl {
+                out.push('\n');
+            }
+            continue;
+        }
+        out.push_str(chunk);
+    }
+    out
+}
+
+fn is_pod_start(line: &str) -> bool {
+    let bytes = line.as_bytes();
+    bytes.len() >= 2 && bytes[0] == b'=' && bytes[1].is_ascii_alphabetic()
+}
+
+fn is_pod_cut(line: &str) -> bool {
+    if let Some(rest) = line.strip_prefix("=cut") {
+        rest.is_empty()
+            || !rest
+                .as_bytes()
+                .first()
+                .is_some_and(|b| b.is_ascii_alphanumeric() || *b == b'_')
+    } else {
+        false
+    }
+}
+
+fn is_data_or_end_marker(line: &str) -> bool {
+    let trimmed = line.trim_start_matches([' ', '\t']);
+    for marker in ["__DATA__", "__END__"] {
+        if let Some(rest) = trimmed.strip_prefix(marker) {
+            if rest.is_empty()
+                || !rest
+                    .as_bytes()
+                    .first()
+                    .is_some_and(|b| b.is_ascii_alphanumeric() || *b == b'_')
+            {
+                return true;
+            }
+        }
+    }
+    false
 }
