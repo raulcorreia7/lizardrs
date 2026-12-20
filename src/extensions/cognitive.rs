@@ -202,7 +202,7 @@ impl<'a> CognitiveCounter<'a> {
     fn run(mut self, tokens: &[SourceToken]) -> i64 {
         for index in 0..tokens.len() {
             let token = &tokens[index];
-            if token.formal_end {
+            if token.formal_end && !self.body_started {
                 self.frames.clear();
                 self.logical.clear();
                 continue;
@@ -979,7 +979,7 @@ fn route_function_tokens(file: &FileInformation) -> Vec<Vec<SourceToken>> {
                 index += 1;
             }
         }
-        for token_index in unmatched_closing_braces(&routed[inner]).into_iter().rev() {
+        for token_index in unmatched_closing_delimiters(&routed[inner]).into_iter().rev() {
             move_routed_token(&mut routed, inner, parent, token_index);
         }
         let attribute_ends: Vec<usize> = routed[inner]
@@ -991,9 +991,17 @@ fn route_function_tokens(file: &FileInformation) -> Vec<Vec<SourceToken>> {
         for token_index in attribute_ends {
             copy_routed_token(&mut routed, inner, parent, token_index);
         }
+        route_arrow_colons(&mut routed, inner, parent, &functions[inner]);
     }
+    let discard_arrows = file.language_names.iter().any(|name| {
+        matches!(
+            name.as_str(),
+            "javascript" | "js" | "jsx"
+        )
+    });
     for (index, function) in functions.iter().enumerate() {
-        strip_discarded_declarations(function, &mut routed[index]);
+        strip_discarded_declarations(function, functions, index, discard_arrows, &mut routed[index]);
+        strip_overload_signatures(&mut routed[index]);
     }
     routed
         .into_iter()
@@ -1001,7 +1009,169 @@ fn route_function_tokens(file: &FileInformation) -> Vec<Vec<SourceToken>> {
         .collect()
 }
 
-fn strip_discarded_declarations(function: &FunctionInfo, tokens: &mut Vec<RoutedToken>) {
+fn strip_overload_signatures(tokens: &mut Vec<RoutedToken>) {
+    if !tokens.iter().any(|(token, _)| token.text == "class") {
+        return;
+    }
+    let mut ranges = Vec::new();
+    for semicolon in 1..tokens.len() {
+        if tokens[semicolon].0.text != ";" || tokens[semicolon - 1].0.text != ")" {
+            continue;
+        }
+        let Some(open) = matching_paren_back(tokens, semicolon - 1) else {
+            continue;
+        };
+        let Some(start) = method_start_before_paren(tokens, open) else {
+            continue;
+        };
+        if !valid_declaration_prefix(tokens, start)
+            || !tokens[..start].iter().any(|(token, _)| token.text == "class")
+        {
+            continue;
+        }
+        ranges.push((start, semicolon + 1));
+    }
+    if ranges.is_empty() {
+        return;
+    }
+    let mut filtered = Vec::with_capacity(tokens.len());
+    for (index, token) in tokens.drain(..).enumerate() {
+        if !ranges.iter().any(|(start, end)| index >= *start && index < *end) {
+            filtered.push(token);
+        }
+    }
+    *tokens = filtered;
+}
+
+fn method_start_before_paren(tokens: &[RoutedToken], open: usize) -> Option<usize> {
+    if open == 0 {
+        return None;
+    }
+    let mut name_end = open - 1;
+    if tokens[name_end].0.text == ">" {
+        let mut angles = 0_usize;
+        let mut open_angle = None;
+        for index in (0..=name_end).rev() {
+            match tokens[index].0.text.as_str() {
+                ">" => angles += 1,
+                "<" => {
+                    angles = angles.saturating_sub(1);
+                    if angles == 0 {
+                        open_angle = Some(index);
+                        break;
+                    }
+                }
+                _ => {}
+            }
+        }
+        name_end = open_angle?.checked_sub(1)?;
+    }
+    let start = if tokens[name_end].0.text == "]" {
+        let mut brackets = 0_usize;
+        let mut start = None;
+        for index in (0..=name_end).rev() {
+            match tokens[index].0.text.as_str() {
+                "]" => brackets += 1,
+                "[" => {
+                    brackets = brackets.saturating_sub(1);
+                    if brackets == 0 {
+                        start = Some(index);
+                        break;
+                    }
+                }
+                _ => {}
+            }
+        }
+        start?
+    } else {
+        name_end
+    };
+    if !matches!(tokens[start].0.text.as_str(), "[" | "static" | "async" | "public" | "private" | "protected" | "readonly" | "get" | "set" | "override" | "abstract" | "declare")
+        && matches!(
+            tokens[start].0.text.as_str(),
+            "if" | "for" | "while" | "switch" | "catch" | "function" | "return" | "new" | "else" | "do" | "try" | "finally" | "with"
+        )
+    {
+        return None;
+    }
+    Some(start)
+}
+
+fn valid_declaration_prefix(tokens: &[RoutedToken], start: usize) -> bool {
+    start == 0 || matches!(
+        tokens[start - 1].0.text.as_str(),
+        "{" | "}" | ";" | "static" | "async" | "public" | "private" | "protected" | "readonly" | "get" | "set" | "override" | "abstract" | "declare"
+    )
+}
+
+fn matching_paren_back(tokens: &[RoutedToken], close: usize) -> Option<usize> {
+    let mut depth = 0_usize;
+    for index in (0..=close).rev() {
+        let token = &tokens[index].0;
+        if token.jsx_markup {
+            continue;
+        }
+        match token.text.as_str() {
+            ")" => depth += 1,
+            "(" => {
+                depth = depth.saturating_sub(1);
+                if depth == 0 {
+                    return Some(index);
+                }
+            }
+            _ => {}
+        }
+    }
+    None
+}
+
+fn route_arrow_colons(
+    routed: &mut [Vec<RoutedToken>],
+    inner: usize,
+    parent: usize,
+    child: &FunctionInfo,
+) {
+    let arrow_order = routed[parent]
+        .iter()
+        .enumerate()
+        .filter(|(_, (token, _))| {
+            token.text == "=>"
+                && token.line >= child.start_line
+                && token.line <= child.end_line
+        })
+        .filter(|(index, _)| {
+            routed[parent].get(index + 1).is_some_and(|(token, _)| token.text != "{")
+        })
+        .map(|(_, (_, order))| *order)
+        .max();
+    let Some(arrow_order) = arrow_order else {
+        return;
+    };
+    let mut ternary_depth = 0_usize;
+    let mut colons = Vec::new();
+    for (index, (token, order)) in routed[inner].iter().enumerate() {
+        if *order <= arrow_order || token.jsx_markup {
+            continue;
+        }
+        match token.text.as_str() {
+            "?" => ternary_depth += 1,
+            ":" if ternary_depth > 0 => ternary_depth -= 1,
+            ":" => colons.push(index),
+            _ => {}
+        }
+    }
+    for index in colons.into_iter().rev() {
+        move_routed_token(routed, inner, parent, index);
+    }
+}
+
+fn strip_discarded_declarations(
+    function: &FunctionInfo,
+    functions: &[FunctionInfo],
+    current: usize,
+    discard_arrows: bool,
+    tokens: &mut Vec<RoutedToken>,
+) {
     let mut filtered = Vec::with_capacity(tokens.len());
     let mut index = 0;
     let mut parentheses = Vec::new();
@@ -1037,10 +1207,50 @@ fn strip_discarded_declarations(function: &FunctionInfo, tokens: &mut Vec<Routed
                 continue;
             }
         }
+        if discard_arrows
+            && token.text == "=>"
+            && !functions.iter().enumerate().any(|(index, candidate)| {
+                index != current && token.line >= candidate.start_line && token.line <= candidate.end_line
+            })
+            && !parentheses.iter().any(|control| *control)
+        {
+            if let Some(end) = arrow_declaration_end(tokens, index) {
+                index = end;
+                continue;
+            }
+        }
         filtered.push(tokens[index].clone());
         index += 1;
     }
     *tokens = filtered;
+}
+
+fn arrow_declaration_end(tokens: &[RoutedToken], start: usize) -> Option<usize> {
+    if tokens.get(start + 1).is_some_and(|(token, _)| token.text == "{") {
+        return matching_brace(tokens, start + 1).map(|close| close + 1);
+    }
+    let mut parens = 0_usize;
+    let mut brackets = 0_usize;
+    let mut braces = 0_usize;
+    for index in start + 1..tokens.len() {
+        let token = &tokens[index].0;
+        if token.jsx_markup {
+            continue;
+        }
+        match token.text.as_str() {
+            "(" => parens += 1,
+            ")" if parens > 0 => parens -= 1,
+            "[" => brackets += 1,
+            "]" if brackets > 0 => brackets -= 1,
+            "{" => braces += 1,
+            "}" if braces > 0 => braces -= 1,
+            ")" | "]" | "}" | ";" | "," if parens == 0 && brackets == 0 && braces == 0 => {
+                return Some(index);
+            }
+            _ => {}
+        }
+    }
+    None
 }
 
 fn is_control_header_keyword(text: &str) -> bool {
@@ -1145,17 +1355,23 @@ fn is_opening_markup(token: &SourceToken) -> bool {
         && !token.text.trim_start().starts_with("</")
 }
 
-fn unmatched_closing_braces(tokens: &[RoutedToken]) -> Vec<usize> {
-    let mut openings = 0_usize;
+fn unmatched_closing_delimiters(tokens: &[RoutedToken]) -> Vec<usize> {
+    let mut parens = 0_usize;
+    let mut brackets = 0_usize;
+    let mut braces = 0_usize;
     let mut unmatched = Vec::new();
     for (index, (token, _)) in tokens.iter().enumerate() {
         if token.jsx_markup {
             continue;
         }
         match token.text.as_str() {
-            "{" | "${" => openings += 1,
-            "}" if openings > 0 => openings -= 1,
-            "}" => unmatched.push(index),
+            "(" => parens += 1,
+            "[" => brackets += 1,
+            "{" | "${" => braces += 1,
+            ")" if parens > 0 => parens -= 1,
+            "]" if brackets > 0 => brackets -= 1,
+            "}" if braces > 0 => braces -= 1,
+            ")" | "]" | "}" => unmatched.push(index),
             _ => {}
         }
     }
