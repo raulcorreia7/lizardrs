@@ -30,14 +30,27 @@ fn nested_structures(tokens: &[SourceToken], languages: &[String]) -> i64 {
     }
     let mut piles = vec![0_i64];
     let mut maximum = 0_i64;
+    let mut block_ending = false;
+    let reset_after_block = languages.iter().any(|name| name == "groovy");
     for token in tokens {
         let text = token.text.as_str();
+        if block_ending {
+            if matches!(text, "else" | "elif" | "catch" | "finally") && !token.member_name {
+                if let Some(current) = piles.last_mut() {
+                    *current -= 1;
+                }
+            } else if let Some(current) = piles.last_mut() {
+                *current = 0;
+            }
+            block_ending = false;
+        }
         match text {
             "{" => piles.push(0),
             "}" => {
                 if piles.len() > 1 {
                     piles.pop();
                 }
+                block_ending = reset_after_block;
             }
             ";" => {
                 if let Some(current) = piles.last_mut() {

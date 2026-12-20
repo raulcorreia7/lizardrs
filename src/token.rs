@@ -19,6 +19,7 @@ pub struct Token {
     pub member_name: bool,
     pub optional: bool,
     pub ignored_condition: bool,
+    pub in_string: bool,
     pub space_before: bool,
     pub interpolation_tokens: Vec<Token>,
     pub interpolation_delimiter: bool,
@@ -32,6 +33,7 @@ impl Token {
             member_name: false,
             optional: false,
             ignored_condition: false,
+            in_string: false,
             space_before: false,
             interpolation_tokens: Vec::new(),
             interpolation_delimiter: false,
@@ -45,6 +47,7 @@ impl Token {
             member_name: false,
             optional: false,
             ignored_condition: false,
+            in_string: false,
             space_before: false,
             interpolation_tokens: Vec::new(),
             interpolation_delimiter: false,
@@ -58,6 +61,7 @@ impl Token {
             member_name: true,
             optional: false,
             ignored_condition: false,
+            in_string: false,
             space_before: false,
             interpolation_tokens: Vec::new(),
             interpolation_delimiter: false,
@@ -71,6 +75,11 @@ impl Token {
 
     pub fn with_ignored_condition(mut self) -> Self {
         self.ignored_condition = true;
+        self
+    }
+
+    pub fn with_in_string(mut self) -> Self {
+        self.in_string = true;
         self
     }
 

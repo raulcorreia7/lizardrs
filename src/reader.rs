@@ -71,6 +71,12 @@ pub static READERS: &[&ReaderSpec] = &[
 ];
 
 pub fn reader_for_filename(filename: &str) -> Option<&'static ReaderSpec> {
+    if std::path::Path::new(filename)
+        .file_name()
+        .is_some_and(|name| name == "Jenkinsfile")
+    {
+        return Some(&groovy::SPEC);
+    }
     READERS.iter().copied().find(|reader| reader.matches(filename))
 }
 
