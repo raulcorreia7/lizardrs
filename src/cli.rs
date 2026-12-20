@@ -1,9 +1,12 @@
+use crate::cache::AnalysisCache;
+use crate::config::{ProjectConfig, ThresholdPreset};
 use crate::discovery::read_source;
 use crate::extensions::get_extensions;
-use crate::output::{html, structured, text, OutputScheme, RenderedReport, ReportOptions};
+use crate::git_diff::collect_git_diff;
+use crate::output::{html, modern, structured, text, OutputScheme, RenderedReport, ReportOptions};
 use std::collections::BTreeMap;
 use std::fs;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::time::{SystemTime, UNIX_EPOCH};
 
 pub const VERSION: &str = "1.26.2";
@@ -17,6 +20,8 @@ enum Printer {
     Csv,
     Html,
     Checkstyle,
+    Json,
+    Sarif,
 }
 
 #[derive(Debug)]
@@ -47,6 +52,11 @@ struct Options {
     thresholds: BTreeMap<String, i64>,
     whitelist: String,
     extension_names: Vec<String>,
+    preset: ThresholdPreset,
+    config_file: Option<String>,
+    git_diff: Option<String>,
+    diff_lines_only: bool,
+    cache_dir: Option<String>,
     help: bool,
     version: bool,
 }
@@ -80,6 +90,11 @@ impl Default for Options {
             thresholds: BTreeMap::new(),
             whitelist: "whitelizard.txt".to_owned(),
             extension_names: Vec::new(),
+            preset: ThresholdPreset::Lizard,
+            config_file: None,
+            git_diff: None,
+            diff_lines_only: false,
+            cache_dir: None,
             help: false,
             version: false,
         }
@@ -128,12 +143,72 @@ pub fn run(arguments: Vec<String>) -> Result<i32, String> {
         options.paths = source.lines().map(str::to_owned).collect();
     }
 
+    let mut project_config = if let Some(cfg_path) = &options.config_file {
+        ProjectConfig::load_toml_file(Path::new(cfg_path))?
+    } else {
+        ProjectConfig::with_preset(options.preset)
+    };
+    if options.preset == ThresholdPreset::Recommended && options.config_file.is_some() {
+        project_config.preset = ThresholdPreset::Recommended;
+    }
+    if !project_config.exclude_patterns.is_empty() {
+        options.exclude.extend(project_config.exclude_patterns.clone());
+    }
+
+    let git_diff_selection = if let Some(base_ref) = &options.git_diff {
+        let repo_root = options
+            .paths
+            .first()
+            .map(PathBuf::from)
+            .filter(|p| p.is_dir())
+            .unwrap_or_else(|| PathBuf::from("."));
+        let ref_arg = if base_ref.is_empty() {
+            None
+        } else {
+            Some(base_ref.as_str())
+        };
+        let diff = collect_git_diff(&repo_root, ref_arg)?;
+        options.paths = diff.file_paths();
+        Some(diff)
+    } else {
+        None
+    };
+
     let extensions = get_extensions(&options.extension_names)?;
     let scheme = OutputScheme::for_extensions(&extensions);
     validate_fields(&options, &scheme)?;
+    let explicit_cli_thresholds = options.thresholds.clone();
     apply_default_thresholds(&mut options);
     infer_output_printer(&mut options);
-    let (files, text_rows) = if options.printer == Printer::Text {
+
+    let (mut files, text_rows) = if options.paths.is_empty() && git_diff_selection.is_some() {
+        (Vec::new(), None)
+    } else if options.cache_dir.is_some() || !project_config.custom_languages.is_empty() {
+        let cache = match &options.cache_dir {
+            Some(dir) => Some(AnalysisCache::open(dir, &options.extension_names)?),
+            None => None,
+        };
+        let mut engine_builder = crate::engine::EngineBuilder::new()
+            .config(project_config.clone())
+            .threads(options.working_threads)
+            .use_gitignore(options.use_gitignore);
+        for lang in &options.languages {
+            engine_builder = engine_builder.language(lang.clone());
+        }
+        for ex in &options.exclude {
+            engine_builder = engine_builder.exclude(ex.clone());
+        }
+        for ext in &options.extension_names {
+            engine_builder = engine_builder.extension_name(ext.clone());
+        }
+        if let Some(dir) = &options.cache_dir {
+            let _ = cache;
+            engine_builder = engine_builder.cache_dir(dir);
+        }
+        let engine = engine_builder.build()?;
+        let analyzed = engine.analyze_paths(&options.paths);
+        (analyzed, None)
+    } else if options.printer == Printer::Text {
         let (files, rows) = crate::analyzer::analyze_paths_with_extensions_text_threads(
             &options.paths,
             &options.exclude,
@@ -156,6 +231,11 @@ pub fn run(arguments: Vec<String>) -> Result<i32, String> {
             None,
         )
     };
+    if options.diff_lines_only {
+        if let Some(diff) = &git_diff_selection {
+            diff.filter_functions(&mut files);
+        }
+    }
     let report_options = ReportOptions {
         verbose: options.verbose,
         compact: options.compact,
@@ -187,6 +267,20 @@ pub fn run(arguments: Vec<String>) -> Result<i32, String> {
             text::count_warnings(&files, &report_options),
         ),
         Printer::Checkstyle => RenderedReport::new(structured::checkstyle(&files), 0),
+        Printer::Json => {
+            let warn_count = count_config_warnings(&files, &project_config, &explicit_cli_thresholds);
+            RenderedReport::new(
+                modern::json_report(&files, &project_config, &explicit_cli_thresholds),
+                warn_count,
+            )
+        }
+        Printer::Sarif => {
+            let warn_count = count_config_warnings(&files, &project_config, &explicit_cli_thresholds);
+            RenderedReport::new(
+                modern::sarif_report(&files, &project_config, &explicit_cli_thresholds),
+                warn_count,
+            )
+        }
         }
     };
 
@@ -272,6 +366,49 @@ fn parse_args(arguments: Vec<String>) -> Result<Options, String> {
                 options.printer = Printer::Checkstyle;
                 options.explicit_printer = true;
             }
+            "--json" => {
+                options.printer = Printer::Json;
+                options.explicit_printer = true;
+            }
+            "--sarif" => {
+                options.printer = Printer::Sarif;
+                options.explicit_printer = true;
+            }
+            "--preset" => {
+                let raw = value(name)?;
+                options.preset = match raw.as_str() {
+                    "lizard" => ThresholdPreset::Lizard,
+                    "recommended" => ThresholdPreset::Recommended,
+                    _ => {
+                        return Err(format!(
+                            "Error: unknown preset '{raw}' (expected 'lizard' or 'recommended')"
+                        ));
+                    }
+                };
+            }
+            "--config" => options.config_file = Some(value(name)?),
+            "--diff" => {
+                if let Some(attached_ref) = attached {
+                    options.git_diff = Some(attached_ref.to_owned());
+                } else {
+                    let next_is_ref = index + 1 < arguments.len()
+                        && !arguments[index + 1].starts_with('-')
+                        && !Path::new(&arguments[index + 1]).exists();
+                    if next_is_ref {
+                        index += 1;
+                        options.git_diff = Some(arguments[index].clone());
+                    } else {
+                        options.git_diff = Some(String::new());
+                    }
+                }
+            }
+            "--diff-lines" => {
+                options.diff_lines_only = true;
+                if options.git_diff.is_none() {
+                    options.git_diff = Some(String::new());
+                }
+            }
+            "--cache" => options.cache_dir = Some(value(name)?),
             "--no-gitignore" => options.use_gitignore = false,
             "-m" | "--modified" => options.extension_names.push("modified".to_owned()),
             "-E" | "--extension" => {
@@ -460,6 +597,10 @@ fn infer_output_printer(options: &mut Options) {
         Some(Printer::Xml)
     } else if lower.ends_with(".csv") {
         Some(Printer::Csv)
+    } else if lower.ends_with(".sarif") || lower.ends_with(".sarif.json") {
+        Some(Printer::Sarif)
+    } else if lower.ends_with(".json") {
+        Some(Printer::Json)
     } else {
         None
     };
@@ -511,9 +652,28 @@ fn civil_from_days(days: i64) -> (i64, i64, i64) {
     (year, month, day)
 }
 
+fn count_config_warnings(
+    files: &[crate::model::FileInformation],
+    config: &ProjectConfig,
+    cli_thresholds: &BTreeMap<String, i64>,
+) -> usize {
+    let mut count = 0;
+    for file in files {
+        for func in &file.function_list {
+            if !config
+                .violated_thresholds(func, &file.language_names, cli_thresholds)
+                .is_empty()
+            {
+                count += 1;
+            }
+        }
+    }
+    count
+}
+
 fn print_help() {
     println!("usage: lizard [options] [PATH or FILE] [PATH] ...\n");
     println!("lizard is an extensible Cyclomatic Complexity Analyzer for many programming");
     println!("languages including C/C++ (doesn't require all the header files).\n");
-    println!("options:\n  -h, --help            show this help message and exit\n  --version             show program's version number and exit\n  -l, --languages       list of programming languages\n  -V, --verbose         output long function names\n  -C, --CCN             cyclomatic complexity threshold (default: 15)\n  -N, --ND              nesting depth threshold (default: 7)\n  --NS                  nested structures threshold (default: 3)\n  --CogC                cognitive complexity threshold (default: 15)\n  -o, --output_file     output file\n  -w, --warnings_only   show warnings only\n  -X, --xml             XML output\n  --csv                 CSV output\n  -H, --html            HTML output\n  --checkstyle          Checkstyle XML output");
+    println!("options:\n  -h, --help            show this help message and exit\n  --version             show program's version number and exit\n  -l, --languages       list of programming languages\n  -V, --verbose         output long function names\n  -C, --CCN             cyclomatic complexity threshold (default: 15)\n  -N, --ND              nesting depth threshold (default: 7)\n  --NS                  nested structures threshold (default: 3)\n  --CogC                cognitive complexity threshold (default: 15)\n  -o, --output_file     output file\n  -w, --warnings_only   show warnings only\n  -X, --xml             XML output\n  --csv                 CSV output\n  -H, --html            HTML output\n  --checkstyle          Checkstyle XML output\n  --json                structured JSON output\n  --sarif               SARIF v2.1.0 output\n  --preset NAME         threshold preset: lizard (1:1 default) or recommended\n  --config FILE         per-language TOML config & custom language rules\n  --diff [REF]          analyze only git-modified files\n  --diff-lines          filter functions to those touching git diff hunks\n  --cache DIR           content-addressed persistent analysis cache");
 }

@@ -5,6 +5,7 @@ use std::collections::BTreeMap;
 use std::fmt::Write as _;
 
 pub mod html;
+pub mod modern;
 pub mod structured;
 pub mod text;
 

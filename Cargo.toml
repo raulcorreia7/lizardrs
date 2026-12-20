@@ -46,6 +46,11 @@ name = "cli_and_outputs"
 path = "tests/cli_and_outputs.rs"
 harness = false
 
+[[test]]
+name = "modern_features"
+path = "tests/modern_features.rs"
+harness = false
+
 [[bin]]
 name = "original_suite"
 path = "src/bin/original_suite.rs"

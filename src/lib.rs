@@ -1,14 +1,20 @@
 pub mod analysis;
 pub mod analyzer;
 pub mod benchmark;
+pub mod cache;
 pub mod cli;
+pub mod config;
 pub mod discovery;
+pub mod engine;
 pub mod executor;
 pub mod extension;
 pub mod extensions;
+pub mod git_diff;
 pub mod model;
 pub mod output;
 pub mod reader;
 pub mod token;
 mod template;
 mod tsx;
+
+pub const VERSION: &str = cli::VERSION;
