@@ -79,6 +79,7 @@ pub fn fallback_reader() -> &'static ReaderSpec {
 }
 
 pub(crate) mod brace;
+mod clike_rvalue;
 pub(crate) mod let_item;
 pub(crate) mod markup;
 pub mod clike;

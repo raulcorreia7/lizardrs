@@ -1,3 +1,4 @@
+use super::clike_rvalue;
 use super::common::{
     code_token_count, is_code, matching_delimiter, next_code, previous_code,
 };
@@ -88,13 +89,10 @@ pub fn analyze_with_profile(
 }
 
 fn preprocess_c_like(
-    mut tokens: Vec<Token>,
+    tokens: Vec<Token>,
     context: &mut AnalysisContext,
     profile: ClikeProfile,
 ) -> Vec<Token> {
-    if profile.rvalue_references {
-        mark_rvalue_references(&mut tokens);
-    }
     let mut result = Vec::new();
     let mut tilde = false;
     for token in tokens {
@@ -117,56 +115,6 @@ fn preprocess_c_like(
         }
     }
     result
-}
-
-fn mark_rvalue_references(tokens: &mut [Token]) {
-    for index in 0..tokens.len() {
-        if tokens[index].text != "&&" {
-            continue;
-        }
-        let previous = (0..index).rev().find(|previous| {
-            tokens[*previous].is_code() && !tokens[*previous].text.trim().is_empty()
-        });
-        let next = (index + 1..tokens.len()).find(|next| {
-            tokens[*next].is_code() && !tokens[*next].text.trim().is_empty()
-        });
-        let ref_qualifier = next.is_some_and(|next| tokens[next].text == "{")
-            && previous.is_some_and(|previous| {
-                tokens[previous].text == ")"
-                    || (tokens[previous].text == "const"
-                        && (0..previous).rev().find(|before| {
-                            tokens[*before].is_code()
-                                && !tokens[*before].text.trim().is_empty()
-                        }).is_some_and(|before| tokens[before].text == ")"))
-            });
-        if ref_qualifier {
-            tokens[index].ignored_condition = true;
-            continue;
-        }
-        if next.is_some_and(|next| tokens[next].text == ">")
-            && previous.is_some_and(|previous| {
-                tokens[previous].text.chars().next().is_some_and(|character| {
-                    character.is_alphabetic() || matches!(character, '_' | '$')
-                }) || matches!(tokens[previous].text.as_str(), ">" | ")" | "]")
-            })
-        {
-            tokens[index].ignored_condition = true;
-            continue;
-        }
-        if tokens[index].space_before {
-            continue;
-        }
-        if previous.is_some_and(|previous| {
-            tokens[previous]
-                .text
-                .chars()
-                .next()
-                .is_some_and(|character| character.is_alphabetic() || character == '_')
-        }) && next.is_some_and(|next| tokens[next].space_before)
-        {
-            tokens[index].ignored_condition = true;
-        }
-    }
 }
 
 fn preprocess_macro(token: &Token, context: &mut AnalysisContext, result: &mut Vec<Token>) {
@@ -215,6 +163,14 @@ fn analyze_impl(
     let mut namespace_name = String::new();
     let mut namespace_attribute_depth = 0_usize;
     let mut index = 0;
+    let mut reference_classifier = profile.rvalue_references.then(|| {
+        let recognize_references =
+            !context.fileinfo.filename.to_ascii_lowercase().ends_with(".c");
+        clike_rvalue::ReferenceClassifier::new(
+            recognize_references,
+            context.conditions.contains("&&"),
+        )
+    });
 
     while index < tokens.len() {
         let token = tokens[index].clone();
@@ -266,7 +222,8 @@ fn analyze_impl(
             }
         }
 
-        if let Some(processed) = context.process_token(token) {
+        let processed = context.process_token(token);
+        if let Some(processed) = processed.as_ref() {
             match processed.text.as_str() {
                 "{" => {
                     if let Some(declaration) = pending.take() {
@@ -317,6 +274,14 @@ fn analyze_impl(
                     }
                 }
                 _ => {}
+            }
+        }
+        if let (Some(classifier), Some(processed)) =
+            (reference_classifier.as_mut(), processed.as_ref())
+        {
+            let adjustment = classifier.process(processed);
+            if adjustment != 0 {
+                context.add_condition(adjustment);
             }
         }
         index += 1;
