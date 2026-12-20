@@ -1,5 +1,5 @@
 use super::common::{
-    code_token_count, is_code, matching_delimiter, next_code, parameter_tokens, previous_code,
+    code_token_count, is_code, matching_delimiter, next_code, previous_code,
 };
 use crate::analysis::AnalysisContext;
 use crate::reader::ReaderSpec;
@@ -15,10 +15,15 @@ pub static SPEC: ReaderSpec = ReaderSpec {
 
 struct PendingDeclaration {
     name: String,
-    parameters: Vec<String>,
+    parameters: Vec<ParameterPart>,
     start_line: i64,
     start_index: usize,
     suffix: String,
+}
+
+struct ParameterPart {
+    text: String,
+    nested: bool,
 }
 
 pub fn analyze(
@@ -217,7 +222,11 @@ fn analyze_impl(
                         context.current_line = actual_line;
                         context.add_to_long_name("(");
                         for parameter in declaration.parameters {
-                            context.parameter(&parameter, None);
+                            if parameter.nested {
+                                context.add_to_long_name(&parameter.text);
+                            } else {
+                                context.parameter(&parameter.text, None);
+                            }
                         }
                         context.add_to_long_name(")");
                         if !declaration.suffix.is_empty() {
@@ -415,13 +424,28 @@ fn ref_qualifier_suffix(tokens: &[Token], close: usize) -> String {
     suffix
 }
 
-fn c_like_parameter_tokens(tokens: &[Token]) -> Vec<String> {
-    let parameters = parameter_tokens(tokens);
-    if parameters.len() == 1 && parameters[0] == "void" {
-        Vec::new()
-    } else {
-        parameters
+fn c_like_parameter_tokens(tokens: &[Token]) -> Vec<ParameterPart> {
+    let mut parameters = Vec::new();
+    let mut brackets = vec!['('];
+    for token in tokens.iter().filter(|token| is_code(token)) {
+        let text = token.text.as_str();
+        let opening = matches!(text, "(" | "<" | "<:");
+        let closing = matches!(text, ")" | ">" | ":>");
+        let nested = brackets.len() > 1 || opening || closing;
+        if opening {
+            brackets.push(text.chars().next().expect("nonempty delimiter"));
+        } else if closing && brackets.len() > 1 {
+            brackets.pop();
+        }
+        if !nested && text == "void" {
+            continue;
+        }
+        parameters.push(ParameterPart {
+            text: text.to_owned(),
+            nested,
+        });
     }
+    parameters
 }
 
 fn is_valid_function_name(name: &str) -> bool {
