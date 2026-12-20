@@ -322,7 +322,9 @@ pub fn analyze(
             return_type_conditions = None;
         }
         if return_type_conditions.is_none() {
-            if let Some(range) = return_type_condition_range(&tokens, index) {
+            if let Some(range) = return_type_condition_range(&tokens, index)
+                .or_else(|| declaration_return_type_condition_range(&tokens, index))
+            {
                 type_annotation_indices.extend(range.0..=range.1);
                 return_type_conditions = Some(range);
             }
@@ -1496,6 +1498,22 @@ fn keyword_method_name_indices(tokens: &[Token]) -> BTreeSet<usize> {
     indices
 }
 
+fn declaration_return_type_condition_range(tokens: &[Token], colon: usize) -> Option<(usize, usize)> {
+    if tokens[colon].text != ":"
+        || previous_code(tokens, colon).is_none_or(|previous| tokens[previous].text != ")")
+        || is_ternary_colon(tokens, colon)
+    {
+        return None;
+    }
+    let close = previous_code(tokens, colon)?;
+    let body = javascript_function_body_open(tokens, close)?;
+    if !(colon + 1..body).any(|index| is_code(&tokens[index]) && tokens[index].text == "?") {
+        return None;
+    }
+    let end = previous_code(tokens, body)?;
+    (end > colon).then_some((colon + 1, end))
+}
+
 fn return_type_condition_range(tokens: &[Token], colon: usize) -> Option<(usize, usize)> {
     if tokens[colon].text != ":"
         || previous_code(tokens, colon).is_none_or(|previous| tokens[previous].text != ")")
@@ -2155,7 +2173,7 @@ fn is_return_type_literal(tokens: &[Token], open: usize) -> bool {
         return false;
     };
     match tokens[previous].text.as_str() {
-        ":" => true,
+        ":" | "?" => true,
         "is" => previous_code(tokens, previous).is_some_and(|before| {
             is_identifier(&tokens[before].text)
                 && !matches!(tokens[before].text.as_str(), "is" | "typeof")
