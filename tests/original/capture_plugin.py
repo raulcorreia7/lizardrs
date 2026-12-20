@@ -1,16 +1,25 @@
 """Capture original analyzer calls without changing their results."""
 
 from collections.abc import Iterator
+import io
 import json
 import os
 import struct
+import sys
 
+import lizard_core.file_analyzer as _file_analyzer
 from lizard_core.file_analyzer import FileAnalyzer
+from lizard import get_extensions
 
 
 _CURRENT_TEST = ["<unknown>"]
 _CASES = {}
 _ORIGINAL = FileAnalyzer.analyze_source_code
+_DEFAULT_CORE_COUNT = sum(
+    1
+    for p in get_extensions([])
+    if (getattr(p, "__module__", None) or getattr(p.__class__, "__module__", "")).startswith("lizard_core.")
+)
 _FUNCTION_DEFAULT_METRICS = {"max_nesting_depth", "fan_in", "fan_out", "general_fan_out"}
 _FUNCTION_EXTENSION_METRICS = {
     "cognitive": {"cognitive_complexity"},
@@ -113,11 +122,24 @@ def _processor_name(processor):
 
 def _extension_names(processors):
     names = []
+    core_count = 0
     for processor in processors:
         name = _processor_name(processor)
-        if name is not None:
+        if name is None:
+            core_count += 1
+        else:
             names.append(name)
+    if core_count != _DEFAULT_CORE_COUNT:
+        names.append(f"custom:core_processors:{core_count}")
     return names
+
+
+def _has_custom_reader(filename):
+    reader_cls = _file_analyzer.get_reader_for(filename)
+    if reader_cls is None:
+        return False
+    module = getattr(reader_cls, "__module__", "")
+    return not module.startswith("lizard_languages.")
 
 
 def _wrapped(self, filename, code):
@@ -126,6 +148,35 @@ def _wrapped(self, filename, code):
         processors = list(processors)
         self.processors = processors
     names = _extension_names(processors)
+    if _has_custom_reader(filename):
+        names = list(names) + ["custom:reader"]
+    saved_stderr = sys.stderr
+    captured_err = io.StringIO()
+    sys.stderr = captured_err
+    try:
+        result = _ORIGINAL(self, filename, code)
+    except Exception as error:
+        sys.stderr = saved_stderr
+        err_text = captured_err.getvalue()
+        if err_text:
+            saved_stderr.write(err_text)
+        key = (filename, code, tuple(names))
+        record = _CASES.setdefault(key, {
+            "filename": filename,
+            "source": code,
+            "extensions": names,
+            "tests": set(),
+        })
+        record["tests"].add(_CURRENT_TEST[0])
+        record["error"] = type(error).__name__ + ": " + str(error)
+        raise
+    finally:
+        sys.stderr = saved_stderr
+    err_text = captured_err.getvalue()
+    if err_text:
+        saved_stderr.write(err_text)
+        if "RecursionError" in err_text:
+            names = list(names) + ["custom:recursion_error"]
     key = (filename, code, tuple(names))
     record = _CASES.setdefault(key, {
         "filename": filename,
@@ -134,11 +185,6 @@ def _wrapped(self, filename, code):
         "tests": set(),
     })
     record["tests"].add(_CURRENT_TEST[0])
-    try:
-        result = _ORIGINAL(self, filename, code)
-    except Exception as error:
-        record["error"] = type(error).__name__ + ": " + str(error)
-        raise
     function_metrics = set(_FUNCTION_DEFAULT_METRICS)
     file_metrics = set()
     for name in names:

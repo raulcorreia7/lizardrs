@@ -1550,9 +1550,11 @@ impl TsMachine {
         ctx.add_condition(expression.cyclomatic_complexity - 1 - defaults);
         ctx.current_function.token_count += expression.token_count - 1;
         ctx.current_function.nloc += expression.nloc - 1;
-        if ctx.record_tokens && was_optimistic {
-            // Preserve tokens of the abandoned optimistic expression in the enclosing function,
-            // while excluding bodyless TS overload signatures (`!was_optimistic`).
+        if ctx.record_tokens
+            && (was_optimistic || self.frames[idx].in_prop_value || !self.class_field_annotations)
+        {
+            // Preserve tokens of abandoned expressions/calls in the enclosing function,
+            // while excluding bodyless TypeScript overload signatures.
             ctx.current_function.tokens.append(&mut expression.tokens);
         }
         if self.frames[idx].expression_body {

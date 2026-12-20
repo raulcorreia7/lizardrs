@@ -1188,15 +1188,6 @@ fn strip_discarded_declarations(
                 _ => {}
             }
         }
-        if token.text == "static"
-            && !token.member_name
-            && tokens.get(index + 1).is_some_and(|(next, _)| next.text == "{")
-        {
-            if let Some(close) = matching_brace(tokens, index + 1) {
-                index = close + 1;
-                continue;
-            }
-        }
         if token.text == "function"
             && !token.member_name
             && token.line > function.start_line

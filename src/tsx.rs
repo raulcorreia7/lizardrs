@@ -108,6 +108,27 @@ impl JsxParser {
                     index = self.index;
                     continue;
                 }
+                // Match Python `XMLTagWithAttrTokenizer.process_token`: when `<` in expression
+                // position is followed by whitespace containing newlines before an aborted tag
+                // name, those newlines are yielded before the aborted `<`.
+                let mut scan = index + 1;
+                let mut newlines = 0_i64;
+                while scan < end
+                    && (self.tokens[scan].is_whitespace() || self.tokens[scan].is_newline())
+                {
+                    newlines += self.tokens[scan].newline_count();
+                    scan += 1;
+                }
+                if newlines > 0 {
+                    for _ in 0..newlines {
+                        self.output.push(Token::newline());
+                    }
+                    self.output.push(self.tokens[index].clone());
+                    previous = Some("<".to_owned());
+                    index = scan;
+                    self.index = index;
+                    continue;
+                }
             }
             let token = self.tokens[index].clone();
             self.output.push(token.clone());
