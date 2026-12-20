@@ -1,128 +1,117 @@
-use super::common::is_code;
 use crate::analysis::AnalysisContext;
-use crate::token::{tokenize_c_like, Token};
 
-pub(crate) fn analyze(
-    tokens: Vec<Token>,
-    context: &mut AnalysisContext,
-    unit_is_parameter: bool,
-) -> Result<(), String> {
-    let mut awaiting_name = false;
-    let mut in_parameters = false;
-    let mut has_parameters = false;
-    let mut at_line_start = true;
-    let mut indentation = 0usize;
-    let mut line_indentation = 0usize;
-    let mut bracket_depth = 0usize;
-    let mut previous_line = 1i64;
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum ArmPhase {
+    Subject,
+    Pattern,
+    Body,
+}
 
-    for index in 0..tokens.len() {
-        let token = tokens[index].clone();
-        if token.is_newline() {
-            let _ = context.process_token(token);
-            at_line_start = true;
-            indentation = 0;
-            continue;
+#[derive(Clone, Copy)]
+struct ArmScope {
+    depth: usize,
+    phase: ArmPhase,
+    counts_arm: bool,
+}
+
+impl ArmScope {
+    fn arm_token(&mut self, token: &str) -> bool {
+        if self.phase == ArmPhase::Subject {
+            return false;
         }
-        if at_line_start && token.is_whitespace() {
-            indentation += whitespace_width(&token.text);
-            let _ = context.process_token(token);
-            continue;
+        if token == "|" {
+            self.phase = ArmPhase::Pattern;
+            return false;
         }
-
-        if at_line_start {
-            line_indentation = indentation;
-            at_line_start = false;
+        if self.phase != ArmPhase::Pattern {
+            return false;
         }
-        let heading = is_code(&token)
-            && token.text == "let"
-            && line_indentation == 0
-            && bracket_depth == 0;
-        let heading_new_line = heading && context.newline;
-        let previous_token_line = previous_line;
+        let counts = self.counts_arm;
+        self.counts_arm = true;
+        self.phase = ArmPhase::Body;
+        counts
+    }
+}
 
-        if heading {
-            let _ = context.process_token(token.clone());
-            start_item(context, heading_new_line, previous_token_line);
-            awaiting_name = true;
-            in_parameters = false;
-            has_parameters = false;
-            previous_line = context.current_line;
-            continue;
-        }
+/// Shared `match` / `try` / `function` arm counter for ML-family readers (OCaml, F#).
+#[derive(Default)]
+pub(crate) struct ArmTracker {
+    scopes: Vec<ArmScope>,
+}
 
-        let processed = context.process_token(token.clone());
-        previous_line = context.current_line;
-        if processed.is_none() {
-            continue;
-        }
+impl ArmTracker {
+    pub(crate) fn new() -> Self {
+        Self { scopes: Vec::new() }
+    }
 
-        if awaiting_name && is_code(&token) && !token.text.trim().is_empty() {
-            context.current_function.name = token.text.clone();
-            context.current_function.long_name = token.text.clone();
-            awaiting_name = false;
-            in_parameters = true;
-        } else if in_parameters {
-            if token.text == "=" {
-                in_parameters = false;
-            } else if token.text == "()" {
-                if unit_is_parameter {
-                    context.parameter("()", None);
-                } else {
-                    context.add_to_long_name(" ()");
+    pub(crate) fn adds_decision(&mut self, token: &str, depth: usize) -> bool {
+        match token {
+            "match" | "try" => {
+                self.scopes.push(ArmScope {
+                    depth,
+                    phase: ArmPhase::Subject,
+                    counts_arm: token == "try",
+                });
+                false
+            }
+            "function" => {
+                self.scopes.push(ArmScope {
+                    depth,
+                    phase: ArmPhase::Pattern,
+                    counts_arm: false,
+                });
+                false
+            }
+            "with" => {
+                self.start_arms(depth);
+                false
+            }
+            "->" | "|" => {
+                if let Some(scope) = self.scopes.last_mut() {
+                    if scope.depth == depth {
+                        return scope.arm_token(token);
+                    }
                 }
-                has_parameters = true;
-            } else if is_code(&token) && !token.text.trim().is_empty() {
-                if has_parameters {
-                    context.parameter(",", None);
-                }
-                context.parameter(&token.text, None);
-                has_parameters = true;
+                false
+            }
+            _ => false,
+        }
+    }
+
+    pub(crate) fn in_pattern(&self, depth: usize) -> bool {
+        self.scopes
+            .last()
+            .is_some_and(|scope| scope.depth == depth && scope.phase == ArmPhase::Pattern)
+    }
+
+    pub(crate) fn close_to(&mut self, depth: usize) {
+        while self.scopes.last().is_some_and(|scope| scope.depth > depth) {
+            self.scopes.pop();
+        }
+    }
+
+    fn start_arms(&mut self, depth: usize) {
+        for index in (0..self.scopes.len()).rev() {
+            let scope = &mut self.scopes[index];
+            if scope.depth != depth {
+                return;
+            }
+            if scope.phase == ArmPhase::Subject {
+                scope.phase = ArmPhase::Pattern;
+                self.scopes.truncate(index + 1);
+                return;
             }
         }
-
-        match token.text.as_str() {
-            "(" | "[" | "{" => bracket_depth += 1,
-            ")" | "]" | "}" => bracket_depth = bracket_depth.saturating_sub(1),
-            _ => {}
-        }
     }
-    if context.current_function.name != "*global*" {
-        context.end_of_function();
-    }
-    Ok(())
 }
 
-fn start_item(context: &mut AnalysisContext, heading_new_line: bool, previous_line: i64) {
-    if context.current_function.name != "*global*" {
-        context.current_function.token_count -= 1;
-        if heading_new_line {
-            context.current_function.nloc -= 1;
-        }
-        context.current_function.end_line = previous_line;
-        context.pop_nesting();
-    }
-    context.start_function("");
-}
-
-fn whitespace_width(text: &str) -> usize {
-    text.chars()
-        .map(|character| if character == '\t' { 8 } else { 1 })
-        .sum()
-}
-
-pub(crate) fn tokenize(source: &str) -> Vec<Token> {
-    let tokens = tokenize_c_like(source);
-    let mut result = Vec::new();
-    let mut index = 0;
-    while index < tokens.len() {
-        if tokens[index].text == "(" && index + 1 < tokens.len() && tokens[index + 1].text == ")" {
-            result.push(Token::new("()"));
-            index += 2;
-        } else {
-            result.push(tokens[index].clone());
-            index += 1;
-        }
-    }
-    result
+/// Folds a candidate binding that turned out to be a value (not a function) back into its enclosing function.
+pub(crate) fn fold_into_enclosing_function(context: &mut AnalysisContext) {
+    let enclosing = context
+        .stacked_functions
+        .pop()
+        .unwrap_or_else(|| context.global_pseudo_function.clone());
+    let dropped = std::mem::replace(&mut context.current_function, enclosing);
+    context.current_function.nloc += dropped.nloc;
+    context.current_function.token_count += dropped.token_count;
 }
