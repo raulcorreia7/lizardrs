@@ -352,7 +352,11 @@ pub fn tokenize_script(source: &str) -> Vec<Token> {
 }
 
 pub fn tokenize_ruby(source: &str) -> Vec<Token> {
-    let tokens = tokenize_with_options(
+    tokenize_ruby_impl(source, false)
+}
+
+fn tokenize_ruby_impl(source: &str, fragment: bool) -> Vec<Token> {
+    let tokens = tokenize_with_options_impl(
         source,
         TokenizeOptions {
             c_comments: false,
@@ -363,6 +367,7 @@ pub fn tokenize_ruby(source: &str) -> Vec<Token> {
             ruby_regex: true,
             ..TokenizeOptions::default()
         },
+        fragment,
     );
     merge_ruby_symbols(split_ruby_interpolations(tokens))
 }
@@ -401,7 +406,7 @@ fn split_ruby_string(token: &Token) -> Option<Vec<Token>> {
         result.push(Token::new("${"));
         let expression_start = position + 2;
         let expression_end = ruby_interpolation_end(text, expression_start)?;
-        result.extend(tokenize_ruby(&text[expression_start..expression_end]));
+        result.extend(tokenize_ruby_impl(&text[expression_start..expression_end], true));
         result.push(Token::new("}"));
         segment_start = expression_end + 1;
         synthetic_quote = true;
@@ -617,6 +622,52 @@ fn ruby_append_literal_end(source: &str, start: usize) -> Option<usize> {
     Some(position + end)
 }
 
+fn ruby_documentation_end(source: &str, start: usize, allow_initial: bool) -> Option<usize> {
+    if start == 0 && !allow_initial {
+        return None;
+    }
+    if start > 0 && !source[..start].ends_with('\n') {
+        return None;
+    }
+    let rest = &source[start..];
+    if rest.starts_with("__END__") {
+        let after = &rest[7..];
+        if after.is_empty() || after.starts_with(['\r', '\n']) {
+            return Some(source.len());
+        }
+    }
+    if !rest.starts_with("=begin") {
+        return None;
+    }
+    let after = &rest[6..];
+    if !after.is_empty() && !after.chars().next().is_some_and(char::is_whitespace) {
+        return None;
+    }
+    let Some(first_newline) = rest.find('\n') else {
+        return Some(source.len());
+    };
+    let mut line_start = start + first_newline + 1;
+    while line_start < source.len() {
+        let line_end = source[line_start..]
+            .find('\n')
+            .map(|relative| line_start + relative)
+            .unwrap_or(source.len());
+        let line = &source[line_start..line_end];
+        if let Some(after_end) = line.strip_prefix("=end") {
+            if after_end.is_empty()
+                || after_end.chars().next().is_some_and(char::is_whitespace)
+            {
+                return Some(line_end);
+            }
+        }
+        if line_end == source.len() {
+            break;
+        }
+        line_start = line_end + 1;
+    }
+    Some(source.len())
+}
+
 fn ruby_percent_literal_end(source: &str, start: usize) -> Option<usize> {
     if !source[start..].starts_with('%') {
         return None;
@@ -736,7 +787,7 @@ fn ruby_quoted_end(source: &str, start: usize) -> usize {
     position
 }
 
-fn ruby_heredoc_ranges(source: &str) -> Vec<(usize, usize)> {
+fn ruby_heredoc_ranges(source: &str, fragment: bool) -> Vec<(usize, usize)> {
     let mut ranges = Vec::new();
     let mut position = 0;
     let mut heredoc_start = 0;
@@ -747,6 +798,10 @@ fn ruby_heredoc_ranges(source: &str) -> Vec<(usize, usize)> {
         let rest = &source[position..];
         let character = rest.chars().next().expect("nonempty remainder");
         let in_heredoc = position >= heredoc_start && position < heredoc_end;
+        if let Some(end) = ruby_documentation_end(source, position, !fragment) {
+            position = end;
+            continue;
+        }
         if character.is_whitespace() {
             position += character.len_utf8();
             continue;
@@ -906,17 +961,35 @@ fn mark_rust_closures(tokens: &mut [Token]) {
 }
 
 pub fn tokenize_with_options(source: &str, options: TokenizeOptions) -> Vec<Token> {
+    tokenize_with_options_impl(source, options, false)
+}
+
+fn tokenize_with_options_impl(
+    source: &str,
+    options: TokenizeOptions,
+    fragment: bool,
+) -> Vec<Token> {
     let mut tokens = Vec::new();
     let mut position = 0;
     let regex_jump_scan = options.regex_literals && !options.jsx_regex && has_operator_slash(source);
     let ruby_heredoc_ranges = if options.ruby_regex && ruby_append_regex(source) {
-        ruby_heredoc_ranges(source)
+        ruby_heredoc_ranges(source, fragment)
     } else {
         Vec::new()
     };
     while position < source.len() {
         let rest = &source[position..];
         let character = rest.chars().next().expect("nonempty remainder");
+
+        if options.ruby_regex {
+            if let Some(end) = ruby_documentation_end(source, position, !fragment) {
+                for _ in 0..rest[..end - position].matches('\n').count() {
+                    tokens.push(Token::newline());
+                }
+                position = end;
+                continue;
+            }
+        }
 
         if character == '\n' || character == '\r' {
             let width = if character == '\r' && rest.starts_with("\r\n") {
