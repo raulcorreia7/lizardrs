@@ -225,11 +225,13 @@ impl<'a> CognitiveCounter<'a> {
             if text == "while" && self.do_tail {
                 self.do_tail = false;
             } else if text == "else" && !token.member_name {
-                if !self
+                let in_switch_body = self.profile.is_switch("when")
+                    && next_code(tokens, index + 1).is_some_and(|next| next.text == "->");
+                let in_guard_head = self
                     .frames
                     .last()
-                    .is_some_and(|frame| frame.guard && frame.phase == Phase::Head)
-                {
+                    .is_some_and(|frame| frame.guard && frame.phase == Phase::Head);
+                if !in_switch_body && !in_guard_head {
                     self.hybrid();
                     self.pending_else_if = true;
                 }
