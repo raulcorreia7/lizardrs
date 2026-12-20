@@ -3433,7 +3433,10 @@ fn has_annotated_default(tokens: &[Token]) -> bool {
 }
 
 fn append_simple_parameter(tokens: &[Token], result: &mut ParameterList) -> bool {
-    let code: Vec<&Token> = tokens.iter().filter(|token| is_code(token)).collect();
+    let code: Vec<&Token> = tokens
+        .iter()
+        .filter(|token| is_code(token) && token.text != "\\")
+        .collect();
     let Some(first) = code.first() else {
         return false;
     };
