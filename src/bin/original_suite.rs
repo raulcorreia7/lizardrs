@@ -1,4 +1,5 @@
 use lizardrs::analyzer::analyze_source_code_with_extensions;
+use lizardrs::executor::{available_parallelism, execute_indexed};
 use lizardrs::extensions::get_extensions;
 use lizardrs::model::{FileInformation, FunctionInfo, MetricValue};
 use std::collections::{BTreeMap, BTreeSet};
@@ -15,11 +16,81 @@ struct Case {
     tests: String,
 }
 
+enum CaseOutcome {
+    Skipped,
+    Passed,
+    ParseError(String),
+    Unsupported(String),
+    Failed {
+        filename: String,
+        tests: String,
+        extension_key: String,
+        test_module: String,
+        expected: String,
+        actual: String,
+    },
+}
+
+fn evaluate_line(line: &str, filter: Option<&str>) -> CaseOutcome {
+    let case = match parse_case(line) {
+        Ok(case) => case,
+        Err(error) => return CaseOutcome::ParseError(format!("parse error: {error}")),
+    };
+    if let Some(needle) = filter {
+        if !case.filename.contains(needle) && !case.tests.contains(needle) {
+            return CaseOutcome::Skipped;
+        }
+    }
+    let extensions = match get_extensions(&case.extensions) {
+        Ok(extensions) => extensions,
+        Err(error) => return CaseOutcome::Unsupported(error),
+    };
+    let file = match analyze_source_code_with_extensions(&case.filename, &case.source, &extensions)
+    {
+        Ok(file) => file,
+        Err(error) => return CaseOutcome::ParseError(format!("Rust analysis error: {error}")),
+    };
+    let actual = canonical_file(&file, &case.extensions);
+    if actual == case.expected {
+        CaseOutcome::Passed
+    } else {
+        let extension_key = if case.extensions.is_empty() {
+            "<core>".to_owned()
+        } else {
+            case.extensions.join(",")
+        };
+        let test_module = case
+            .tests
+            .split("::")
+            .next()
+            .unwrap_or("<unknown>")
+            .to_owned();
+        CaseOutcome::Failed {
+            filename: case.filename,
+            tests: case.tests,
+            extension_key,
+            test_module,
+            expected: case.expected,
+            actual,
+        }
+    }
+}
+
 fn main() {
     let path = env::var("LIZARD_VECTORS")
         .unwrap_or_else(|_| "tests/original/vectors.tsv".to_owned());
     let input = fs::read_to_string(&path).expect("read original vectors");
     let report_only = env::var_os("LIZARD_REPORT_ONLY").is_some();
+    let filter = env::var("LIZARD_FILTER").ok();
+    let threads = env::var("LIZARD_THREADS")
+        .ok()
+        .and_then(|value| value.parse::<usize>().ok())
+        .unwrap_or_else(available_parallelism);
+    let lines: Vec<&str> = input.lines().collect();
+    let outcomes = execute_indexed(lines.len(), threads, |index| {
+        evaluate_line(lines[index], filter.as_deref())
+    });
+
     let mut passed = 0_usize;
     let mut failed = 0_usize;
     let mut unsupported = 0_usize;
@@ -29,80 +100,54 @@ fn main() {
     let mismatch_path = env::var_os("LIZARD_MISMATCH_OUT");
     let mut mismatch_report = String::new();
 
-    for (index, line) in input.lines().enumerate() {
-        let case = match parse_case(line) {
-            Ok(case) => case,
-            Err(error) => {
+    for (index, outcome) in outcomes.into_iter().enumerate() {
+        match outcome {
+            CaseOutcome::Skipped => {}
+            CaseOutcome::Passed => passed += 1,
+            CaseOutcome::ParseError(error) => {
                 parse_errors += 1;
                 if parse_errors <= 10 {
-                    eprintln!("vector {} parse error: {error}", index + 1);
+                    eprintln!("vector {} {error}", index + 1);
                 }
-                continue;
             }
-        };
-        let extensions = match get_extensions(&case.extensions) {
-            Ok(extensions) => extensions,
-            Err(error) => {
+            CaseOutcome::Unsupported(error) => {
                 unsupported += 1;
                 if unsupported <= 20 {
                     eprintln!("vector {} unsupported extension: {error}", index + 1);
                 }
-                continue;
             }
-        };
-        let file = match analyze_source_code_with_extensions(
-            &case.filename,
-            &case.source,
-            &extensions,
-        ) {
-            Ok(file) => file,
-            Err(error) => {
-                parse_errors += 1;
-                if parse_errors <= 10 {
-                    eprintln!("vector {} Rust analysis error: {error}", index + 1);
+            CaseOutcome::Failed {
+                filename,
+                tests,
+                extension_key,
+                test_module,
+                expected,
+                actual,
+            } => {
+                failed += 1;
+                *failed_extensions.entry(extension_key).or_default() += 1;
+                *failed_tests.entry(test_module).or_default() += 1;
+                if mismatch_path.is_some() {
+                    writeln!(
+                        mismatch_report,
+                        "=== vector {} {} [{}]\nexpected:\n{}\nactual:\n{}",
+                        index + 1,
+                        filename,
+                        tests.replace('\x1f', ","),
+                        expected,
+                        actual
+                    )
+                    .expect("string write");
                 }
-                continue;
-            }
-        };
-        let actual = canonical_file(&file, &case.extensions);
-        if actual == case.expected {
-            passed += 1;
-        } else {
-            failed += 1;
-            let extension_key = if case.extensions.is_empty() {
-                "<core>".to_owned()
-            } else {
-                case.extensions.join(",")
-            };
-            *failed_extensions.entry(extension_key).or_default() += 1;
-            let test_module = case
-                .tests
-                .split("::")
-                .next()
-                .unwrap_or("<unknown>")
-                .to_owned();
-            *failed_tests.entry(test_module).or_default() += 1;
-            if let Some(path) = &mismatch_path {
-                let _ = path;
-                writeln!(
-                    mismatch_report,
-                    "=== vector {} {} [{}]\nexpected:\n{}\nactual:\n{}",
-                    index + 1,
-                    case.filename,
-                    case.tests.replace('\x1f', ","),
-                    case.expected,
-                    actual
-                )
-                .expect("string write");
-            }
-            if failed <= 40 {
-                eprintln!(
-                    "vector {} {} [{}]\n  {}",
-                    index + 1,
-                    case.filename,
-                    case.tests.replace('\x1f', ","),
-                    first_difference(&case.expected, &actual)
-                );
+                if failed <= 40 {
+                    eprintln!(
+                        "vector {} {} [{}]\n  {}",
+                        index + 1,
+                        filename,
+                        tests.replace('\x1f', ","),
+                        first_difference(&expected, &actual)
+                    );
+                }
             }
         }
     }
