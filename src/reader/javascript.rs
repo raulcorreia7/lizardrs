@@ -3181,9 +3181,11 @@ fn append_simple_parameter(tokens: &[Token], result: &mut ParameterList) -> bool
     let Some(first) = code.first() else {
         return false;
     };
-    if !is_identifier(&first.text) {
+    let binding_name = first.text.strip_suffix('?').unwrap_or(&first.text);
+    if !is_identifier(binding_name) {
         return false;
     }
+    let binding_token = Token::new(binding_name);
 
     let mut depth = 0_i64;
     let mut colon = None;
@@ -3209,15 +3211,20 @@ fn append_simple_parameter(tokens: &[Token], result: &mut ParameterList) -> bool
             None => index < equal.unwrap_or(code.len()),
         };
         let in_default = equal.is_some_and(|equal| index > equal);
-        if in_default || (in_binding && token.text != "?") {
-            display_tokens.push(*token);
+        let display_token = if index == 0 && in_binding {
+            &binding_token
+        } else {
+            *token
+        };
+        if in_default || (in_binding && display_token.text != "?") {
+            display_tokens.push(display_token);
         }
     }
     if display_tokens.is_empty() {
         return false;
     }
 
-    let binding = first.text.clone();
+    let binding = binding_name.to_owned();
     if result.full.is_empty() {
         result.full.push(binding);
     } else {
