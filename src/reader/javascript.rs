@@ -270,6 +270,7 @@ pub fn analyze(
     let mut type_only_end = None;
     let mut brace_dispositions = Vec::new();
     let mut function_keyword_line = 1_i64;
+    let mut binding_defaults_handled = BTreeSet::new();
 
     let implied_semicolons = context
         .record_tokens
@@ -283,7 +284,13 @@ pub fn analyze(
         }
         let token = &tokens[index];
         if matches!(token.text.as_str(), "const" | "let" | "var" | "catch" | "for") {
-            if let Some(defaults) = declaration_binding_defaults(&tokens, index) {
+            if let Some((open, defaults)) = declaration_binding_defaults(&tokens, index) {
+                binding_defaults_handled.insert(open);
+                context.add_condition(defaults);
+            }
+        }
+        if matches!(token.text.as_str(), "{" | "[") && !binding_defaults_handled.contains(&index) {
+            if let Some(defaults) = assignment_binding_defaults(&tokens, index) {
                 context.add_condition(defaults);
             }
         }
@@ -2450,7 +2457,7 @@ fn binding_parameter_tokens(tokens: &[Token]) -> ParameterList {
     }
 }
 
-fn declaration_binding_defaults(tokens: &[Token], keyword: usize) -> Option<i64> {
+fn declaration_binding_defaults(tokens: &[Token], keyword: usize) -> Option<(usize, i64)> {
     let mut open = next_code(tokens, keyword + 1)?;
     if matches!(tokens[keyword].text.as_str(), "catch" | "for") && tokens[open].text == "(" {
         open = next_code(tokens, open + 1)?;
@@ -2463,7 +2470,68 @@ fn declaration_binding_defaults(tokens: &[Token], keyword: usize) -> Option<i64>
     }
     let (opening, closing) = if tokens[open].text == "{" { ("{", "}") } else { ("[", "]") };
     let close = matching_delimiter(tokens, open, opening, closing)?;
+    Some((open, binding_parameter_tokens(&tokens[open..=close]).defaults))
+}
+
+fn assignment_binding_defaults(tokens: &[Token], open: usize) -> Option<i64> {
+    if tokens[open].text == "[" && computed_member_bracket(tokens, open) {
+        return None;
+    }
+    if function_parameter_binding(tokens, open) {
+        return None;
+    }
+    let (opening, closing) = if tokens[open].text == "{" { ("{", "}") } else { ("[", "]") };
+    let close = matching_delimiter(tokens, open, opening, closing)?;
+    if next_code(tokens, close + 1).is_none_or(|next| tokens[next].text != "=") {
+        return None;
+    }
     Some(binding_parameter_tokens(&tokens[open..=close]).defaults)
+}
+
+fn computed_member_bracket(tokens: &[Token], open: usize) -> bool {
+    let Some(previous) = previous_code(tokens, open) else {
+        return false;
+    };
+    let text = tokens[previous].text.as_str();
+    if matches!(text, ")" | "]" | "?." | "this" | "super") {
+        return true;
+    }
+    is_identifier(text)
+        && !matches!(
+            text,
+            "return" | "throw" | "case" | "delete" | "void" | "typeof" | "new"
+                | "in" | "of" | "instanceof" | "yield" | "await" | "else" | "do"
+                | "const" | "let" | "var" | "function" | "if" | "for" | "while"
+                | "catch" | "switch" | "with" | "true" | "false" | "null"
+        )
+}
+
+fn function_parameter_binding(tokens: &[Token], open: usize) -> bool {
+    let Some(outer_open) = previous_code(tokens, open) else {
+        return false;
+    };
+    if tokens[outer_open].text != "(" {
+        return false;
+    }
+    let Some(outer_close) = matching_delimiter(tokens, outer_open, "(", ")") else {
+        return false;
+    };
+    let Some(after) = next_code(tokens, outer_close + 1) else {
+        return false;
+    };
+    if tokens[after].text == "=>" {
+        return true;
+    }
+    if tokens[after].text != "{" {
+        return false;
+    }
+    let Some(before) = previous_code(tokens, outer_open) else {
+        return false;
+    };
+    !matches!(
+        tokens[before].text.as_str(),
+        "if" | "for" | "while" | "switch" | "catch" | "with"
+    )
 }
 
 fn javascript_parameter_tokens(tokens: &[Token]) -> ParameterList {
