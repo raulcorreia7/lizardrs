@@ -126,6 +126,18 @@ fn is_tag_name(tokens: &[Token], index: usize) -> bool {
         .is_some_and(|previous| tokens[previous].text == "{%")
 }
 
+fn is_foreign_tag(text: &str) -> bool {
+    matches!(
+        text,
+        "elif" | "foreach" | "while" | "do" | "try" | "catch" | "switch"
+            | "finally" | "except" | "with"
+    )
+}
+
+fn is_foreign_name(text: &str) -> bool {
+    is_foreign_tag(text) || matches!(text, "return" | "goto")
+}
+
 fn is_template_code_tag(tag: &str) -> bool {
     matches!(
         tag,
@@ -194,7 +206,142 @@ fn tokenize(source: &str) -> Vec<Token> {
         position = content_end + close.len();
     }
     normalize_tokens(&mut result);
+    normalize_calls(&mut result);
+    normalize_tag_delimiters(&mut result);
     result
+}
+
+fn normalize_tag_delimiters(tokens: &mut [Token]) {
+    let mut structures: Vec<String> = Vec::new();
+    let mut index = 0;
+    while index < tokens.len() {
+        if tokens[index].text != "{%" {
+            index += 1;
+            continue;
+        }
+        let Some(tag_index) = next_code(tokens, index + 1) else {
+            index += 1;
+            continue;
+        };
+        let tag = tokens[tag_index].text.clone();
+        let mut end = tag_index + 1;
+        while end < tokens.len() && tokens[end].text != ";" {
+            end += 1;
+        }
+        if end == tokens.len() {
+            break;
+        }
+        let top = structures.last().cloned();
+        match tag.as_str() {
+            "if" | "for" => {
+                structures.push(tag);
+                tokens[end].text = "{".to_owned();
+            }
+            "guard" => structures.push(tag),
+            "endguard" if top.as_deref() == Some("guard") => {
+                structures.pop();
+            }
+            "elseif" if top.as_deref() == Some("if") => {
+                tokens[index].text = "}".to_owned();
+                tokens[end].text = "{".to_owned();
+            }
+            "else" if matches!(top.as_deref(), Some("if" | "for")) => {
+                tokens[index].text = "}".to_owned();
+                tokens[end].text = "{".to_owned();
+            }
+            "endif" if top.as_deref() == Some("if") => {
+                structures.pop();
+                tokens[index].text = "}".to_owned();
+            }
+            "endfor" if top.as_deref() == Some("for") => {
+                structures.pop();
+                tokens[index].text = "}".to_owned();
+            }
+            _ => {}
+        }
+        index = end + 1;
+    }
+}
+
+fn normalize_calls(tokens: &mut [Token]) {
+    let mut units: Vec<(String, String)> = Vec::new();
+    let mut kinds: Vec<(String, Vec<String>)> = Vec::new();
+    let mut index = 0;
+    while index < tokens.len() {
+        if !matches!(tokens[index].text.as_str(), "{{" | "{%") {
+            index += 1;
+            continue;
+        }
+        let statement = tokens[index].text == "{%";
+        let Some(tag_index) = next_code(tokens, index + 1) else {
+            index += 1;
+            continue;
+        };
+        let tag = tokens[tag_index].text.clone();
+        let mut end = tag_index + 1;
+        while end < tokens.len() && tokens[end].text != ";" {
+            end += 1;
+        }
+        let start = if statement { tag_index + 1 } else { index + 1 };
+        for token in &mut tokens[start..end] {
+            match token.text.as_str() {
+                "_self" => token.text = "self".to_owned(),
+                "{" => token.text = "[".to_owned(),
+                "}" => token.text = "]".to_owned(),
+                _ => {}
+            }
+        }
+        for position in start..end {
+            if !is_code(&tokens[position]) {
+                continue;
+            }
+            let next = next_code(tokens, position + 1);
+            if !next.is_some_and(|next| next < end && tokens[next].text == "(") {
+                continue;
+            }
+            let previous = previous_code(tokens, position).map(|previous| tokens[previous].text.as_str());
+            let kind = kinds
+                .iter()
+                .find(|(name, _)| name == &tokens[position].text)
+                .and_then(|(_, kinds)| kinds.last());
+            let filter = previous == Some("|");
+            let block_call = kind.is_some_and(|kind| kind == "block")
+                && !matches!(previous, Some("." | "?."));
+            if filter || block_call {
+                tokens[position].text = format!("'{}'", tokens[position].text);
+            }
+        }
+        if statement && matches!(tag.as_str(), "block" | "macro") {
+            if let Some(name_index) = next_code(tokens, tag_index + 1) {
+                let words = (tag_index..end).filter(|index| is_code(&tokens[*index])).count();
+                if name_index < end && (tag == "macro" || words == 2) {
+                    let name = tokens[name_index].text.clone();
+                    units.push((tag.clone(), name.clone()));
+                    if let Some((_, stack)) = kinds
+                        .iter_mut()
+                        .find(|(existing, _)| existing == &name)
+                    {
+                        stack.push(tag.clone());
+                    } else {
+                        kinds.push((name, vec![tag.clone()]));
+                    }
+                }
+            }
+        } else if statement && matches!(tag.as_str(), "endblock" | "endmacro") {
+            let kind = if tag == "endblock" { "block" } else { "macro" };
+            if units.last().is_some_and(|(unit, _)| unit == kind) {
+                let (_, name) = units.pop().expect("checked unit");
+                if let Some(position) = kinds.iter().position(|(candidate, _)| candidate == &name) {
+                    let stack = &mut kinds[position].1;
+                    stack.pop();
+                    if stack.is_empty() {
+                        kinds.remove(position);
+                    }
+                }
+            }
+        }
+        index = end + 1;
+    }
 }
 
 fn normalize_tokens(tokens: &mut Vec<Token>) {
@@ -231,6 +378,10 @@ fn normalize_tokens(tokens: &mut Vec<Token>) {
             }
             if cursor < tokens.len() {
                 tag = tokens[cursor].text.clone();
+                if is_foreign_tag(&tag) {
+                    tokens[cursor].member_name = true;
+                    tokens[cursor].ignored_condition = true;
+                }
                 cursor += 1;
             }
         }
@@ -242,11 +393,7 @@ fn normalize_tokens(tokens: &mut Vec<Token>) {
                 let previous = previous_code(tokens, cursor);
                 let next = next_code(tokens, cursor + 1);
                 let tag_keyword = matches!(text.as_str(), "if" | "elseif" | "else" | "for");
-                let foreign_name = matches!(
-                    text.as_str(),
-                    "elif" | "foreach" | "while" | "do" | "try" | "catch" | "switch"
-                        | "finally" | "except" | "with" | "return" | "goto"
-                );
+                let foreign_name = is_foreign_name(&text);
                 let keyword = matches!(text.as_str(), "if" | "elseif" | "else" | "for" | "and" | "or");
                 let before_separator = keyword
                     && next.is_some_and(|next| matches!(tokens[next].text.as_str(), ":" | "="));
@@ -263,6 +410,9 @@ fn normalize_tokens(tokens: &mut Vec<Token>) {
                     || unit_name
                 {
                     tokens[cursor].ignored_condition = true;
+                }
+                if foreign_name && !for_condition {
+                    tokens[cursor].member_name = true;
                 }
                 if tag == "for" && text == "in" {
                     in_seen = true;
