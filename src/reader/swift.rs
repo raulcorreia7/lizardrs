@@ -558,7 +558,7 @@ fn suppress_swift_enum_cases(tokens: &mut [Token]) {
     }
 }
 
-fn is_swift_identifier(text: &str) -> bool {
+pub(crate) fn is_swift_identifier(text: &str) -> bool {
     if text.len() > 2 && text.starts_with('`') && text.ends_with('`') {
         return true;
     }
