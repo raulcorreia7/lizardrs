@@ -148,6 +148,7 @@ pub fn analyze(
             let finish_at_region_end = end == index
                 && !next_code(&tokens, index + 1)
                     .is_some_and(|next| tokens[next].text == ";")
+                && !followed_by_type_argument_close(&tokens, index)
                 && expression_arrow.as_ref().is_some_and(|state| {
                     state.arrow_seen
                         && state.depth == 0
@@ -669,9 +670,6 @@ fn is_assertion_type_end(tokens: &[Token], close: usize) -> bool {
         {
             return false;
         }
-        if at_root && cursor < close && matches!(text, "<" | ">") {
-            return false;
-        }
         match text {
             "(" => parentheses += 1,
             ")" => parentheses = parentheses.saturating_sub(1),
@@ -718,6 +716,17 @@ fn starts_statement(token: &Token) -> bool {
         return !matches!(text, "in" | "instanceof");
     }
     matches!(text, "++" | "--" | "!" | "~" | "{" | "@" | "}" | ")" | "]")
+}
+
+fn followed_by_type_argument_close(tokens: &[Token], index: usize) -> bool {
+    let Some(close) = next_code(tokens, index + 1) else {
+        return false;
+    };
+    if tokens[close].text != ">" {
+        return false;
+    }
+    matching_type_argument_open(tokens, close)
+        .is_some_and(|open| is_type_argument_open(tokens, open))
 }
 
 fn is_type_argument_end(tokens: &[Token], close: usize) -> bool {
@@ -1200,18 +1209,34 @@ fn is_type_arrow_body(tokens: &[Token], body: usize) -> bool {
 
 fn inside_angle_brackets(tokens: &[Token], open: usize) -> bool {
     let mut depth = 0_usize;
-    for token in &tokens[..open] {
-        if !is_code(token) {
+    for index in 0..open {
+        if !is_code(&tokens[index]) {
             continue;
         }
-        match token.text.as_str() {
-            ";" => depth = 0,
-            "<" => depth += 1,
-            ">" => depth = depth.saturating_sub(1),
+        match tokens[index].text.as_str() {
+            "<" if depth > 0 => depth += 1,
+            "<" if is_type_argument_open(tokens, index) => depth = 1,
+            ">" if depth > 0 => depth -= 1,
             _ => {}
         }
     }
     depth > 0
+}
+
+fn is_type_argument_open(tokens: &[Token], index: usize) -> bool {
+    if tokens[index].text != "<" || tokens[index].space_before {
+        return false;
+    }
+    let Some(previous) = previous_code(tokens, index) else {
+        return true;
+    };
+    let text = tokens[previous].text.as_str();
+    can_take_type_arguments(text)
+        || matches!(
+            text,
+            "=" | "(" | "[" | "," | "?" | ":" | "return" | "throw" | "yield" | "await"
+                | "async" | "=>" | "default"
+        )
 }
 
 fn javascript_method_declaration(
@@ -1382,7 +1407,11 @@ fn javascript_declaration(
         return None;
     }
     let name = tokens[name_index].text.clone();
-    let open = next_code(tokens, name_index + 1)?;
+    let mut open = next_code(tokens, name_index + 1)?;
+    if tokens[open].text == "<" {
+        let type_end = matching_delimiter(tokens, open, "<", ">")?;
+        open = next_code(tokens, type_end + 1)?;
+    }
     if tokens[open].text != "(" {
         return None;
     }
