@@ -483,7 +483,7 @@ impl<'a> CognitiveCounter<'a> {
     }
 
     fn is_ternary(&self, tokens: &[SourceToken], index: usize, token: &SourceToken) -> bool {
-        if token.optional || token.ignored_condition {
+        if token.optional || token.ignored_condition || token.member_name {
             return false;
         }
         let next = next_code(tokens, index + 1);
