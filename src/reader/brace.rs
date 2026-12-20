@@ -232,7 +232,18 @@ pub fn analyze(
                 declaration.start_line,
             );
             context.set_declaration_token_count(declaration_tokens);
-            let opening_line_advance = actual_line - declaration.start_line;
+            let wrapped_blank_lines: i64 = tokens[declaration.start_index..=index]
+                .iter()
+                .filter(|t| {
+                    t.text.contains('\n')
+                        && crate::token::is_grouped_type_argument_token(&t.text)
+                })
+                .map(|t| {
+                    let (_, cont) = crate::analysis::fold_wrapped_type_argument(&t.text);
+                    t.newline_count() - cont
+                })
+                .sum();
+            let opening_line_advance = actual_line - declaration.start_line - wrapped_blank_lines;
             if opening_line_advance > 0 {
                 context.current_function.nloc += opening_line_advance;
             }
@@ -272,7 +283,20 @@ pub fn analyze(
                             declaration.start_line,
                         );
                         context.set_declaration_token_count(declaration_tokens);
-                        let opening_line_advance = actual_line - declaration.start_line;
+                        let wrapped_blank_lines: i64 = tokens[declaration.start_index..=index]
+                            .iter()
+                            .filter(|t| {
+                                t.text.contains('\n')
+                                    && crate::token::is_grouped_type_argument_token(&t.text)
+                            })
+                            .map(|t| {
+                                let (_, cont) =
+                                    crate::analysis::fold_wrapped_type_argument(&t.text);
+                                t.newline_count() - cont
+                            })
+                            .sum();
+                        let opening_line_advance =
+                            actual_line - declaration.start_line - wrapped_blank_lines;
                         if opening_line_advance > 0 {
                             context.current_function.nloc += opening_line_advance;
                         }
@@ -537,7 +561,15 @@ struct KotlinParameterParser {
 
 impl KotlinParameterParser {
     fn read(&mut self, token: &Token) {
-        let text = token.text.as_str();
+        let folded;
+        let text = if token.text.contains('\n')
+            && crate::token::is_grouped_type_argument_token(&token.text)
+        {
+            folded = crate::analysis::fold_wrapped_type_argument(&token.text).0;
+            folded.as_str()
+        } else {
+            token.text.as_str()
+        };
         if text == "(" {
             self.parentheses += 1;
             self.previous = Some(text.to_owned());

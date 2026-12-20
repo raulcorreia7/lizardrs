@@ -5,7 +5,7 @@ use crate::token::Token;
 pub static SPEC: ReaderSpec = ReaderSpec {
     extensions: &["vue"],
     language_names: &["vue", "vuejs"],
-    conditions: &["if", "for", "while", "catch", "&&", "||", "case", "?"],
+    conditions: &["if", "for", "while", "catch", "&&", "||", "??", "case", "?"],
     tokenize: super::markup::tokenize,
     tokenize_with_filename: None,
     conditions_case_insensitive: false,
