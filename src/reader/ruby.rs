@@ -1,5 +1,5 @@
 use super::common::{is_code, matching_delimiter, next_code, previous_code};
-use crate::analysis::AnalysisContext;
+use crate::analysis::{AnalysisContext, Nesting};
 use crate::reader::ReaderSpec;
 use crate::token::{tokenize_ruby, Token};
 
@@ -20,6 +20,15 @@ struct PendingMethod {
     parameters: Vec<String>,
     has_parentheses: bool,
     start_line: i64,
+    endless_equals: Option<usize>,
+}
+
+struct EndlessMethod {
+    equals_index: usize,
+    nesting_len: usize,
+    body_started: bool,
+    brackets: usize,
+    value_complete: bool,
 }
 
 #[derive(Clone, Copy)]
@@ -35,6 +44,7 @@ pub fn analyze(
     context: &mut AnalysisContext,
 ) -> Result<(), String> {
     let mut pending: Option<PendingMethod> = None;
+    let mut endless: Option<EndlessMethod> = None;
     let mut rspec_state = RSpecState::Idle;
     let mut last_code: Option<String> = None;
 
@@ -53,6 +63,7 @@ pub fn analyze(
             && pending.as_ref().is_some_and(|method| method.name_index == index)
         {
             let method = pending.take().expect("pending Ruby method");
+            let endless_equals = method.endless_equals;
             context.current_line = method.start_line;
             context.start_function_unqualified(&method.name);
             context.current_line = actual_line;
@@ -61,6 +72,34 @@ pub fn analyze(
                     context.parameter(&parameter, None);
                 }
                 context.add_to_long_name(" )");
+            }
+            if let Some(equals_index) = endless_equals {
+                endless = Some(EndlessMethod {
+                    equals_index,
+                    nesting_len: context.nesting_stack.len(),
+                    body_started: false,
+                    brackets: 0,
+                    value_complete: false,
+                });
+            }
+        }
+
+        if let Some(state) = endless.as_mut() {
+            if index == state.equals_index {
+                state.body_started = false;
+                state.value_complete = false;
+            } else if index > state.equals_index
+                && processed.is_some()
+                && token.is_code()
+                && !token.text.trim().is_empty()
+            {
+                state.body_started = true;
+                match token.text.as_str() {
+                    "(" | "[" => state.brackets += 1,
+                    ")" | "]" => state.brackets = state.brackets.saturating_sub(1),
+                    _ => {}
+                }
+                state.value_complete = ruby_ends_value(&token);
             }
         }
 
@@ -121,7 +160,16 @@ pub fn analyze(
             if !processed.member_name && !skip_structure {
                 match processed.text.as_str() {
                     "if" | "unless" | "while" | "until" | "for" | "case" | "begin" => {
-                        if starts_line {
+                        let expression_block = endless.is_some()
+                            && match processed.text.as_str() {
+                                "if" | "unless" | "while" | "until" | "for" => {
+                                    !ruby_follows_value(&tokens, index, starts_line)
+                                }
+                                _ => true,
+                            };
+                        let loop_do = matches!(processed.text.as_str(), "while" | "until" | "for")
+                            && ruby_loop_do_ahead(&tokens, index);
+                        if (starts_line || expression_block) && !loop_do {
                             context.add_bare_nesting();
                         }
                     }
@@ -132,11 +180,95 @@ pub fn analyze(
                 }
             }
         }
+        if endless.as_ref().is_some_and(|state| {
+            context.nesting_stack.len() < state.nesting_len
+        }) {
+            endless = None;
+        }
+        if token.is_newline() && !context.generated_code {
+            let finish = endless.as_ref().is_some_and(|state| {
+                state.body_started
+                    && state.value_complete
+                    && state.brackets == 0
+                    && context.nesting_stack.len() == state.nesting_len
+                    && matches!(context.nesting_stack.last(), Some(Nesting::Function(_)))
+                    && next_code(&tokens, index + 1).is_none_or(|next| {
+                        !matches!(tokens[next].text.as_str(), "." | "&")
+                    })
+            });
+            if finish {
+                context.pop_nesting();
+                endless = None;
+            }
+        }
         if token.is_code() && !token.text.trim().is_empty() {
             last_code = Some(token.text.clone());
         }
     }
+    if let Some(state) = endless.take() {
+        if !context.generated_code
+            && state.body_started
+            && state.value_complete
+            && state.brackets == 0
+            && context.nesting_stack.len() == state.nesting_len
+            && matches!(context.nesting_stack.last(), Some(Nesting::Function(_)))
+        {
+            context.pop_nesting();
+        }
+    }
     Ok(())
+}
+
+fn ruby_follows_value(tokens: &[Token], index: usize, starts_line: bool) -> bool {
+    !starts_line
+        && previous_code(tokens, index)
+            .is_some_and(|previous| ruby_ends_value(&tokens[previous]))
+}
+
+fn ruby_loop_do_ahead(tokens: &[Token], index: usize) -> bool {
+    let mut depth = 0_usize;
+    for token in &tokens[index + 1..] {
+        if token.is_newline() || token.newline_count() > 0 {
+            if depth == 0 {
+                return false;
+            }
+            continue;
+        }
+        if !is_code(token) || token.text.trim().is_empty() {
+            continue;
+        }
+        match token.text.as_str() {
+            "(" | "[" | "{" | "${" => depth += 1,
+            ")" | "]" | "}" => depth = depth.saturating_sub(1),
+            "do" if depth == 0 && !token.member_name => return true,
+            ";" if depth == 0 => return false,
+            _ => {}
+        }
+    }
+    false
+}
+
+fn ruby_ends_value(token: &Token) -> bool {
+    if token.member_name {
+        return true;
+    }
+    if matches!(
+        token.text.as_str(),
+        "and" | "or" | "not" | "then" | "else" | "elsif" | "do" | "begin"
+            | "ensure" | "case" | "when" | "in" | "if" | "unless" | "while"
+            | "until" | "for"
+    ) {
+        return false;
+    }
+    let Some(end) = token.text.chars().last() else {
+        return false;
+    };
+    end.is_alphanumeric()
+        || matches!(end, '_' | ')' | ']' | '}' | '"' | '\'' | '`')
+        || (token.text.chars().count() > 1
+            && (matches!(end, '?' | '!' | '/')
+                || matches!(token.text.as_str(), ":*" | ":**")))
+        || (token.text.starts_with('%') && token.text.chars().count() > 2)
 }
 
 fn rspec_description_start(token: &Token) -> bool {
@@ -171,7 +303,7 @@ fn ruby_method(tokens: &[Token], keyword: usize, start_line: i64) -> Option<Pend
         }
     }
     let after_name = next_code(tokens, last_name_index + 1);
-    let (parameters, has_parentheses) = if after_name.is_some_and(|index| {
+    let (parameters, has_parentheses, parameters_end) = if after_name.is_some_and(|index| {
         tokens[index].text == "(" && ruby_parameters_on_same_line(tokens, last_name_index, index)
     }) {
         let open = after_name.expect("Ruby parameter open");
@@ -183,17 +315,59 @@ fn ruby_method(tokens: &[Token], keyword: usize, start_line: i64) -> Option<Pend
                 .map(|token| token.text.clone())
                 .collect(),
             true,
+            Some(close),
         )
     } else {
-        (Vec::new(), false)
+        (Vec::new(), false, None)
     };
+    let endless_equals = ruby_endless_equals(
+        tokens,
+        keyword,
+        last_name_index,
+        parameters_end.unwrap_or(last_name_index),
+    );
     Some(PendingMethod {
         name,
         name_index,
         parameters,
         has_parentheses,
         start_line,
+        endless_equals,
     })
+}
+
+fn ruby_endless_equals(
+    tokens: &[Token],
+    keyword: usize,
+    last_name_index: usize,
+    search_start: usize,
+) -> Option<usize> {
+    if tokens[keyword + 1..=last_name_index].iter().any(|token| {
+        token.is_newline() || token.newline_count() > 0 || token.text == ";"
+    }) {
+        return None;
+    }
+    for index in search_start + 1..tokens.len() {
+        if tokens[index].is_newline()
+            || tokens[index].newline_count() > 0
+            || tokens[index].text == ";"
+        {
+            break;
+        }
+        if !is_code(&tokens[index]) || tokens[index].text.trim().is_empty() {
+            continue;
+        }
+        if tokens[index].text == "=" {
+            let previous = previous_code(tokens, index);
+            if previous.is_some_and(|previous| tokens[previous].text == ")")
+                || tokens[index].space_before
+            {
+                return Some(index);
+            }
+            return None;
+        }
+    }
+    None
 }
 
 fn ruby_parameters_on_same_line(tokens: &[Token], name: usize, open: usize) -> bool {
