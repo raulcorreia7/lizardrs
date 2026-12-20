@@ -631,6 +631,7 @@ struct JsNsMachine {
     if_head: bool,
     do_scopes: Vec<usize>,
     do_tail: bool,
+    after_else: bool,
 }
 
 impl JsNsMachine {
@@ -721,6 +722,11 @@ impl JsNsMachine {
     fn read_token(&mut self, tokens: &[SourceToken], index: usize) {
         let token = &tokens[index];
         let text = token.text.as_str();
+        if text == "else" && !token.member_name {
+            self.after_else = true;
+            return;
+        }
+        let after_else = std::mem::take(&mut self.after_else);
         match text {
             "{" => self.piles.push(0),
             "}" => {
@@ -738,6 +744,9 @@ impl JsNsMachine {
                 && !token.member_name
                 && !token.optional =>
             {
+                if after_else && text != "if" && self.open_ifs.is_empty() {
+                    self.increment_pile();
+                }
                 if text == "do" {
                     self.do_scopes.push(self.piles.len());
                 }
