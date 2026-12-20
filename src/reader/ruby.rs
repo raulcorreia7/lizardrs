@@ -52,7 +52,7 @@ pub fn analyze(
         if pending.as_ref().is_some_and(|method| method.name_index == index) {
             let method = pending.take().expect("pending Ruby method");
             context.current_line = method.start_line;
-            context.start_function(&method.name);
+            context.start_function_unqualified(&method.name);
             context.current_line = actual_line;
             if method.has_parentheses {
                 for parameter in method.parameters {
