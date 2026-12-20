@@ -534,6 +534,10 @@ pub fn analyze(
                     && (declaration.branch
                         || (declaration.name == "(anonymous)" && declaration.early))
                     && tokens[index].text != "{"
+                    && !(declaration.name == "(anonymous)"
+                        && declaration.early
+                        && tokens[index].kind != TokenKind::JsxMarkup
+                        && single_arrow_multiline_end(&tokens, index))
             })
         {
             let declaration = pending_single.take().expect("pending single-parameter arrow");
@@ -2280,6 +2284,47 @@ fn single_arrow(
         branch,
         early: open_group_depth(tokens, parameter_index) > 0,
     })
+}
+
+fn single_arrow_multiline_end(tokens: &[Token], body_start: usize) -> bool {
+    let mut parentheses = 0_usize;
+    let mut brackets = 0_usize;
+    let mut braces = 0_usize;
+    let mut angles = 0_usize;
+    let mut newline = false;
+    for index in body_start..tokens.len() {
+        let token = &tokens[index];
+        let at_root = parentheses == 0 && brackets == 0 && braces == 0 && angles == 0;
+        if token.is_newline() || token.newline_count() > 0 {
+            if at_root {
+                newline = true;
+            }
+            continue;
+        }
+        if !is_code(token) {
+            continue;
+        }
+        let text = token.text.as_str();
+        if at_root && newline {
+            if matches!(text, ")" | "]" | "," | ";" | "}") || starts_statement(token) {
+                return true;
+            }
+            newline = false;
+        }
+        match text {
+            "(" => parentheses += 1,
+            "[" => brackets += 1,
+            "{" => braces += 1,
+            ")" if parentheses > 0 => parentheses -= 1,
+            "]" if brackets > 0 => brackets -= 1,
+            "}" if braces > 0 => braces -= 1,
+            "<" if is_type_argument_open(tokens, index) => angles += 1,
+            ">" if angles > 0 => angles -= 1,
+            ")" | "]" | "}" | ";" | "," if at_root => return false,
+            _ => {}
+        }
+    }
+    false
 }
 
 fn single_arrow_prefix(tokens: &[Token], parameter: usize) -> bool {
