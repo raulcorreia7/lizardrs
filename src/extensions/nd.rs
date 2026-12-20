@@ -57,9 +57,10 @@ fn nesting_depth(
     let mut depth = 0_i64;
     let mut maximum = 0_i64;
     let mut awaiting = 0_i64;
-    let mut blocks = Vec::<i64>::new();
+    let mut blocks = Vec::<NDBlock>::new();
     let mut conditions = 0_i64;
     let mut previous_else = false;
+    let mut previous_text: Option<String> = None;
     for token in tokens {
         let text = token.text.as_str();
         match text {
@@ -67,9 +68,18 @@ fn nesting_depth(
             ")" => conditions = (conditions - 1).max(0),
             _ => {}
         }
+        let grouped_object = text == "{"
+            && conditions > 0
+            && matches!(previous_text.as_deref(), Some("&&" | "||" | "and" | "or" | "??"));
+        let expression_brace = text == "${" || grouped_object;
         if profile.is_block_end(text) {
-            let released = blocks.pop().unwrap_or(1);
-            depth -= released;
+            match blocks.pop().unwrap_or(NDBlock::Levels(1)) {
+                NDBlock::Levels(released) => depth -= released,
+                NDBlock::Expression(enclosing) => {
+                    depth -= awaiting;
+                    awaiting = enclosing;
+                }
+            }
             if depth < 0 {
                 depth = 0;
                 awaiting = 0;
@@ -87,16 +97,27 @@ fn nesting_depth(
         } else if text == "else" && !token.member_name {
             previous_else = true;
         }
-        if profile.is_block_start(text) {
-            blocks.push(awaiting);
+        if expression_brace {
+            blocks.push(NDBlock::Expression(awaiting));
+            awaiting = 0;
+        } else if profile.is_block_start(text) {
+            blocks.push(NDBlock::Levels(awaiting));
             awaiting = 0;
         } else if text == ";" && conditions == 0 {
             depth -= awaiting;
             awaiting = 0;
             previous_else = false;
         }
+        if !text.trim().is_empty() && text != "\n" && text != "\r" {
+            previous_text = Some(text.to_owned());
+        }
     }
     maximum
+}
+
+enum NDBlock {
+    Levels(i64),
+    Expression(i64),
 }
 
 struct NestingProfile {
