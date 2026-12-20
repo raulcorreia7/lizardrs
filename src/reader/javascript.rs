@@ -1159,7 +1159,7 @@ fn anonymous_arrow_declaration(
     open: usize,
     start_line: i64,
 ) -> Option<PendingArrow> {
-    let previous = previous_code(tokens, open);
+    let previous = generic_arrow_prefix(tokens, open).unwrap_or_else(|| previous_code(tokens, open));
     if previous.is_some_and(|previous| {
         !matches!(
             tokens[previous].text.as_str(),
@@ -1665,7 +1665,9 @@ fn object_property_name(tokens: &[Token], colon: usize) -> Option<String> {
 }
 
 fn arrow_assignment_name(tokens: &[Token], open: usize) -> Option<String> {
-    let equal = previous_code(tokens, open)?;
+    let equal = generic_arrow_prefix(tokens, open)
+        .flatten()
+        .or_else(|| previous_code(tokens, open))?;
     if tokens[equal].text == "?" {
         return Some("(anonymous)".to_owned());
     }
@@ -1686,6 +1688,18 @@ fn arrow_assignment_name(tokens: &[Token], open: usize) -> Option<String> {
         return None;
     }
     Some(tokens[name_index].text.clone())
+}
+
+fn generic_arrow_prefix(tokens: &[Token], open: usize) -> Option<Option<usize>> {
+    let previous = previous_code(tokens, open)?;
+    if tokens[previous].text != ">" {
+        return None;
+    }
+    let type_open = matching_type_argument_open(tokens, previous)?;
+    if !is_type_argument_open(tokens, type_open) {
+        return None;
+    }
+    Some(previous_code(tokens, type_open))
 }
 
 fn typed_assignment_name(tokens: &[Token], equal: usize) -> Option<String> {
