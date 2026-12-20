@@ -1154,7 +1154,7 @@ fn javascript_method_declaration(
     if arrow_after_parameters(tokens, close).is_some() {
         return None;
     }
-    let body_open = function_body_open(tokens, close)?;
+    let body_open = javascript_function_body_open(tokens, close)?;
     if is_method_control_keyword(&tokens[name_index].text)
         && !is_keyword_method_scope(tokens, body_open)
     {
@@ -1239,6 +1239,31 @@ fn is_js_ignored_scope(tokens: &[Token], open: usize) -> bool {
     false
 }
 
+fn javascript_function_body_open(tokens: &[Token], close: usize) -> Option<usize> {
+    let mut close = close;
+    loop {
+        let open = function_body_open(tokens, close)?;
+        if !is_return_type_literal(tokens, open) {
+            return Some(open);
+        }
+        close = matching_delimiter(tokens, open, "{", "}")?;
+    }
+}
+
+fn is_return_type_literal(tokens: &[Token], open: usize) -> bool {
+    let Some(previous) = previous_code(tokens, open) else {
+        return false;
+    };
+    match tokens[previous].text.as_str() {
+        ":" => true,
+        "is" => previous_code(tokens, previous).is_some_and(|before| {
+            is_identifier(&tokens[before].text)
+                && !matches!(tokens[before].text.as_str(), "is" | "typeof")
+        }),
+        _ => false,
+    }
+}
+
 fn javascript_declaration(
     tokens: &[Token],
     keyword: usize,
@@ -1254,7 +1279,7 @@ fn javascript_declaration(
         return None;
     }
     let close = matching_delimiter(tokens, open, "(", ")")?;
-    let body_open = function_body_open(tokens, close)?;
+    let body_open = javascript_function_body_open(tokens, close)?;
     Some(PendingFunction {
         name,
         open,
@@ -1520,6 +1545,10 @@ fn arrow_after_parameters(tokens: &[Token], close: usize) -> Option<usize> {
                 "=>" if depth == 0 => {
                     result = Some(index);
                     break;
+                }
+                "{" if depth == 0 && is_return_type_literal(tokens, index) => {
+                    index = matching_delimiter(tokens, index, "{", "}")? + 1;
+                    continue;
                 }
                 ";" | "{" | "}" if depth == 0 => break,
                 "(" | "[" | "<" => depth += 1,
