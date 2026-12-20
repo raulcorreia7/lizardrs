@@ -142,6 +142,8 @@ impl AnalysisContext {
             indent: self.current_indent,
             space_before: false,
             formal_end: false,
+            jsx_markup: false,
+            jsx_child_brace: false,
         };
         self.source_tokens.push(token.clone());
         self.current_function.tokens.push(token);
@@ -189,7 +191,8 @@ impl AnalysisContext {
         }
         self.fileinfo.token_count += 1;
         self.current_function.token_count += 1;
-        if self.conditions.contains(&token.text)
+        if token.kind != TokenKind::JsxMarkup
+            && self.conditions.contains(&token.text)
             && !token.member_name
             && !token.optional
             && !token.ignored_condition
@@ -206,6 +209,11 @@ impl AnalysisContext {
                     indent: self.current_indent,
                     space_before: token.space_before,
                     formal_end: false,
+                    jsx_markup: token.kind == TokenKind::JsxMarkup,
+                    jsx_child_brace: matches!(
+                        token.kind,
+                        TokenKind::JsxChildBrace | TokenKind::JsxChildBraceClose
+                    ),
                 };
             self.source_tokens.push(source_token.clone());
             self.current_function.tokens.push(source_token);
@@ -358,6 +366,11 @@ impl AnalysisContext {
                     indent: self.current_indent,
                     space_before: token.space_before,
                     formal_end: false,
+                    jsx_markup: token.kind == TokenKind::JsxMarkup,
+                    jsx_child_brace: matches!(
+                        token.kind,
+                        TokenKind::JsxChildBrace | TokenKind::JsxChildBraceClose
+                    ),
                 });
             }
             line += token.newline_count();

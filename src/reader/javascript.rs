@@ -2,7 +2,9 @@ use super::brace::function_body_open;
 use super::common::{is_code, matching_delimiter, next_code, previous_code};
 use crate::analysis::AnalysisContext;
 use crate::reader::ReaderSpec;
-use crate::token::{is_packed_type_argument, tokenize_javascript, tokenize_tsx, Token};
+use crate::token::{
+    is_packed_type_argument, tokenize_javascript, tokenize_tsx, Token, TokenKind,
+};
 use std::collections::BTreeSet;
 
 pub static SPEC: ReaderSpec = ReaderSpec {
@@ -274,6 +276,10 @@ pub fn analyze(
             context.record_implied_semicolon();
         }
         let token = tokens[index].clone();
+        let followed_by_jsx_attribute_end = next_code(&tokens, index + 1).is_some_and(|next| {
+            tokens[next].kind == TokenKind::JsxAttributeEnd
+        });
+        let jsx_attribute_end = token.kind == TokenKind::JsxAttributeEnd;
         if context.newline
             && type_only_end.is_none()
             && is_code(&token)
@@ -356,12 +362,13 @@ pub fn analyze(
                 single_arrow(&tokens, index, context.current_line, expression_arrow.is_none());
         }
 
-        let finish_before_close = expression_arrow.as_ref().is_some_and(|state| {
-            state.arrow_seen
-                && state.depth == 0
-                && ((state.anonymous && matches!(token.text.as_str(), ")" | "]"))
-                    || (token.text == "," && !inside_angle_brackets(&tokens, index)))
-        });
+        let finish_before_close = !followed_by_jsx_attribute_end
+            && expression_arrow.as_ref().is_some_and(|state| {
+                state.arrow_seen
+                    && state.depth == 0
+                    && ((state.anonymous && matches!(token.text.as_str(), ")" | "]"))
+                        || (token.text == "," && !inside_angle_brackets(&tokens, index)))
+            });
         let finish_branch_colon = expression_arrow.as_ref().is_some_and(|state| {
             state.branch
                 && state.arrow_seen
@@ -370,9 +377,10 @@ pub fn analyze(
                 && token.text == ":"
                 && is_ternary_colon(&tokens, index)
         });
-        let finish_branch_semicolon = expression_arrow.as_ref().is_some_and(|state| {
-            state.branch && state.arrow_seen && state.depth == 0 && token.text == ";"
-        });
+        let finish_branch_semicolon = !jsx_attribute_end
+            && expression_arrow.as_ref().is_some_and(|state| {
+                state.branch && state.arrow_seen && state.depth == 0 && token.text == ";"
+            });
         if finish_before_close || finish_branch_colon || finish_branch_semicolon {
             finish_expression_arrow(
                 context,
@@ -412,6 +420,17 @@ pub fn analyze(
         }
 
         let processed = context.process_token(token);
+        if jsx_attribute_end
+            && expression_arrow.as_ref().is_some_and(|state| {
+                state.arrow_seen && state.depth == 0
+            })
+        {
+            finish_expression_arrow(
+                context,
+                &mut expression_arrow,
+                &mut expression_arrow_stack,
+            );
+        }
         let actual_line = context.current_line;
         mark_formal_end(&mut formal_ends, context, index);
 
@@ -606,6 +625,10 @@ pub fn analyze(
                         }
                     }
                     match token.text.as_str() {
+                        "{" if token.kind == TokenKind::JsxChildBrace => state.depth += 1,
+                        "}" if token.kind == TokenKind::JsxChildBraceClose => {
+                            state.depth = state.depth.saturating_sub(1);
+                        }
                         "(" | "[" => state.depth += 1,
                         "{" => {
                             state.depth += 1;
@@ -623,6 +646,7 @@ pub fn analyze(
                     }
                     if state.depth == 0
                         && !closes_nested_brace
+                        && !followed_by_jsx_attribute_end
                         && ((state.anonymous && matches!(token.text.as_str(), ")" | "]"))
                             || token.text == "}")
                     {
@@ -641,6 +665,14 @@ pub fn analyze(
 
         if let Some(processed) = processed {
             if processed.interpolation_delimiter {
+                continue;
+            }
+            if processed.kind == TokenKind::JsxChildBrace {
+                brace_dispositions.push(true);
+                continue;
+            }
+            if processed.kind == TokenKind::JsxChildBraceClose {
+                brace_dispositions.pop();
                 continue;
             }
             match processed.text.as_str() {
@@ -1253,6 +1285,9 @@ fn is_class_header(tokens: &[Token], open: usize) -> bool {
 }
 
 fn is_type_literal(tokens: &[Token], index: usize) -> bool {
+    if tokens[index].kind == TokenKind::JsxChildBrace {
+        return false;
+    }
     if inside_angle_brackets(tokens, index) {
         return true;
     }

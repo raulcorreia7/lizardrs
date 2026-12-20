@@ -6,6 +6,10 @@ pub enum TokenKind {
     Whitespace,
     Newline,
     Preprocessor,
+    JsxMarkup,
+    JsxChildBrace,
+    JsxChildBraceClose,
+    JsxAttributeEnd,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -34,7 +38,7 @@ impl Token {
         }
     }
 
-    fn with_kind(text: impl Into<String>, kind: TokenKind) -> Self {
+    pub(crate) fn with_kind(text: impl Into<String>, kind: TokenKind) -> Self {
         Self {
             text: text.into(),
             kind,
@@ -94,12 +98,34 @@ impl Token {
     pub fn is_code(&self) -> bool {
         matches!(
             self.kind,
-            TokenKind::Code | TokenKind::Regex | TokenKind::Preprocessor
+            TokenKind::Code
+                | TokenKind::Regex
+                | TokenKind::Preprocessor
+                | TokenKind::JsxMarkup
+                | TokenKind::JsxChildBrace
+                | TokenKind::JsxChildBraceClose
+                | TokenKind::JsxAttributeEnd
         )
     }
 
     pub fn newline() -> Self {
         Self::with_kind("\n", TokenKind::Newline)
+    }
+
+    pub fn jsx_markup(text: impl Into<String>) -> Self {
+        Self::with_kind(text, TokenKind::JsxMarkup)
+    }
+
+    pub fn jsx_child_brace() -> Self {
+        Self::with_kind("{", TokenKind::JsxChildBrace)
+    }
+
+    pub fn jsx_child_brace_close() -> Self {
+        Self::with_kind("}", TokenKind::JsxChildBraceClose)
+    }
+
+    pub fn jsx_attribute_end() -> Self {
+        Self::with_kind(";", TokenKind::JsxAttributeEnd)
     }
 
     pub fn newline_count(&self) -> i64 {
@@ -254,6 +280,7 @@ pub fn tokenize_tsx(source: &str) -> Vec<Token> {
     } else {
         tokenize_with_options(source, options)
     };
+    let tokens = crate::tsx::tokenize_jsx(tokens);
     finish_javascript_tokens(pack_tsx_type_arguments(tokens))
 }
 

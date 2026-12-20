@@ -67,6 +67,8 @@ pub struct SourceToken {
     pub indent: usize,
     pub space_before: bool,
     pub formal_end: bool,
+    pub jsx_markup: bool,
+    pub jsx_child_brace: bool,
 }
 
 #[derive(Clone, Debug)]
