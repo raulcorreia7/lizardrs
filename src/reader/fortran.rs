@@ -8,6 +8,8 @@ pub static SPEC: ReaderSpec = ReaderSpec {
     language_names: &["fortran"],
     conditions: &["if", "do", "case", ".and.", ".or."],
     tokenize,
+    tokenize_with_filename: Some(tokenize_for_filename),
+    conditions_case_insensitive: true,
     analyze,
 };
 

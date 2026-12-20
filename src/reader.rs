@@ -2,6 +2,7 @@ use crate::analysis::AnalysisContext;
 use crate::token::Token;
 
 pub type TokenizeFn = fn(&str) -> Vec<Token>;
+pub type FilenameTokenizeFn = fn(&str, &str) -> Vec<Token>;
 pub type AnalyzeFn = fn(&str, Vec<Token>, &mut AnalysisContext) -> Result<(), String>;
 
 #[derive(Clone, Copy, Debug)]
@@ -9,14 +10,16 @@ pub struct ReaderSpec {
     pub extensions: &'static [&'static str],
     pub language_names: &'static [&'static str],
     pub conditions: &'static [&'static str],
+    pub conditions_case_insensitive: bool,
     pub tokenize: TokenizeFn,
+    pub tokenize_with_filename: Option<FilenameTokenizeFn>,
     pub analyze: AnalyzeFn,
 }
 
 impl ReaderSpec {
     pub fn tokenize_source(&self, filename: &str, source: &str) -> Vec<Token> {
-        if self.language_names.contains(&"fortran") {
-            return fortran::tokenize_for_filename(filename, source);
+        if let Some(tokenize) = self.tokenize_with_filename {
+            return tokenize(filename, source);
         }
         (self.tokenize)(source)
     }

@@ -44,6 +44,7 @@ pub struct AnalysisContext {
     pub stacked_functions: Vec<FunctionInfo>,
     pub nesting_stack: Vec<Nesting>,
     pub conditions: BTreeSet<String>,
+    pub conditions_case_insensitive: bool,
     pub extension_counters: BTreeMap<String, i64>,
     pub extension_text: BTreeMap<String, String>,
     pub extension_lists: BTreeMap<String, Vec<String>>,
@@ -71,6 +72,7 @@ impl AnalysisContext {
             stacked_functions: Vec::new(),
             nesting_stack: Vec::new(),
             conditions: conditions.iter().map(|condition| (*condition).to_owned()).collect(),
+            conditions_case_insensitive: false,
             extension_counters: BTreeMap::new(),
             extension_text: BTreeMap::new(),
             extension_lists: BTreeMap::new(),
@@ -252,7 +254,7 @@ impl AnalysisContext {
         if self.conditions.contains(&token.text) {
             return true;
         }
-        self.language_names.iter().any(|name| name == "fortran")
+        self.conditions_case_insensitive
             && self.conditions.iter().any(|condition| {
                 condition.eq_ignore_ascii_case(&token.text)
             })

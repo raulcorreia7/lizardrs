@@ -8,6 +8,8 @@ pub static SPEC: ReaderSpec = ReaderSpec {
     language_names: &["dart"],
     conditions: &["if", "for", "while", "catch", "on", "&&", "||", "case", "?", "??", "??="],
     tokenize,
+    tokenize_with_filename: None,
+    conditions_case_insensitive: false,
     analyze,
 };
 

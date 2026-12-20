@@ -8,6 +8,8 @@ pub static SPEC: ReaderSpec = ReaderSpec {
     language_names: &["python"],
     conditions: &["if", "elif", "for", "while", "except", "finally", "and", "or"],
     tokenize: tokenize_script,
+    tokenize_with_filename: None,
+    conditions_case_insensitive: false,
     analyze,
 };
 

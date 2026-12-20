@@ -10,6 +10,8 @@ pub static SPEC: ReaderSpec = ReaderSpec {
         "do", "&&", "||", "and", "or", "?", ":",
     ],
     tokenize,
+    tokenize_with_filename: None,
+    conditions_case_insensitive: false,
     analyze,
 };
 

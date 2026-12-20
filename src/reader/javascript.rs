@@ -12,6 +12,8 @@ pub static SPEC: ReaderSpec = ReaderSpec {
     language_names: &["javascript", "js"],
     conditions: &["if", "for", "while", "catch", "&&", "||", "??", "case", "?"],
     tokenize: tokenize_javascript,
+    tokenize_with_filename: None,
+    conditions_case_insensitive: false,
     analyze,
 };
 
@@ -20,6 +22,8 @@ pub static TYPESCRIPT_SPEC: ReaderSpec = ReaderSpec {
     language_names: &["typescript", "ts"],
     conditions: &["if", "for", "while", "catch", "&&", "||", "??", "case", "?"],
     tokenize: tokenize_javascript,
+    tokenize_with_filename: None,
+    conditions_case_insensitive: false,
     analyze,
 };
 
@@ -28,6 +32,8 @@ pub static TSX_SPEC: ReaderSpec = ReaderSpec {
     language_names: &["tsx", "jsx"],
     conditions: &["if", "for", "while", "catch", "&&", "||", "??", "case", "?"],
     tokenize: tokenize_tsx,
+    tokenize_with_filename: None,
+    conditions_case_insensitive: false,
     analyze,
 };
 

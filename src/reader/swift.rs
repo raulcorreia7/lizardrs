@@ -7,6 +7,8 @@ pub static SPEC: ReaderSpec = ReaderSpec {
     language_names: &["swift"],
     conditions: &["if", "for", "while", "catch", "guard", "&&", "||", "case", "?"],
     tokenize,
+    tokenize_with_filename: None,
+    conditions_case_insensitive: false,
     analyze,
 };
 

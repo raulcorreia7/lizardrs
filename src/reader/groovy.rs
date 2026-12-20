@@ -14,6 +14,8 @@ pub static SPEC: ReaderSpec = ReaderSpec {
         "if", "for", "while", "catch", "&&", "||", "case", "?", "?:", "?=",
     ],
     tokenize,
+    tokenize_with_filename: None,
+    conditions_case_insensitive: false,
     analyze,
 };
 

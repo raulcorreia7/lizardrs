@@ -8,6 +8,8 @@ pub static SPEC: ReaderSpec = ReaderSpec {
     language_names: &["plsql", "pl/sql"],
     conditions: &["if", "elsif", "when", "while", "for", "and", "or"],
     tokenize,
+    tokenize_with_filename: None,
+    conditions_case_insensitive: true,
     analyze,
 };
 
@@ -27,6 +29,7 @@ pub fn analyze(
     let mut pending: Option<PendingFunction> = None;
     let mut active_parameters: Option<(usize, usize)> = None;
     let mut begin_depth = 0usize;
+    let mut loop_has_control = false;
 
     for index in 0..tokens.len() {
         let token = tokens[index].clone();
@@ -37,6 +40,27 @@ pub fn analyze(
         }
 
         let processed = context.process_token(token);
+        let in_body = begin_depth > 0;
+        if in_body {
+            if let Some(processed_token) = processed.as_ref() {
+                if processed_token.text.eq_ignore_ascii_case("for")
+                    || processed_token.text.eq_ignore_ascii_case("while")
+                {
+                    loop_has_control = true;
+                } else if processed_token.text.eq_ignore_ascii_case("loop") {
+                    if !loop_has_control {
+                        context.add_condition(1);
+                    }
+                    loop_has_control = false;
+                } else if processed_token
+                    .text
+                    .get(..4)
+                    .is_some_and(|prefix| prefix.eq_ignore_ascii_case("end_"))
+                {
+                    loop_has_control = false;
+                }
+            }
+        }
         let actual_line = context.current_line;
         if pending.as_ref().is_some_and(|function| function.name_index == index) {
             let function = pending.take().expect("pending PL/SQL function");
@@ -148,11 +172,15 @@ fn tokenize(source: &str) -> Vec<Token> {
     let tokens = tokenize_with_options(
         source,
         TokenizeOptions {
-            collapse_shift_operators: true,
+            plsql: true,
             ..TokenizeOptions::default()
         },
     );
-    let mut merged = Vec::new();
+    normalize_plsql_tokens(tokens)
+}
+
+fn normalize_plsql_tokens(tokens: Vec<Token>) -> Vec<Token> {
+    let mut merged = Vec::with_capacity(tokens.len());
     let mut index = 0;
     while index < tokens.len() {
         if tokens[index].text.eq_ignore_ascii_case("end") {
@@ -163,23 +191,32 @@ fn tokenize(source: &str) -> Vec<Token> {
             {
                 next += 1;
             }
-            if next < tokens.len()
-                && ["if", "loop", "case"]
-                    .iter()
-                    .any(|keyword| tokens[next].text.eq_ignore_ascii_case(keyword))
+            if next < tokens.len() && is_plsql_end_keyword(&tokens[next].text) {
+                let mut token = Token::new(format!(
+                    "END_{}",
+                    tokens[next].text.to_uppercase()
+                ));
+                token.space_before = tokens[index].space_before;
+                merged.push(token);
+                index = next + 1;
+                continue;
+            }
+        }
+        if tokens[index].text.eq_ignore_ascii_case("exit") {
+            let mut next = index + 1;
+            while next < tokens.len()
+                && tokens[next].is_whitespace()
+                && !tokens[next].is_newline()
             {
-                merged.push(Token::new(format!("END_{}", tokens[next].text.to_uppercase())));
+                next += 1;
+            }
+            if next < tokens.len() && tokens[next].text.eq_ignore_ascii_case("when") {
+                merged.push(tokens[index].clone());
                 index = next + 1;
                 continue;
             }
         }
         let mut token = tokens[index].clone();
-        if token.is_code() {
-            let lower = token.text.to_lowercase();
-            if matches!(lower.as_str(), "if" | "elsif" | "when" | "while" | "for" | "and" | "or") {
-                token.text = lower;
-            }
-        }
         if token.is_whitespace() {
             token = Token::new(token.text);
         }
@@ -187,4 +224,10 @@ fn tokenize(source: &str) -> Vec<Token> {
         index += 1;
     }
     merged
+}
+
+fn is_plsql_end_keyword(token: &str) -> bool {
+    ["if", "loop", "case", "while", "for"]
+        .iter()
+        .any(|keyword| token.eq_ignore_ascii_case(keyword))
 }

@@ -11,6 +11,8 @@ pub static SPEC: ReaderSpec = ReaderSpec {
         "and", "or", "AND", "OR", "case", "CASE",
     ],
     tokenize,
+    tokenize_with_filename: None,
+    conditions_case_insensitive: false,
     analyze,
 };
 

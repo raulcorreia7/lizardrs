@@ -7,6 +7,8 @@ pub static SPEC: ReaderSpec = ReaderSpec {
     language_names: &["scala"],
     conditions: &["if", "for", "while", "catch", "do", "&&", "||", "case"],
     tokenize: tokenize_scala,
+    tokenize_with_filename: None,
+    conditions_case_insensitive: false,
     analyze,
 };
 

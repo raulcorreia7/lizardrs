@@ -9,6 +9,8 @@ pub static SPEC: ReaderSpec = ReaderSpec {
         "if", "for", "while", "altstep", "alt", "interleave", "goto", "and", "or", "xor", "case",
     ],
     tokenize: tokenize_c_like,
+    tokenize_with_filename: None,
+    conditions_case_insensitive: false,
     analyze,
 };
 

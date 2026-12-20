@@ -7,6 +7,8 @@ pub static SPEC: ReaderSpec = ReaderSpec {
     language_names: &["zig"],
     conditions: &["if", "for", "while", "try", "catch", "and", "or", "orelse", "=>"],
     tokenize: tokenize_c_like,
+    tokenize_with_filename: None,
+    conditions_case_insensitive: false,
     analyze,
 };
 

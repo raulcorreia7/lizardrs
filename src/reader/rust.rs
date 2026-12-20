@@ -7,6 +7,8 @@ pub static SPEC: ReaderSpec = ReaderSpec {
     language_names: &["rust"],
     conditions: &["if", "for", "while", "loop", "catch", "where", "&&", "||", "?"],
     tokenize: tokenize_rust,
+    tokenize_with_filename: None,
+    conditions_case_insensitive: false,
     analyze,
 };
 

@@ -55,6 +55,8 @@ The registry is ordered and contains one `ReaderSpec` per reference reader. File
 
 Readers own language-specific lexical rules and structural state machines. Shared C-like, script, delimiter, and lookahead helpers are reusable, but a reader never inherits another reader's function-recognition rules accidentally. Vue, Svelte, TSX, and JSX compose the JavaScript/TypeScript machinery with their own markup scanners.
 
+`ReaderSpec::tokenize_with_filename` is the optional filename-aware lexical hook, and `conditions_case_insensitive` declares the reader's condition-matching policy. These policies belong to each reader; the analyzer does not dispatch on language aliases.
+
 ## Tokens, metrics, and analysis
 
 `Token` preserves source text and carries a kind plus metadata needed by readers and extensions (`member_name`, optional/ignored condition, indentation, spacing, and source line). Tokenization is lazy where practical. File input removes a UTF-8 BOM, uses universal newlines, and ignores invalid UTF-8 bytes like the reference's `auto_read`; malformed input must terminate without a panic or hang.

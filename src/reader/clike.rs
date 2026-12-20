@@ -11,6 +11,8 @@ pub static SPEC: ReaderSpec = ReaderSpec {
     language_names: &["cpp", "c"],
     conditions: &["if", "for", "while", "catch", "&&", "||", "case", "?"],
     tokenize: tokenize_c_family,
+    tokenize_with_filename: None,
+    conditions_case_insensitive: false,
     analyze,
 };
 

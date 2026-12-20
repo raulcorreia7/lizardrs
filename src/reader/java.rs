@@ -8,6 +8,8 @@ pub static SPEC: ReaderSpec = ReaderSpec {
     language_names: &["java"],
     conditions: &["if", "for", "while", "catch", "&&", "||", "case", "?"],
     tokenize: tokenize_c_like,
+    tokenize_with_filename: None,
+    conditions_case_insensitive: false,
     analyze,
 };
 

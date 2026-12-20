@@ -10,6 +10,8 @@ pub static SPEC: ReaderSpec = ReaderSpec {
         "IF", "ELSE IF", "ELSEIF", "UNTIL", "TIMES", "VARYING", "AT END", "AND", "OR", "WHEN",
     ],
     tokenize,
+    tokenize_with_filename: None,
+    conditions_case_insensitive: false,
     analyze,
 };
 

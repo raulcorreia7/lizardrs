@@ -158,6 +158,7 @@ pub struct TokenizeOptions {
     pub c_family: bool,
     pub cpp_raw_strings: bool,
     pub ruby_regex: bool,
+    pub plsql: bool,
 }
 
 impl Default for TokenizeOptions {
@@ -177,6 +178,7 @@ impl Default for TokenizeOptions {
             c_family: false,
             cpp_raw_strings: false,
             ruby_regex: false,
+            plsql: false,
         }
     }
 }
@@ -645,6 +647,7 @@ pub fn tokenize_script(source: &str) -> Vec<Token> {
             c_family: false,
             cpp_raw_strings: false,
             ruby_regex: false,
+            plsql: false,
         },
     )
 }
@@ -1474,6 +1477,13 @@ fn tokenize_with_options_impl(
             continue;
         }
 
+        if options.plsql && rest.starts_with("--") {
+            let end = rest.find('\n').unwrap_or(rest.len());
+            tokens.push(Token::with_kind(&rest[..end], TokenKind::Comment));
+            position += end;
+            continue;
+        }
+
         if options.c_comments && rest.starts_with("//") {
             let end = rest.find('\n').unwrap_or(rest.len());
             tokens.push(Token::with_kind(&rest[..end], TokenKind::Comment));
@@ -1532,6 +1542,14 @@ fn tokenize_with_options_impl(
             tokens.push(Token::with_kind(&rest[..end], TokenKind::Preprocessor));
             position += end;
             continue;
+        }
+
+        if options.plsql {
+            if let Some(end) = plsql_alternative_quote_end(rest) {
+                tokens.push(Token::new(&rest[..end]));
+                position += end;
+                continue;
+            }
         }
 
         if options.cpp_raw_strings {
@@ -1623,7 +1641,9 @@ fn tokenize_with_options_impl(
             } else {
                 rest.char_indices()
                     .find_map(|(index, next)| {
-                        (!(next.is_ascii_alphanumeric() || matches!(next, '_' | '.' | '\'')))
+                        (!(next.is_ascii_alphanumeric()
+                            || matches!(next, '_' | '\'')
+                            || (!options.plsql && next == '.')))
                             .then_some(index)
                     })
                     .unwrap_or(rest.len())
@@ -1657,6 +1677,7 @@ fn tokenize_with_options_impl(
                 let text = **operator;
                 rest.starts_with(text)
                     && (options.collapse_shift_operators || (text != "<<" && text != ">>"))
+                    && (!options.plsql || text != "..")
             })
             .copied()
             .unwrap_or_else(|| &rest[..character.len_utf8()]);
@@ -2599,6 +2620,44 @@ fn cpp_raw_string_end(source: &str) -> Option<usize> {
         return None;
     }
     None
+}
+
+fn plsql_alternative_quote_end(source: &str) -> Option<usize> {
+    let bytes = source.as_bytes();
+    let mut prefix = usize::from(matches!(bytes.first().copied(), Some(b'n' | b'N')));
+    if !matches!(bytes.get(prefix).copied(), Some(b'q' | b'Q')) {
+        return None;
+    }
+    prefix += 1;
+    if bytes.get(prefix).copied() != Some(b'\'') {
+        return None;
+    }
+    let opening = prefix + 1;
+    let first = source[opening..].chars().next()?;
+    if first.is_whitespace() {
+        return None;
+    }
+    let (body_start, closing) = match first {
+        '[' => (opening + 1, "]'"),
+        '{' => (opening + 1, "}'"),
+        '(' => (opening + 1, ")'"),
+        '<' => (opening + 1, ">'"),
+        _ => {
+            let body_start = opening + first.len_utf8();
+            let mut search = body_start;
+            while let Some(relative) = source[search..].find(first) {
+                let close = search + relative;
+                let after = close + first.len_utf8();
+                if source[after..].starts_with('\'') {
+                    return Some(after + 1);
+                }
+                search = after;
+            }
+            return None;
+        }
+    };
+    let relative = source[body_start..].find(closing)?;
+    Some(body_start + relative + closing.len())
 }
 
 fn string_end(source: &str, options: TokenizeOptions) -> Option<usize> {

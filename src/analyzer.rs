@@ -21,6 +21,7 @@ pub fn analyze_source_code_with_extensions(
         reader.language_names,
         reader.conditions,
     );
+    context.conditions_case_insensitive = reader.conditions_case_insensitive;
     context.extensions = extensions.to_vec();
     context.record_tokens = extensions.iter().any(|extension| extension.needs_tokens());
     for extension in extensions {
