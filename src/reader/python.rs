@@ -570,7 +570,7 @@ fn next_python_code(tokens: &[Token], mut index: usize) -> Option<usize> {
     None
 }
 
-fn is_python_identifier(text: &str) -> bool {
+pub(crate) fn is_python_identifier(text: &str) -> bool {
     let mut characters = text.chars();
     let Some(first) = characters.next() else {
         return false;
@@ -1180,17 +1180,17 @@ fn read_format(
     None
 }
 
-fn flush_code(
+pub(crate) fn flush_code_with_tokenizer(
     source: &str,
     start: usize,
     end: usize,
     output: &mut Vec<Token>,
-    role: TokenRole,
+    tokenize: fn(&str) -> Vec<Token>,
 ) {
     if start >= end {
         return;
     }
-    let mut tokens = tokenize_script(&source[start..end]);
+    let mut tokens = tokenize(&source[start..end]);
     if let Some(first) = tokens.first_mut() {
         if first.is_code() && start > 0 {
             first.space_before = source[..start]
@@ -1199,10 +1199,21 @@ fn flush_code(
                 .is_some_and(char::is_whitespace);
         }
     }
-    for token in &mut tokens {
+    output.append(&mut tokens);
+}
+
+fn flush_code(
+    source: &str,
+    start: usize,
+    end: usize,
+    output: &mut Vec<Token>,
+    role: TokenRole,
+) {
+    let first_output = output.len();
+    flush_code_with_tokenizer(source, start, end, output, tokenize_script);
+    for token in &mut output[first_output..] {
         apply_token_role(token, role);
     }
-    output.append(&mut tokens);
 }
 
 fn push_token(
