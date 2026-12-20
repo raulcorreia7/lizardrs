@@ -76,6 +76,8 @@ impl<'a> PhpAnalyzer<'a> {
         let hash_comment = token.is_comment() && token.text.starts_with('#');
         let processed = self.context.process_token_ref(&token);
         if hash_comment && processed.is_none() && !self.context.generated_code {
+            self.context.add_nloc(i64::from(self.context.newline));
+            self.context.newline = false;
             self.context.fileinfo.token_count += 1;
             self.context.current_function.token_count += 1;
         }
