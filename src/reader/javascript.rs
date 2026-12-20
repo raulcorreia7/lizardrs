@@ -1860,13 +1860,40 @@ fn is_type_argument_open(tokens: &[Token], index: usize) -> bool {
     can_take_type_arguments(text) || expression_prefix
 }
 
+fn computed_method_open(tokens: &[Token], close: usize) -> Option<usize> {
+    if tokens[close].text != "]" {
+        return None;
+    }
+    let mut depth = 1_usize;
+    for index in (0..close).rev() {
+        if !is_code(&tokens[index]) {
+            continue;
+        }
+        match tokens[index].text.as_str() {
+            "]" => depth += 1,
+            "[" => {
+                depth -= 1;
+                if depth == 0 {
+                    let before = previous_code(tokens, index)?;
+                    return matches!(tokens[before].text.as_str(), "{" | "," | ";")
+                        .then_some(index);
+                }
+            }
+            "{" | ";" if depth == 1 => return None,
+            _ => {}
+        }
+    }
+    None
+}
+
 fn javascript_method_declaration(
     tokens: &[Token],
     open: usize,
     start_line: i64,
 ) -> Option<PendingFunction> {
     let name_index = previous_code(tokens, open)?;
-    if !is_code(&tokens[name_index]) || !is_identifier(&tokens[name_index].text) {
+    let computed = computed_method_open(tokens, name_index).is_some();
+    if !computed && (!is_code(&tokens[name_index]) || !is_identifier(&tokens[name_index].text)) {
         return None;
     }
     let member_call = previous_code(tokens, name_index)
@@ -1890,10 +1917,14 @@ fn javascript_method_declaration(
     {
         return None;
     }
-    let name = previous_code(tokens, name_index)
-        .filter(|previous| matches!(tokens[*previous].text.as_str(), "get" | "set"))
-        .map(|previous| format!("{} {}", tokens[previous].text, tokens[name_index].text))
-        .unwrap_or_else(|| tokens[name_index].text.clone());
+    let name = if computed {
+        "(anonymous)".to_owned()
+    } else {
+        previous_code(tokens, name_index)
+            .filter(|previous| matches!(tokens[*previous].text.as_str(), "get" | "set"))
+            .map(|previous| format!("{} {}", tokens[previous].text, tokens[name_index].text))
+            .unwrap_or_else(|| tokens[name_index].text.clone())
+    };
     let optimistic_owner = has_optimistic_object_owner(tokens, body_open);
     Some(PendingFunction {
         name,
