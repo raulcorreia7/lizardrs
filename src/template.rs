@@ -1,5 +1,5 @@
 use crate::token::{
-    regex_end, tokenize_javascript as tokenize_javascript_code, tokenize_with_options, Token,
+    regex_end, tokenize_javascript as tokenize_javascript_code, tokenize_with_options_into, Token,
     TokenizeOptions,
 };
 
@@ -7,7 +7,7 @@ pub(crate) fn tokenize_atomic(source: &str, options: TokenizeOptions) -> Vec<Tok
     let mut result = Vec::new();
     let mut position = 0;
     while let Some(start) = find_template_start(source, position) {
-        result.extend(tokenize_with_options(&source[position..start], options));
+        tokenize_with_options_into(&source[position..start], options, &mut result);
         let (end, expressions) = template_end(source, start);
         let mut token = Token::new(&source[start..end]);
         if let Some(expressions) = expressions {
@@ -22,7 +22,7 @@ pub(crate) fn tokenize_atomic(source: &str, options: TokenizeOptions) -> Vec<Tok
         result.push(token);
         position = end;
     }
-    result.extend(tokenize_with_options(&source[position..], options));
+    tokenize_with_options_into(&source[position..], options, &mut result);
     result
 }
 
@@ -30,7 +30,7 @@ pub(crate) fn tokenize_javascript(source: &str, options: TokenizeOptions) -> Vec
     let mut result = Vec::new();
     let mut position = 0;
     while let Some(start) = find_template_start(source, position) {
-        result.extend(tokenize_with_options(&source[position..start], options));
+        tokenize_with_options_into(&source[position..start], options, &mut result);
         let (end, expressions) = template_end(source, start);
         if let Some(expressions) = expressions {
             result.extend(split_template(source, start, end, &expressions));
@@ -39,7 +39,7 @@ pub(crate) fn tokenize_javascript(source: &str, options: TokenizeOptions) -> Vec
         }
         position = end;
     }
-    result.extend(tokenize_with_options(&source[position..], options));
+    tokenize_with_options_into(&source[position..], options, &mut result);
     result
 }
 

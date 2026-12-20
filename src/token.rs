@@ -844,7 +844,9 @@ fn tokenize_ruby_impl(source: &str, fragment: bool) -> Vec<Token> {
     let tokens = if source.contains("#{") {
         tokenize_ruby_interpolated_stream(source, options, fragment)
     } else {
-        tokenize_with_options_impl(source, options, fragment)
+        let mut out = Vec::new();
+        tokenize_with_options_impl(source, options, fragment, &mut out);
+        out
     };
     let mut tokens = normalize_ruby_tokens(tokens);
     mark_ruby_member_names(&mut tokens);
@@ -861,7 +863,8 @@ fn tokenize_ruby_interpolated_stream(
     let mut current = source.to_owned();
     let mut is_fragment = fragment;
     loop {
-        let tokens = tokenize_with_options_impl(&current, options, is_fragment);
+        let mut tokens = Vec::new();
+        tokenize_with_options_impl(&current, options, is_fragment, &mut tokens);
         let mut cursor = 0_usize;
         let mut restarted = false;
         for token in tokens {
@@ -1672,15 +1675,26 @@ fn mark_rust_closures(tokens: &mut [Token]) {
 }
 
 pub fn tokenize_with_options(source: &str, options: TokenizeOptions) -> Vec<Token> {
-    tokenize_with_options_impl(source, options, false)
+    let mut tokens = Vec::new();
+    tokenize_with_options_impl(source, options, false, &mut tokens);
+    tokens
+}
+
+pub(crate) fn tokenize_with_options_into(
+    source: &str,
+    options: TokenizeOptions,
+    tokens: &mut Vec<Token>,
+) {
+    tokenize_with_options_impl(source, options, false, tokens);
 }
 
 fn tokenize_with_options_impl(
     source: &str,
     options: TokenizeOptions,
     fragment: bool,
-) -> Vec<Token> {
-    let mut tokens = Vec::new();
+    tokens: &mut Vec<Token>,
+) {
+    let start_len = tokens.len();
     let mut position = 0;
     let regex_jump_scan = options.regex_literals && !options.jsx_regex && has_operator_slash(source);
     let ruby_heredoc_ranges = if options.ruby_regex && ruby_append_regex(source) {
@@ -1703,6 +1717,11 @@ fn tokenize_with_options_impl(
         }
 
         if character == '\n' || character == '\r' {
+            if character == '\r' && !rest.starts_with("\r\n") && options.javascript_numbers {
+                tokens.push(Token::with_kind("\r", TokenKind::Whitespace));
+                position += 1;
+                continue;
+            }
             let width = if character == '\r' && rest.starts_with("\r\n") {
                 2
             } else {
@@ -2034,8 +2053,7 @@ fn tokenize_with_options_impl(
         tokens.push(Token::new(operator));
         position += operator.len();
     }
-    mark_token_spacing(source, &mut tokens, options.javascript_numbers);
-    tokens
+    mark_token_spacing(source, &mut tokens[start_len..], options.javascript_numbers);
 }
 
 fn combine_javascript_optional_names(tokens: Vec<Token>) -> Vec<Token> {
@@ -2789,6 +2807,8 @@ fn read_type_arguments_tokens(
                 }
                 idx = open_bt.0;
                 continue;
+            } else {
+                break;
             }
         }
         match text {
@@ -2854,21 +2874,32 @@ fn find_matching_template_backtick_rev(
         }
         let text = tokens[idx].text.as_str();
         if text == "}" {
-            if track_nested {
-                brace_depth += 1;
-                nested = true;
-            }
+            brace_depth += 1;
         } else if text == "${" {
-            if track_nested {
-                if brace_depth > 0 {
-                    brace_depth -= 1;
-                }
-            }
+            brace_depth = brace_depth.saturating_sub(1);
         } else if text == "`" {
             if brace_depth == 0 {
                 return Some((idx, nested));
             }
-            // Inner template backtick inside `${...}`: keep scanning until outer backtick.
+        } else if brace_depth > 0 && text.contains('`') {
+            // Opaque interpolation token containing a nested template literal (e.g. `` `?${x}` ``).
+            nested = true;
+            if !track_nested {
+                // Without nested-template tracking, Python's raw `_quoted_start` stops at the
+                // inner backtick and exposes operators (`?`, `=`, `(`, `)`, etc.) inside the
+                // interpolation; reject if it contains non-type syntax.
+                let has_non_type = text.contains('?')
+                    || text.contains('=')
+                    || text.contains(';')
+                    || text.contains('(')
+                    || text.contains(')')
+                    || text.contains('!')
+                    || text.contains("&&")
+                    || text.contains("||");
+                if has_non_type {
+                    return None;
+                }
+            }
         }
     }
     None
