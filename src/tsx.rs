@@ -1,4 +1,4 @@
-use crate::token::Token;
+use crate::token::{Token, TokenKind};
 
 pub(crate) fn tokenize_jsx(tokens: Vec<Token>) -> Vec<Token> {
     let limit = tokens.len();
@@ -264,6 +264,12 @@ impl JsxParser {
                 self.output.truncate(saved_output);
                 *markup = saved_markup;
             }
+            if self.tokens[self.index].kind == TokenKind::Regex
+                && self.tokens[self.index].text.starts_with("/{")
+                && self.parse_regex_child(markup).is_some()
+            {
+                continue;
+            }
             if self.tokens[self.index].text == "{" {
                 self.flush_markup(markup);
                 let close = brace_close(&self.tokens, self.index + 1, self.limit)?;
@@ -279,6 +285,29 @@ impl JsxParser {
             self.append_markup(markup, self.index);
             self.index += 1;
         }
+    }
+
+    fn parse_regex_child(&mut self, markup: &mut String) -> Option<()> {
+        let token = self.tokens[self.index].clone();
+        let (inner, suffix) = regex_child_parts(&token.text)?;
+        markup.push('/');
+        self.flush_markup(markup);
+        self.output.push(Token::jsx_child_brace());
+        let inner_tokens = crate::token::tokenize_tsx(inner);
+        let mut nested = JsxParser {
+            tokens: inner_tokens,
+            index: 0,
+            output: Vec::new(),
+            limit: 0,
+        };
+        let limit = nested.tokens.len();
+        nested.limit = limit;
+        nested.run_code(0, limit);
+        self.output.append(&mut nested.output);
+        self.output.push(Token::jsx_child_brace_close());
+        markup.push_str(suffix);
+        self.index += 1;
+        Some(())
     }
 
     fn parse_closing_tag(&mut self, markup: &mut String) -> Option<()> {
@@ -327,6 +356,45 @@ impl JsxParser {
                 .push(Token::jsx_markup(std::mem::take(markup)));
         }
     }
+}
+
+fn regex_child_parts(text: &str) -> Option<(&str, &str)> {
+    let rest = text.strip_prefix("/{")?;
+    let mut depth = 1_usize;
+    let mut quote = None;
+    let mut escaped = false;
+    for (index, character) in rest.char_indices() {
+        if escaped {
+            escaped = false;
+            continue;
+        }
+        if character == '\\' {
+            escaped = true;
+            continue;
+        }
+        if let Some(delimiter) = quote {
+            if character == delimiter {
+                quote = None;
+            }
+            continue;
+        }
+        if matches!(character, '\'' | '"' | '`') {
+            quote = Some(character);
+            continue;
+        }
+        match character {
+            '{' => depth += 1,
+            '}' => {
+                depth -= 1;
+                if depth == 0 {
+                    let suffix = &rest[index + 1..];
+                    return suffix.starts_with('/').then_some((&rest[..index], suffix));
+                }
+            }
+            _ => {}
+        }
+    }
+    None
 }
 
 fn brace_close(tokens: &[Token], start: usize, limit: usize) -> Option<usize> {
