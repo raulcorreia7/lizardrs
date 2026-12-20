@@ -1,25 +1,62 @@
 use crate::extension::Extension;
 use crate::model::{FileInformation, SourceToken};
-use std::collections::{BTreeMap, BTreeSet, VecDeque};
+use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet, VecDeque};
+use std::hash::{BuildHasherDefault, Hasher};
 use std::sync::Mutex;
+
+#[derive(Default)]
+struct FastHasher(u64);
+
+impl Hasher for FastHasher {
+    #[inline]
+    fn finish(&self) -> u64 {
+        self.0
+    }
+    #[inline]
+    fn write(&mut self, bytes: &[u8]) {
+        let mut h = self.0;
+        for &b in bytes {
+            h = (h.rotate_left(5) ^ u64::from(b)).wrapping_mul(0x517cc1b727220a95);
+        }
+        self.0 = h;
+    }
+    #[inline]
+    fn write_u128(&mut self, i: u128) {
+        self.0 = (i as u64) ^ ((i >> 64) as u64);
+    }
+}
+
+type FastMap<K, V> = HashMap<K, V, BuildHasherDefault<FastHasher>>;
+type FastSet<K> = HashSet<K, BuildHasherDefault<FastHasher>>;
 
 const SAMPLE_SIZE: usize = 31;
 const COLLAPSE_REPEAT_TOKENS: usize = 20;
 const DEFAULT_MIN_DUPLICATE_TOKENS: usize = 70;
 
-#[derive(Clone, Debug)]
+#[derive(Clone, Copy, Debug)]
 struct HashNode {
-    hash: String,
+    hash: u128,
     start_line: i64,
     end_line: i64,
 }
 
-#[derive(Clone, Debug)]
+#[derive(Clone, Copy, Debug)]
 struct Node {
-    hash: String,
+    hash: u128,
     start_line: i64,
     end_line: i64,
     file_index: usize,
+}
+
+#[inline]
+fn mix_hash_128(mut h1: u64, mut h2: u64, bytes: &[u8]) -> (u64, u64) {
+    for &b in bytes {
+        h1 ^= u64::from(b);
+        h1 = h1.wrapping_mul(0x100000001b3);
+        h2 ^= u64::from(b).wrapping_add(0x9e3779b97f4a7c15);
+        h2 = h2.wrapping_mul(0xbf58476d1ce4e5b9).rotate_left(27);
+    }
+    (h1, h2)
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -134,14 +171,15 @@ struct UnifiedRecord {
 }
 
 struct Sequence {
-    hash: String,
+    h1: u64,
+    h2: u64,
     start_line: i64,
     end_line: i64,
 }
 
 struct Normalizer {
-    token_register: BTreeMap<String, String>,
-    scope_stack: Vec<BTreeSet<String>>,
+    token_register: FastMap<String, String>,
+    scope_stack: Vec<FastSet<String>>,
     unified_tokens: Vec<UnifiedRecord>,
     previous_token: Option<String>,
     token_before_previous: Option<String>,
@@ -152,8 +190,8 @@ struct Normalizer {
 impl Normalizer {
     fn new() -> Self {
         Self {
-            token_register: BTreeMap::new(),
-            scope_stack: vec![BTreeSet::new()],
+            token_register: FastMap::default(),
+            scope_stack: vec![FastSet::default()],
             unified_tokens: Vec::new(),
             previous_token: None,
             token_before_previous: None,
@@ -213,7 +251,7 @@ impl Normalizer {
             if !self.token_register.contains_key(token) {
                 let identifier = format!(
                     "v{}",
-                    self.scope_stack.last().map_or(0, BTreeSet::len)
+                    self.scope_stack.last().map_or(0, FastSet::len)
                 );
                 self.token_register.insert(token.to_owned(), identifier);
                 self.scope_stack
@@ -227,7 +265,7 @@ impl Normalizer {
     }
 
     fn open_scope(&mut self) {
-        self.scope_stack.push(BTreeSet::new());
+        self.scope_stack.push(FastSet::default());
     }
 
     fn close_scope(&mut self) {
@@ -240,22 +278,26 @@ impl Normalizer {
     }
 
     fn samples(self) -> Vec<HashNode> {
-        let mut buffer = VecDeque::<Sequence>::new();
-        let mut nodes = Vec::new();
+        let mut buffer = VecDeque::<Sequence>::with_capacity(SAMPLE_SIZE + 2);
+        let mut nodes = Vec::with_capacity(self.unified_tokens.len().saturating_sub(SAMPLE_SIZE));
         for record in self.unified_tokens {
             buffer.push_back(Sequence {
-                hash: String::new(),
+                h1: 0xcbf29ce484222325u64,
+                h2: 0x243f6a8885a308d3u64,
                 start_line: record.line,
                 end_line: record.line,
             });
+            let bytes = record.token.as_bytes();
             for sequence in &mut buffer {
-                sequence.hash.push_str(&record.token);
+                let (h1, h2) = mix_hash_128(sequence.h1, sequence.h2, bytes);
+                sequence.h1 = h1;
+                sequence.h2 = h2;
                 sequence.end_line = record.line;
             }
             if buffer.len() > SAMPLE_SIZE {
                 let sequence = buffer.pop_front().expect("sample buffer is not empty");
                 nodes.push(HashNode {
-                    hash: sequence.hash,
+                    hash: ((u128::from(sequence.h1)) << 64) | u128::from(sequence.h2),
                     start_line: sequence.start_line,
                     end_line: sequence.end_line,
                 });
@@ -290,8 +332,8 @@ struct DuplicateFinder<'a> {
     boundaries: BTreeSet<usize>,
     sorted_boundaries: Vec<usize>,
     covered_duplicates: BTreeMap<usize, Vec<(usize, usize)>>,
-    hashed_node_indices: BTreeMap<String, Vec<usize>>,
-    hash_order: Vec<String>,
+    hashed_node_indices: FastMap<u128, Vec<usize>>,
+    hash_order: Vec<u128>,
     duplicate_token_count: usize,
     min_duplicate_tokens: usize,
     sample_size: usize,
@@ -305,25 +347,24 @@ impl<'a> DuplicateFinder<'a> {
         sample_size: usize,
         collapse_repeat_tokens: usize,
     ) -> Self {
-        let mut hashed_node_indices = BTreeMap::<String, Vec<usize>>::new();
-        let mut hash_order = Vec::new();
-        let mut recent = VecDeque::new();
+        let mut hashed_node_indices = FastMap::with_capacity_and_hasher(
+            nodes.len() / 2,
+            BuildHasherDefault::default(),
+        );
+        let mut hash_order = Vec::with_capacity(nodes.len() / 2);
+        let mut recent = VecDeque::<Option<u128>>::with_capacity(collapse_repeat_tokens + 1);
         for (index, node) in nodes.iter().enumerate() {
             if boundaries.contains(&index) {
-                recent = (0..collapse_repeat_tokens)
-                    .map(|_| String::new())
-                    .collect();
+                recent.clear();
             }
-            if !recent.contains(&node.hash) {
-                if !hashed_node_indices.contains_key(&node.hash) {
-                    hash_order.push(node.hash.clone());
-                }
-                hashed_node_indices
-                    .entry(node.hash.clone())
-                    .or_default()
-                    .push(index);
+            if !recent.contains(&Some(node.hash)) {
+                let entry = hashed_node_indices.entry(node.hash).or_insert_with(|| {
+                    hash_order.push(node.hash);
+                    Vec::new()
+                });
+                entry.push(index);
             }
-            recent.push_back(node.hash.clone());
+            recent.push_back(Some(node.hash));
             if recent.len() > collapse_repeat_tokens {
                 recent.pop_front();
             }

@@ -55,6 +55,110 @@ impl Nesting {
     }
 }
 
+#[derive(Clone, Debug)]
+pub struct ConditionSet {
+    static_items: &'static [&'static str],
+    removed_mask: u64,
+    extra: Vec<String>,
+    first_byte_mask: [u64; 4],
+    case_insensitive_mask: [u64; 4],
+}
+
+impl ConditionSet {
+    pub fn from_static(items: &'static [&'static str]) -> Self {
+        let mut set = Self {
+            static_items: items,
+            removed_mask: 0,
+            extra: Vec::new(),
+            first_byte_mask: [0; 4],
+            case_insensitive_mask: [0; 4],
+        };
+        for item in items {
+            set.mark_first_byte(item);
+        }
+        set
+    }
+
+    #[inline]
+    fn mark_first_byte(&mut self, item: &str) {
+        if let Some(&b) = item.as_bytes().first() {
+            self.first_byte_mask[(b >> 6) as usize] |= 1u64 << (b & 63);
+            let lo = b.to_ascii_lowercase();
+            let hi = b.to_ascii_uppercase();
+            self.case_insensitive_mask[(lo >> 6) as usize] |= 1u64 << (lo & 63);
+            self.case_insensitive_mask[(hi >> 6) as usize] |= 1u64 << (hi & 63);
+        }
+    }
+
+    #[inline]
+    pub fn contains(&self, text: &str) -> bool {
+        let Some(&b) = text.as_bytes().first() else {
+            return false;
+        };
+        if (self.first_byte_mask[(b >> 6) as usize] & (1u64 << (b & 63))) == 0 {
+            return false;
+        }
+        if self.removed_mask == 0 {
+            if self.static_items.contains(&text) {
+                return true;
+            }
+        } else {
+            for (idx, item) in self.static_items.iter().enumerate() {
+                if (idx >= 64 || (self.removed_mask & (1u64 << idx)) == 0) && *item == text {
+                    return true;
+                }
+            }
+        }
+        self.extra.iter().any(|s| s == text)
+    }
+
+    #[inline]
+    pub fn contains_ignore_ascii_case(&self, text: &str) -> bool {
+        let Some(&b) = text.as_bytes().first() else {
+            return false;
+        };
+        if (self.case_insensitive_mask[(b >> 6) as usize] & (1u64 << (b & 63))) == 0 {
+            return false;
+        }
+        for (idx, item) in self.static_items.iter().enumerate() {
+            if (idx >= 64 || (self.removed_mask & (1u64 << idx)) == 0)
+                && item.eq_ignore_ascii_case(text)
+            {
+                return true;
+            }
+        }
+        self.extra.iter().any(|c| c.eq_ignore_ascii_case(text))
+    }
+
+    pub fn insert(&mut self, item: String) -> bool {
+        if self.contains(&item) {
+            return false;
+        }
+        if let Some(idx) = self.static_items.iter().position(|s| *s == item) {
+            if idx < 64 {
+                self.removed_mask &= !(1u64 << idx);
+                return true;
+            }
+        }
+        self.mark_first_byte(&item);
+        self.extra.push(item);
+        true
+    }
+
+    pub fn remove(&mut self, item: &str) -> bool {
+        let mut removed = false;
+        for (idx, static_item) in self.static_items.iter().enumerate() {
+            if *static_item == item && idx < 64 && (self.removed_mask & (1u64 << idx)) == 0 {
+                self.removed_mask |= 1u64 << idx;
+                removed = true;
+            }
+        }
+        let before = self.extra.len();
+        self.extra.retain(|s| s != item);
+        removed || self.extra.len() != before
+    }
+}
+
 pub struct AnalysisContext {
     pub fileinfo: FileInformation,
     pub current_line: i64,
@@ -67,7 +171,7 @@ pub struct AnalysisContext {
     pub(crate) pending_function: bool,
     pub stacked_functions: Vec<FunctionInfo>,
     pub nesting_stack: Vec<Nesting>,
-    pub conditions: BTreeSet<String>,
+    pub conditions: ConditionSet,
     pub conditions_case_insensitive: bool,
     pub extension_counters: BTreeMap<String, i64>,
     pub extension_text: BTreeMap<String, String>,
@@ -83,7 +187,11 @@ pub struct AnalysisContext {
 }
 
 impl AnalysisContext {
-    pub fn new(filename: &str, language_names: &[&str], conditions: &[&str]) -> Self {
+    pub fn new(
+        filename: &str,
+        language_names: &[&str],
+        conditions: &'static [&'static str],
+    ) -> Self {
         let global = FunctionInfo::new("*global*", filename, 0);
         Self {
             fileinfo: FileInformation::new(filename, 0),
@@ -97,7 +205,7 @@ impl AnalysisContext {
             pending_function: false,
             stacked_functions: Vec::new(),
             nesting_stack: Vec::new(),
-            conditions: conditions.iter().map(|condition| (*condition).to_owned()).collect(),
+            conditions: ConditionSet::from_static(conditions),
             conditions_case_insensitive: false,
             extension_counters: BTreeMap::new(),
             extension_text: BTreeMap::new(),
@@ -306,14 +414,13 @@ impl AnalysisContext {
         true
     }
 
+    #[inline]
     fn is_condition(&self, token: &Token) -> bool {
         if self.conditions.contains(&token.text) {
             return true;
         }
         self.conditions_case_insensitive
-            && self.conditions.iter().any(|condition| {
-                condition.eq_ignore_ascii_case(&token.text)
-            })
+            && self.conditions.contains_ignore_ascii_case(&token.text)
     }
 
     fn count_interpolation_conditions(&mut self, tokens: &[Token]) {

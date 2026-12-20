@@ -1,3 +1,5 @@
+use std::borrow::Cow;
+
 use super::clike_rvalue;
 use crate::analysis::AnalysisContext;
 use crate::reader::ReaderSpec;
@@ -183,20 +185,24 @@ impl CppMachine {
         };
     }
 
-    fn step(&mut self, token: &str, context: &mut AnalysisContext) {
-        let mut current = token.to_owned();
+    fn step<'a>(&mut self, token: &'a str, context: &mut AnalysisContext) {
+        let mut current = Cow::Borrowed(token);
         let mut queue: Vec<String> = Vec::new();
         loop {
-            let tok = current.as_str();
-            let mut next_tok: Option<String> = None;
+            let mut reprocess = false;
             let state = std::mem::replace(&mut self.state, CppState::Global);
+            let tok = current.as_ref();
 
             match state {
                 CppState::Global => {
                     if tok
-                        .chars()
-                        .next()
-                        .is_some_and(|c| c.is_alphabetic() || matches!(c, '_' | '~'))
+                        .as_bytes()
+                        .first()
+                        .is_some_and(|b| b.is_ascii_alphabetic() || matches!(*b, b'_' | b'~'))
+                        || tok
+                            .chars()
+                            .next()
+                            .is_some_and(|c| c.is_alphabetic() || matches!(c, '_' | '~'))
                     {
                         self.try_new_function(tok, context);
                     } else if tok == "[" {
@@ -213,16 +219,16 @@ impl CppMachine {
                             paren_depth: 0,
                             bracket_stack: Vec::new(),
                         };
-                        next_tok = Some(tok.to_owned());
+                        reprocess = true;
                     } else if tok == "::" {
                         context.add_to_function_name(tok);
                         self.state = CppState::NameWithSpace;
                     } else if tok == "<" {
                         self.state = CppState::TemplateInName { depth: 0 };
-                        next_tok = Some(tok.to_owned());
+                        reprocess = true;
                     } else {
                         self.state = CppState::Global;
-                        next_tok = Some(tok.to_owned());
+                        reprocess = true;
                     }
                 }
                 CppState::InitializerStart => {
@@ -280,7 +286,7 @@ impl CppMachine {
                         self.state = CppState::ShiftOrDigraph { depth: new_depth };
                     } else {
                         self.state = CppState::TemplateInName { depth };
-                        next_tok = Some(tok.to_owned());
+                        reprocess = true;
                     }
                 }
                 CppState::ShiftOrDigraph { depth } => {
@@ -291,14 +297,15 @@ impl CppMachine {
                         || (tok == ">" && context.current_function.name.ends_with("::"))
                     {
                         self.state = CppState::TemplateInName { depth };
-                        next_tok = Some(tok.to_owned());
+                        reprocess = true;
                     } else {
                         self.state = CppState::Initializer { depth: 0 };
-                        next_tok = Some(tok.to_owned());
+                        reprocess = true;
                     }
                 }
                 CppState::Operator => {
-                    context.add_to_function_name(&format!(" {tok}"));
+                    context.add_to_function_name(" ");
+                    context.add_to_function_name(tok);
                     self.state = if tok != "(" {
                         CppState::OperatorNext
                     } else {
@@ -308,12 +315,13 @@ impl CppMachine {
                 CppState::OperatorNext => {
                     if tok == "(" {
                         self.state = CppState::Function;
-                        next_tok = Some(tok.to_owned());
+                        reprocess = true;
                     } else if matches!(tok, ";" | "{" | "}") {
                         self.state = CppState::Global;
-                        next_tok = Some(tok.to_owned());
+                        reprocess = true;
                     } else {
-                        context.add_to_function_name(&format!(" {tok}"));
+                        context.add_to_function_name(" ");
+                        context.add_to_function_name(tok);
                         self.state = CppState::OperatorNext;
                     }
                 }
@@ -381,7 +389,7 @@ impl CppMachine {
                     } else if tok == "(" {
                         let long_name = context.current_function.long_name.clone();
                         self.try_new_function(&long_name, context);
-                        next_tok = Some(tok.to_owned());
+                        reprocess = true;
                     } else if tok == "{" {
                         context.confirm_new_function();
                         self.state = CppState::Imp { depth: 1 };
@@ -389,7 +397,7 @@ impl CppMachine {
                         self.state = CppState::InitList;
                     } else if tok == "[" {
                         self.state = CppState::Attribute { depth: 0 };
-                        next_tok = Some(tok.to_owned());
+                        reprocess = true;
                     } else if !tok
                         .chars()
                         .next()
@@ -397,7 +405,7 @@ impl CppMachine {
                     {
                         context.abandon_declaration();
                         self.state = CppState::Global;
-                        next_tok = Some(tok.to_owned());
+                        reprocess = true;
                     } else {
                         self.state = CppState::OldCParams {
                             saved: vec![tok.to_owned()],
@@ -419,7 +427,7 @@ impl CppMachine {
                 CppState::Throws | CppState::TrailingReturn => {
                     if matches!(tok, ";" | "{") {
                         self.state = CppState::DecToImp;
-                        next_tok = Some(tok.to_owned());
+                        reprocess = true;
                     } else {
                         self.state = state;
                     }
@@ -430,18 +438,18 @@ impl CppMachine {
                     } else {
                         CppState::DecToImp
                     };
-                    next_tok = Some(tok.to_owned());
+                    reprocess = true;
                 }
                 CppState::OldCParams { mut saved } => {
                     saved.push(tok.to_owned());
                     if saved.len() == 2 && matches!(tok, ";" | "=" | "{") {
                         self.state = CppState::DecToImp;
-                        next_tok = Some(tok.to_owned());
+                        reprocess = true;
                     } else if tok == ";" {
                         self.state = CppState::DecToImp;
                     } else if tok == "(" && saved.len() == 2 && saved[0] == "requires" {
                         self.state = CppState::Throw { depth: 0 };
-                        next_tok = Some(tok.to_owned());
+                        reprocess = true;
                     } else if matches!(tok, "{" | "(") {
                         self.state = CppState::Global;
                         for prev in saved.into_iter().rev() {
@@ -539,7 +547,7 @@ impl CppMachine {
                         };
                     } else {
                         self.state = CppState::LambdaBody;
-                        next_tok = Some(tok.to_owned());
+                        reprocess = true;
                     }
                 }
                 CppState::LambdaParamList { mut bracket_stack } => {
@@ -551,7 +559,7 @@ impl CppMachine {
                             if bracket_stack.is_empty() {
                                 self.state = CppState::LambdaBody;
                                 if let Some(t) = queue.pop() {
-                                    current = t;
+                                    current = Cow::Owned(t);
                                     continue;
                                 }
                                 break;
@@ -573,7 +581,7 @@ impl CppMachine {
                         };
                     } else if matches!(tok, ";" | "," | ")") {
                         self.state = CppState::Global;
-                        next_tok = Some(tok.to_owned());
+                        reprocess = true;
                     } else {
                         self.state = CppState::LambdaBody;
                     }
@@ -586,7 +594,7 @@ impl CppMachine {
                         if bracket_stack.is_empty() {
                             self.state = CppState::Global;
                             if let Some(t) = queue.pop() {
-                                current = t;
+                                current = Cow::Owned(t);
                                 continue;
                             }
                             break;
@@ -596,10 +604,10 @@ impl CppMachine {
                 }
             }
 
-            if let Some(tok) = next_tok {
-                current = tok;
+            if reprocess {
+                continue;
             } else if let Some(tok) = queue.pop() {
-                current = tok;
+                current = Cow::Owned(tok);
             } else {
                 break;
             }
@@ -628,7 +636,8 @@ pub fn analyze(
     let count_and = context.conditions.contains("&&");
     let mut machine = CppMachine::new();
     let mut nesting = CLikeNesting::new();
-    let mut rvalue = clike_rvalue::ReferenceClassifier::new(recognize_references, count_and);
+    let mut rvalue = (count_and && tokens.iter().any(|t| t.text == "&&"))
+        .then(|| clike_rvalue::ReferenceClassifier::new(recognize_references, count_and));
     let mut tilde = false;
 
     for token in tokens {
@@ -636,9 +645,11 @@ pub fn analyze(
             tilde = false;
             let combined = Token::new(format!("~{}", token.text));
             if let Some(processed) = context.process_token_ref(&combined) {
-                let adj = rvalue.process(&processed);
-                if adj != 0 {
-                    context.add_condition(adj);
+                if let Some(rv) = rvalue.as_mut() {
+                    let adj = rv.process(&processed);
+                    if adj != 0 {
+                        context.add_condition(adj);
+                    }
                 }
                 let t = processed.text.as_str();
                 machine.step(t, context);
@@ -664,9 +675,11 @@ pub fn analyze(
                             }),
                         ] {
                             if let Some(processed) = context.process_token_ref(&synthetic) {
-                                let adj = rvalue.process(&processed);
-                                if adj != 0 {
-                                    context.add_condition(adj);
+                                if let Some(rv) = rvalue.as_mut() {
+                                    let adj = rv.process(&processed);
+                                    if adj != 0 {
+                                        context.add_condition(adj);
+                                    }
                                 }
                                 let t = processed.text.as_str();
                                 machine.step(t, context);
@@ -694,9 +707,11 @@ pub fn analyze(
         let Some(processed) = context.process_token_ref(&token) else {
             continue;
         };
-        let adj = rvalue.process(&processed);
-        if adj != 0 {
-            context.add_condition(adj);
+        if let Some(rv) = rvalue.as_mut() {
+            let adj = rv.process(&processed);
+            if adj != 0 {
+                context.add_condition(adj);
+            }
         }
         let t = processed.text.as_str();
         machine.step(t, context);

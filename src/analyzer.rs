@@ -1,5 +1,31 @@
 use crate::analysis::AnalysisContext;
-use crate::discovery::{discover_source_files, read_source, DiscoveredFile};
+use crate::discovery::{
+    discover_candidate_paths, read_source, read_source_and_hash, CandidateFile,
+};
+use std::collections::HashSet;
+use std::hash::{BuildHasherDefault, Hasher};
+
+#[derive(Default)]
+struct IdentityHasher(u64);
+
+impl Hasher for IdentityHasher {
+    #[inline]
+    fn finish(&self) -> u64 {
+        self.0
+    }
+    #[inline]
+    fn write(&mut self, bytes: &[u8]) {
+        for &b in bytes {
+            self.0 = self.0.wrapping_mul(0x517cc1b727220a95).wrapping_add(u64::from(b));
+        }
+    }
+    #[inline]
+    fn write_u64(&mut self, i: u64) {
+        self.0 = i;
+    }
+}
+
+type FastU64Set = HashSet<u64, BuildHasherDefault<IdentityHasher>>;
 use crate::executor;
 use crate::extension::Extension;
 use crate::model::FileInformation;
@@ -78,8 +104,8 @@ pub fn analyze_paths_with_extensions_threads(
     extensions: &[Arc<dyn Extension>],
     threads: usize,
 ) -> Vec<FileInformation> {
-    let files = discover_source_files(paths, exclude_patterns, languages, use_gitignore);
-    let mut result = analyze_discovered_per_file(&files, extensions, threads);
+    let candidates = discover_candidate_paths(paths, exclude_patterns, languages, use_gitignore);
+    let mut result = analyze_candidates_per_file(&candidates, extensions, threads);
     for extension in extensions {
         extension.cross_file(&mut result);
     }
@@ -111,8 +137,8 @@ pub fn analyze_paths_with_extensions_text_threads(
     extensions: &[Arc<dyn Extension>],
     threads: usize,
 ) -> (Vec<FileInformation>, Vec<FileInformation>) {
-    let files = discover_source_files(paths, exclude_patterns, languages, use_gitignore);
-    let mut result = analyze_discovered_per_file(&files, extensions, threads);
+    let candidates = discover_candidate_paths(paths, exclude_patterns, languages, use_gitignore);
+    let mut result = analyze_candidates_per_file(&candidates, extensions, threads);
     let mut rows = result.clone();
     for extension in extensions {
         rows = extension.cross_file_rows(&mut result);
@@ -192,19 +218,76 @@ fn collect_ordered_results(items: Vec<(FileInformation, Option<String>)>) -> Vec
     files
 }
 
-fn analyze_discovered_per_file(
-    files: &[DiscoveredFile],
+fn analyze_candidates_per_file(
+    candidates: &[CandidateFile],
     extensions: &[Arc<dyn Extension>],
     threads: usize,
 ) -> Vec<FileInformation> {
-    let items = executor::execute_indexed(files.len(), threads, |index| {
-        let file = &files[index];
-        match file.source.as_deref() {
-            Some(code) => analyze_loaded(&file.path, code, extensions),
-            None => analyze_one(&file.path, extensions),
+    if threads <= 1 || candidates.len() <= 1 {
+        let mut seen_hashes = FastU64Set::with_capacity_and_hasher(
+            candidates.len(),
+            BuildHasherDefault::default(),
+        );
+        let mut files = Vec::with_capacity(candidates.len());
+        for candidate in candidates {
+            match read_source_and_hash(Path::new(&candidate.path)) {
+                Ok((code, hash)) => {
+                    if candidate.dedup {
+                        if let Some(h) = hash {
+                            if !seen_hashes.insert(h) {
+                                continue;
+                            }
+                        }
+                    }
+                    let (file, error) = analyze_loaded(&candidate.path, &code, extensions);
+                    if let Some(message) = error {
+                        write_stderr_line(&message);
+                    }
+                    files.push(file);
+                }
+                Err(_) => {
+                    write_stderr_line(&format!("Error: Fail to read source file '{}'", candidate.path));
+                    files.push(FileInformation::new(&candidate.path, 0));
+                }
+            }
+        }
+        return files;
+    }
+
+    let items = executor::execute_indexed(candidates.len(), threads, |index| {
+        let candidate = &candidates[index];
+        match read_source_and_hash(Path::new(&candidate.path)) {
+            Ok((code, hash)) => {
+                let (file, error) = analyze_loaded(&candidate.path, &code, extensions);
+                (file, error, hash, candidate.dedup)
+            }
+            Err(_) => (
+                FileInformation::new(&candidate.path, 0),
+                Some(format!("Error: Fail to read source file '{}'", candidate.path)),
+                None,
+                false,
+            ),
         }
     });
-    collect_ordered_results(items)
+    let mut seen_hashes = FastU64Set::with_capacity_and_hasher(
+        candidates.len(),
+        BuildHasherDefault::default(),
+    );
+    let mut files = Vec::with_capacity(items.len());
+    for (file, error, hash, dedup) in items {
+        if dedup {
+            if let Some(h) = hash {
+                if !seen_hashes.insert(h) {
+                    continue;
+                }
+            }
+        }
+        if let Some(message) = error {
+            write_stderr_line(&message);
+        }
+        files.push(file);
+    }
+    files
 }
 
 fn analyze_files_per_file(

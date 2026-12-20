@@ -9,6 +9,12 @@ pub struct DiscoveredFile {
     pub source: Option<String>,
 }
 
+#[derive(Clone, Debug)]
+pub struct CandidateFile {
+    pub path: String,
+    pub dedup: bool,
+}
+
 fn normalize_newlines(source: &str) -> String {
     let mut normalized = String::with_capacity(source.len());
     let bytes = source.as_bytes();
@@ -65,6 +71,77 @@ fn decode_source_bytes(bytes: Vec<u8>) -> (String, bool) {
 pub fn read_source(path: &Path) -> Result<String, String> {
     let bytes = fs::read(path).map_err(|error| error.to_string())?;
     Ok(decode_source_bytes(bytes).0)
+}
+
+pub fn read_source_and_hash(path: &Path) -> Result<(String, Option<u64>), String> {
+    let bytes = fs::read(path).map_err(|error| error.to_string())?;
+    let (source, valid_utf8) = decode_source_bytes(bytes);
+    let hash = valid_utf8.then(|| stable_hash(source.as_bytes()));
+    Ok((source, hash))
+}
+
+pub fn discover_candidate_paths(
+    paths: &[String],
+    exclude_patterns: &[String],
+    languages: &[String],
+    use_gitignore: bool,
+) -> Vec<CandidateFile> {
+    let explicit: BTreeSet<String> = paths.iter().cloned().collect();
+    let gitignore = if use_gitignore {
+        load_gitignore(paths)
+    } else {
+        None
+    };
+    let mut seen = BTreeSet::new();
+    let mut result = Vec::new();
+
+    for path in paths {
+        let path_buf = PathBuf::from(path);
+        if path_buf.is_file() {
+            if seen.insert(path.clone()) {
+                result.push(CandidateFile {
+                    path: path.clone(),
+                    dedup: false,
+                });
+            }
+            continue;
+        }
+
+        let mut files = Vec::new();
+        let mut ancestors = Vec::new();
+        collect_files(&path_buf, &mut ancestors, &mut files);
+        files.sort();
+        for file in files {
+            let name = file.to_string_lossy().into_owned();
+            if explicit.contains(&name) {
+                if seen.insert(name.clone()) {
+                    result.push(CandidateFile {
+                        path: name,
+                        dedup: false,
+                    });
+                }
+                continue;
+            }
+            let Some(reader) = reader_for_filename(&name) else {
+                continue;
+            };
+            if !supports(reader, languages)
+                || exclude_patterns
+                    .iter()
+                    .any(|pattern| fnmatch(&name, pattern))
+                || gitignore.as_ref().is_some_and(|ignore| ignore.matches(&file))
+            {
+                continue;
+            }
+            if seen.insert(name.clone()) {
+                result.push(CandidateFile {
+                    path: name,
+                    dedup: true,
+                });
+            }
+        }
+    }
+    result
 }
 
 pub fn discover_source_files(
@@ -179,7 +256,19 @@ fn collect_files(directory: &Path, ancestors: &mut Vec<(u64, u64)>, output: &mut
     let mut files = Vec::new();
     for entry in entries.flatten() {
         let path = entry.path();
-        if path.is_dir() {
+        if let Ok(ft) = entry.file_type() {
+            if ft.is_dir() {
+                directories.push(path);
+            } else if ft.is_file() {
+                files.push(path);
+            } else if ft.is_symlink() {
+                if path.is_dir() {
+                    directories.push(path);
+                } else if path.is_file() {
+                    files.push(path);
+                }
+            }
+        } else if path.is_dir() {
             directories.push(path);
         } else if path.is_file() {
             files.push(path);
