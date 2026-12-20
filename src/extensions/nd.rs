@@ -244,14 +244,114 @@ fn nesting_depth(
         return indentation_depth(tokens, modified, modified_before_nd);
     }
     let profile = NestingProfile::for_languages(languages);
+    let javascript = languages.iter().any(|name| {
+        matches!(
+            name.as_str(),
+            "javascript" | "js" | "typescript" | "ts" | "jsx" | "tsx"
+        )
+    });
     let mut machine = NdMachine {
         profile,
         ..Default::default()
     };
-    for token in tokens {
+    for (index, token) in tokens.iter().enumerate() {
+        if javascript
+            && (js_line_end(tokens, index)
+                || (machine.do_tail && js_do_tail_end(tokens, index)))
+        {
+            end_nd_statement(&mut machine.depth, &mut machine.awaiting);
+        }
         machine.process(token);
     }
     machine.maximum
+}
+
+pub(crate) fn js_line_end(tokens: &[SourceToken], index: usize) -> bool {
+    js_line_end_impl(tokens, index, false)
+}
+
+pub(crate) fn js_do_tail_end(tokens: &[SourceToken], index: usize) -> bool {
+    js_line_end_impl(tokens, index, true)
+}
+
+fn js_line_end_impl(tokens: &[SourceToken], index: usize, allow_closer: bool) -> bool {
+    if index == 0 || tokens[index].line == tokens[index - 1].line {
+        return false;
+    }
+    let current = tokens[index].text.as_str();
+    let starts_statement = current.chars().next().is_some_and(|first| {
+        if first.is_alphanumeric() || matches!(first, '_' | '$' | '#' | '\'' | '"') {
+            !matches!(current, "in" | "instanceof")
+        } else {
+            matches!(current, "++" | "--" | "!" | "~" | "{" | "@" | "}" | ")" | "]")
+        }
+    });
+    if (!allow_closer && matches!(current, ";" | "}" | ")" | "]")) || !starts_statement {
+        return false;
+    }
+    let previous_index = index - 1;
+    let previous = tokens[previous_index].text.as_str();
+    if matches!(previous, ")" | "]") {
+        return allow_closer;
+    }
+    if matches!(previous, "const" | "void") {
+        return previous_index > 0
+            && matches!(tokens[previous_index - 1].text.as_str(), "as" | "satisfies");
+    }
+    if matches!(previous, "!" | "++" | "--") {
+        return js_postfix_at(tokens, previous_index);
+    }
+    if matches!(
+        previous,
+        "in" | "instanceof" | "typeof" | "new" | "await" | "void" | "delete" | "yield"
+            | "of" | "as" | "satisfies" | "keyof"
+    ) {
+        return previous_index > 0
+            && matches!(tokens[previous_index - 1].text.as_str(), "." | "?.");
+    }
+    js_value_end(previous)
+}
+
+fn js_value_end(text: &str) -> bool {
+    text.chars().next().is_some_and(|first| {
+        first.is_alphanumeric() || matches!(first, '_' | '$' | '#' | '\'' | '"' | '`')
+    }) && !matches!(
+        text,
+        "var" | "let" | "const" | "case" | "function" | "class" | "extends" | "throw"
+            | "if" | "for" | "while" | "switch" | "catch" | "with" | "else" | "do" | "try"
+            | "finally"
+    )
+}
+
+fn js_postfix_at(tokens: &[SourceToken], operator: usize) -> bool {
+    let mut cursor = operator;
+    while tokens[cursor].text == "!" {
+        if cursor == 0 {
+            return false;
+        }
+        cursor -= 1;
+        if tokens[cursor].text == "!" {
+            return js_postfix_at(tokens, cursor);
+        }
+        return js_value_before(tokens, cursor);
+    }
+    cursor > 0 && js_value_before(tokens, cursor - 1)
+}
+
+fn js_value_before(tokens: &[SourceToken], index: usize) -> bool {
+    let text = tokens[index].text.as_str();
+    if matches!(text, ")" | "]" | "}") {
+        return true;
+    }
+    if matches!(
+        text,
+        "return" | "throw" | "yield" | "await" | "new" | "delete" | "void" | "typeof"
+            | "in" | "instanceof" | "of" | "as" | "satisfies" | "keyof" | "var" | "let"
+            | "const" | "case" | "function" | "class" | "extends"
+    ) {
+        return index > 0 && matches!(tokens[index - 1].text.as_str(), "." | "?.");
+    }
+    js_value_end(text)
 }
 
 fn kotlin_nesting_depth(
@@ -338,7 +438,7 @@ impl<'a> KotlinNdMachine<'a> {
             && self.ends_body(self.previous, text, newline, self.needs_operand)
         {
             while self.close_expression(Some(KHeader::Branch)).is_some() {}
-            self.end_statement();
+            end_nd_statement(&mut self.depth, &mut self.awaiting);
         }
         if self.previous == Some("do") && text != "while" {
             open_level(&mut self.depth, &mut self.awaiting, &mut self.maximum);
@@ -403,7 +503,7 @@ impl<'a> KotlinNdMachine<'a> {
             "{" => self.open_block(),
             ";" => {
                 self.previous_else = false;
-                self.end_statement();
+                end_nd_statement(&mut self.depth, &mut self.awaiting);
             }
             "else" if !token.member_name => self.previous_else = true,
             "if" | "for" | "while" | "catch" | "case" | "try" | "def"
@@ -424,14 +524,6 @@ impl<'a> KotlinNdMachine<'a> {
         if self.awaiting > 0 {
             self.awaiting -= 1;
             self.depth -= 1;
-        }
-    }
-
-    fn end_statement(&mut self) {
-        let levels = self.awaiting;
-        if levels != 0 {
-            self.awaiting = 0;
-            self.depth -= levels;
         }
     }
 
@@ -562,17 +654,18 @@ fn close_do_body(
     depth: &mut i64,
     awaiting: &mut i64,
     previous_text: Option<&str>,
-) {
+) -> bool {
     let Some(body) = do_bodies.last() else {
-        return;
+        return false;
     };
     if !matches!(previous_text, Some(";" | "}")) || blocks.len() != body.scope {
-        return;
+        return false;
     }
     let body = do_bodies.pop().expect("do body checked above");
     blocks.truncate(body.scope);
     *depth = body.depth;
     *awaiting = body.awaiting;
+    true
 }
 
 struct NestingProfile {
@@ -676,6 +769,14 @@ impl NestingProfile {
     }
 }
 
+fn end_nd_statement(depth: &mut i64, awaiting: &mut i64) {
+    let levels = *awaiting;
+    if levels != 0 {
+        *awaiting = 0;
+        *depth -= levels;
+    }
+}
+
 fn open_level(depth: &mut i64, awaiting: &mut i64, maximum: &mut i64) {
     *awaiting += 1;
     *depth += 1;
@@ -694,19 +795,29 @@ struct NdMachine<'a> {
     previous_else: bool,
     previous_text: Option<&'a str>,
     before_word: Option<&'a str>,
+    previous_line: Option<i64>,
+    do_tail: bool,
 }
 
 impl<'a> NdMachine<'a> {
     fn process(&mut self, token: &'a SourceToken) {
         let text = token.text.as_str();
+        let line_changed = self.previous_line != Some(token.line);
+        if line_changed {
+            self.do_tail = false;
+        }
         self.update_conditions(text);
         let expression_brace = self.expression_brace(text);
         self.start_do_body(text, token.member_name);
-        self.finish_do_body(text);
+        let closed_do = self.finish_do_body(text);
         self.close_block(text);
         self.open_loop(token);
         self.open_block(text, expression_brace);
+        if closed_do {
+            self.do_tail = true;
+        }
         self.remember(text);
+        self.previous_line = Some(token.line);
     }
 
     fn update_conditions(&mut self, text: &str) {
@@ -744,9 +855,9 @@ impl<'a> NdMachine<'a> {
         }
     }
 
-    fn finish_do_body(&mut self, text: &str) {
+    fn finish_do_body(&mut self, text: &str) -> bool {
         if text == "while" && self.profile.has_do_while {
-            close_do_body(
+            return close_do_body(
                 &mut self.blocks,
                 &mut self.do_bodies,
                 &mut self.depth,
@@ -754,6 +865,7 @@ impl<'a> NdMachine<'a> {
                 self.previous_text,
             );
         }
+        false
     }
 
     fn close_block(&mut self, text: &str) {
@@ -796,8 +908,7 @@ impl<'a> NdMachine<'a> {
             self.blocks.push(NDBlock::Levels(self.awaiting));
             self.awaiting = 0;
         } else if text == ";" && self.conditions == 0 {
-            self.depth -= self.awaiting;
-            self.awaiting = 0;
+            end_nd_statement(&mut self.depth, &mut self.awaiting);
             self.previous_else = false;
         }
     }

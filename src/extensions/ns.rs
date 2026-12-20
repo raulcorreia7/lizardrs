@@ -51,6 +51,9 @@ fn nested_structures(
         languages,
         &["javascript", "js", "typescript", "ts", "jsx", "tsx"],
     ) {
+        return js_nested_structures(tokens);
+    }
+    if has_language(languages, &["groovy"]) {
         return legacy_nested_structures(tokens, languages);
     }
     let unqualified_name = function_name
@@ -528,6 +531,15 @@ fn python_line_continuation(text: &str) -> bool {
     text == "\\" || text == "\\\n" || text.ends_with('\\')
 }
 
+fn reset_js_ns(piles: &mut [i64], open_ifs: &mut Vec<(usize, i64)>) {
+    while open_ifs.last().is_some_and(|(scope, _)| *scope >= piles.len()) {
+        open_ifs.pop();
+    }
+    if let Some(current) = piles.last_mut() {
+        *current = 0;
+    }
+}
+
 fn legacy_nested_structures(tokens: &[SourceToken], languages: &[String]) -> i64 {
     let mut piles = vec![0_i64];
     let mut maximum = 0_i64;
@@ -607,4 +619,146 @@ fn legacy_nested_structures(tokens: &[SourceToken], languages: &[String]) -> i64
         }
     }
     maximum
+}
+
+#[derive(Default)]
+struct JsNsMachine {
+    piles: Vec<i64>,
+    maximum: i64,
+    structure_head: bool,
+    head_parens: usize,
+    open_ifs: Vec<(usize, i64)>,
+    if_head: bool,
+    do_scopes: Vec<usize>,
+    do_tail: bool,
+}
+
+impl JsNsMachine {
+    fn process(&mut self, tokens: &[SourceToken], index: usize) {
+        let token = &tokens[index];
+        self.before_token(tokens, index);
+        if self.structure_head {
+            self.read_structure_head(token);
+            return;
+        }
+        self.else_boundary(tokens, index);
+        self.read_token(tokens, index);
+    }
+
+    fn before_token(&mut self, tokens: &[SourceToken], index: usize) {
+        let token = &tokens[index];
+        let text = token.text.as_str();
+        if self.do_tail && super::nd::js_do_tail_end(tokens, index) {
+            reset_js_ns(&mut self.piles, &mut self.open_ifs);
+            self.do_tail = false;
+        }
+        if !self.structure_head
+            && super::nd::js_line_end(tokens, index)
+            && !matches!(text, "else" | "elif" | "catch" | "finally")
+        {
+            reset_js_ns(&mut self.piles, &mut self.open_ifs);
+        }
+        if text == "while"
+            && self.do_scopes.last() == Some(&self.piles.len())
+            && index > 0
+            && matches!(tokens[index - 1].text.as_str(), "}" | ";")
+        {
+            self.do_scopes.pop();
+            self.do_tail = true;
+            if let Some(current) = self.piles.last_mut() {
+                *current = 0;
+            }
+        }
+    }
+
+    fn read_structure_head(&mut self, token: &SourceToken) {
+        match token.text.as_str() {
+            "(" => self.head_parens += 1,
+            ")" => {
+                self.head_parens = self.head_parens.saturating_sub(1);
+                if self.head_parens == 0 {
+                    self.structure_head = false;
+                    self.increment_pile();
+                }
+            }
+            _ => {}
+        }
+    }
+
+    fn increment_pile(&mut self) {
+        if let Some(current) = self.piles.last_mut() {
+            *current += 1;
+        }
+        self.maximum = self.maximum.max(self.piles.iter().sum());
+        if self.if_head {
+            let count = self.piles.last().copied().unwrap_or(0);
+            self.open_ifs.push((self.piles.len(), count));
+        }
+        self.if_head = false;
+    }
+
+    fn else_boundary(&mut self, tokens: &[SourceToken], index: usize) {
+        let token = &tokens[index];
+        if token.text != "else" || token.member_name {
+            return;
+        }
+        let boundary = index > 0 && matches!(tokens[index - 1].text.as_str(), ";" | "}");
+        let value_end = super::nd::js_line_end(tokens, index)
+            || (index > 0 && matches!(tokens[index - 1].text.as_str(), ")" | "]"));
+        if !boundary && !value_end {
+            return;
+        }
+        if let Some((scope, count)) = self.open_ifs.last().copied() {
+            if scope == self.piles.len() {
+                self.open_ifs.pop();
+                if let Some(current) = self.piles.last_mut() {
+                    *current = count - 1;
+                }
+            }
+        }
+    }
+
+    fn read_token(&mut self, tokens: &[SourceToken], index: usize) {
+        let token = &tokens[index];
+        let text = token.text.as_str();
+        match text {
+            "{" => self.piles.push(0),
+            "}" => {
+                if self.piles.len() > 1 {
+                    self.piles.pop();
+                }
+            }
+            ";" => {
+                self.do_tail = false;
+                if let Some(current) = self.piles.last_mut() {
+                    *current = 0;
+                }
+            }
+            _ if matches!(text, "if" | "for" | "foreach" | "while" | "do" | "try" | "switch" | "with")
+                && !token.member_name
+                && !token.optional =>
+            {
+                if text == "do" {
+                    self.do_scopes.push(self.piles.len());
+                }
+                self.if_head = text == "if";
+                if tokens.get(index + 1).is_some_and(|next| next.text == "(") {
+                    self.structure_head = true;
+                    self.head_parens = 0;
+                } else {
+                    self.increment_pile();
+                }
+            }
+            _ => {}
+        }
+    }
+}
+
+fn js_nested_structures(tokens: &[SourceToken]) -> i64 {
+    let mut machine = JsNsMachine::default();
+    machine.piles.push(0);
+    for index in 0..tokens.len() {
+        machine.process(tokens, index);
+    }
+    machine.maximum
 }
