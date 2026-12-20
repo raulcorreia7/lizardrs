@@ -1252,6 +1252,13 @@ fn tokenize_with_options_impl(
                     || (regex_jump_scan && after_jump_statement(&tokens)));
             if allowed {
                 if let Some(end) = regex_end(rest) {
+                    if options.ruby_regex
+                        && ruby_unbalanced_interpolation(&rest[..end])
+                    {
+                        tokens.push(Token::new("/"));
+                        position += 1;
+                        continue;
+                    }
                     tokens.push(Token::with_kind(&rest[..end], TokenKind::Regex));
                     position += end;
                     continue;
@@ -1287,6 +1294,13 @@ fn tokenize_with_options_impl(
                     end += next.len_utf8();
                 }
                 end
+            } else if options.ruby_regex {
+                rest.char_indices()
+                    .find_map(|(index, next)| {
+                        (!(next.is_alphanumeric() || matches!(next, '_' | '\'')))
+                            .then_some(index)
+                    })
+                    .unwrap_or(rest.len())
             } else {
                 rest.char_indices()
                     .find_map(|(index, next)| {
@@ -1516,6 +1530,63 @@ fn valid_jump_label(label: &str) -> bool {
     true
 }
 
+fn ruby_unbalanced_interpolation(text: &str) -> bool {
+    let Some(start) = text.find("#{") else {
+        return false;
+    };
+    let mut depth = 0_usize;
+    let mut quote = None;
+    let mut escaped = false;
+    for character in text[start + 2..].chars() {
+        if escaped {
+            escaped = false;
+            continue;
+        }
+        if character == '\\' {
+            escaped = true;
+            continue;
+        }
+        if let Some(delimiter) = quote {
+            if character == delimiter {
+                quote = None;
+            }
+            continue;
+        }
+        if matches!(character, '\'' | '"') {
+            quote = Some(character);
+        } else if character == '{' {
+            depth += 1;
+        } else if character == '}' {
+            if depth == 0 {
+                return false;
+            }
+            depth -= 1;
+            if depth == 0 {
+                return false;
+            }
+        }
+    }
+    true
+}
+
+fn ruby_method_append(tokens: &[Token], shift: usize) -> bool {
+    let mut cursor = shift;
+    let mut continued = false;
+    while cursor > 0 {
+        cursor -= 1;
+        let token = &tokens[cursor];
+        if token.is_whitespace() || token.is_comment() || token.is_newline() {
+            continue;
+        }
+        if token.text == "\\" && !continued {
+            continued = true;
+            continue;
+        }
+        return matches!(token.text.as_str(), "." | ":" | "::");
+    }
+    false
+}
+
 fn regex_allowed(tokens: &[Token], jsx: bool, ruby: bool) -> bool {
     let Some((previous_index, previous)) = tokens
         .iter()
@@ -1527,6 +1598,13 @@ fn regex_allowed(tokens: &[Token], jsx: bool, ruby: bool) -> bool {
     };
     let previous_previous = previous_code_index(tokens, previous_index);
     let text = previous.text.as_str();
+    if ruby
+        && text == "<"
+        && previous_previous.is_some_and(|index| tokens[index].text == "<")
+        && ruby_method_append(tokens, previous_previous.expect("Ruby shift"))
+    {
+        return false;
+    }
     if previous_previous.is_some_and(|index| tokens[index].text == "/") {
         return false;
     }
