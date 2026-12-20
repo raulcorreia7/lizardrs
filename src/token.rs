@@ -2023,7 +2023,8 @@ fn tokenize_with_options_impl(
                 let text = **operator;
                 rest.starts_with(text)
                     && (options.collapse_shift_operators || (text != "<<" && text != ">>"))
-                    && (!options.plsql || text != "..")
+                    && (!(options.plsql || options.javascript_numbers) || text != "..")
+                    && !(text == "?." && rest.as_bytes().get(2).is_some_and(u8::is_ascii_digit))
             })
             .copied()
             .unwrap_or_else(|| &rest[..character.len_utf8()]);
