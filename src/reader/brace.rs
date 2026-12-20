@@ -110,12 +110,13 @@ pub fn analyze(
                         &tokens,
                         index,
                         newline_terminated,
+                        scala,
                         context.current_line,
                     )
                 };
             }
             if pending_expression.is_none() && bodyless_end.is_none() {
-                bodyless_end = declaration_end(&tokens, index, newline_terminated);
+                bodyless_end = declaration_end(&tokens, index, newline_terminated, scala);
             }
             if pending_expression.is_none() {
                 if let Some(name_index) = next_code(&tokens, index + 1) {
@@ -124,7 +125,7 @@ pub fn analyze(
                     if let Some(open) = next_code(&tokens, name_index + 1) {
                         if tokens[open].text == "(" {
                             if let Some(close) = matching_delimiter(&tokens, open, "(", ")") {
-                                if declaration_body_open(&tokens, close, newline_terminated).is_some() {
+                                if declaration_body_open(&tokens, close, newline_terminated, scala).is_some() {
                                     pending = Some(PendingFunction {
                                         name,
                                         parameters: parameters_for_language(
@@ -483,6 +484,7 @@ fn expression_declaration(
     tokens: &[Token],
     keyword: usize,
     newline_terminated: bool,
+    scala: bool,
     start_line: i64,
 ) -> Option<PendingExpression> {
     if !newline_terminated {
@@ -497,10 +499,10 @@ fn expression_declaration(
         return None;
     }
     let close = matching_delimiter(tokens, open, "(", ")")?;
-    if declaration_body_open(tokens, close, newline_terminated).is_some() {
+    if declaration_body_open(tokens, close, newline_terminated, scala).is_some() {
         return None;
     }
-    let end = declaration_line_end(tokens, close + 1).unwrap_or(tokens.len());
+    let end = declaration_line_end_for(tokens, close + 1, scala).unwrap_or(tokens.len());
     let mut depth = 0_usize;
     let mut equals = None;
     for index in close + 1..end {
@@ -642,11 +644,12 @@ fn declaration_body_open(
     tokens: &[Token],
     close: usize,
     newline_terminated: bool,
+    scala: bool,
 ) -> Option<usize> {
     if !newline_terminated {
         return function_body_open(tokens, close);
     }
-    let end = declaration_line_end(tokens, close + 1)
+    let end = declaration_line_end_for(tokens, close + 1, scala)
         .unwrap_or_else(|| tokens.len().saturating_sub(1));
     function_body_open(&tokens[..=end], close)
 }
@@ -655,6 +658,7 @@ fn declaration_end(
     tokens: &[Token],
     keyword: usize,
     newline_terminated: bool,
+    scala: bool,
 ) -> Option<usize> {
     let name_index = next_code(tokens, keyword + 1)?;
     if !is_code(&tokens[name_index]) || !is_declaration_name(&tokens[name_index].text) {
@@ -663,15 +667,15 @@ fn declaration_end(
     let after_name = next_code(tokens, name_index + 1)?;
     if tokens[after_name].text == "(" {
         let close = matching_delimiter(tokens, after_name, "(", ")")?;
-        if declaration_body_open(tokens, close, newline_terminated).is_some() {
+        if declaration_body_open(tokens, close, newline_terminated, scala).is_some() {
             return None;
         }
-        return declaration_line_end(tokens, close + 1);
+        return declaration_line_end_for(tokens, close + 1, scala);
     }
     if !newline_terminated {
         return None;
     }
-    let line_end = declaration_line_end(tokens, name_index + 1);
+    let line_end = declaration_line_end_for(tokens, name_index + 1, scala);
     let end = line_end.unwrap_or_else(|| tokens.len().saturating_sub(1));
     let mut index = name_index + 1;
     while index < end {
@@ -685,6 +689,173 @@ fn declaration_end(
         index += 1;
     }
     line_end
+}
+
+fn declaration_line_end_for(tokens: &[Token], index: usize, scala: bool) -> Option<usize> {
+    if scala {
+        scala_declaration_line_end(tokens, index)
+    } else {
+        declaration_line_end(tokens, index)
+    }
+}
+
+fn scala_declaration_line_end(tokens: &[Token], mut index: usize) -> Option<usize> {
+    let mut parentheses = 0_usize;
+    let mut brackets = 0_usize;
+    let mut braces = 0_usize;
+    let mut previous = None;
+    let mut previous2 = None;
+    let mut conditions: Vec<(usize, String)> = Vec::new();
+    let mut after_condition: Option<String> = None;
+    let mut open_dos = 0_usize;
+    let mut type_complete = false;
+    let mut in_body = false;
+    while index < tokens.len() {
+        let token = &tokens[index];
+        if token.is_newline() && parentheses == 0 && brackets == 0 && braces == 0 {
+            let Some(next) = next_code(tokens, index + 1) else {
+                return Some(index);
+            };
+            let next_text = tokens[next].text.as_str();
+            let blank_line = tokens[index + 1..next]
+                .iter()
+                .filter(|token| token.is_newline())
+                .count()
+                > 1;
+            let continues = if in_body {
+                scala_expression_continues(
+                    tokens,
+                    previous,
+                    previous2,
+                    next,
+                    after_condition.as_deref(),
+                    open_dos,
+                    blank_line,
+                )
+            } else {
+                !(type_complete
+                    && scala_identifier(next_text)
+                    && !matches!(next_text, "with" | "match" | "forSome"))
+            };
+            if !continues {
+                return Some(index);
+            }
+        }
+        if is_code(token) {
+            let text = token.text.as_str();
+            if !in_body && text == "=" && parentheses == 0 && brackets == 0 && braces == 0 {
+                in_body = true;
+            }
+            match text {
+                "(" => {
+                    if let Some(previous) = previous {
+                        let previous_text = tokens[previous].text.as_str();
+                        if matches!(previous_text, "if" | "while" | "for") {
+                            if previous_text == "while" && open_dos > 0 {
+                                open_dos -= 1;
+                            } else {
+                                conditions.push((parentheses, previous_text.to_owned()));
+                            }
+                        }
+                    }
+                    parentheses += 1;
+                }
+                ")" => {
+                    parentheses = parentheses.saturating_sub(1);
+                    after_condition = None;
+                    if conditions.last().is_some_and(|(depth, _)| *depth == parentheses) {
+                        after_condition = conditions.pop().map(|(_, keyword)| keyword);
+                    }
+                }
+                "[" => brackets += 1,
+                "]" => brackets = brackets.saturating_sub(1),
+                "{" => {
+                    if previous.is_some_and(|previous| tokens[previous].text == "for") {
+                        after_condition = Some("for".to_owned());
+                    }
+                    braces += 1;
+                }
+                "}" => {
+                    if braces > 0 {
+                        braces -= 1;
+                    } else {
+                        return Some(index);
+                    }
+                }
+                ";" if parentheses == 0 && brackets == 0 && braces == 0 && open_dos == 0 => {
+                    return Some(index);
+                }
+                "do" => {
+                    if !previous.is_some_and(|previous| {
+                        tokens[previous].text == ")"
+                            && matches!(after_condition.as_deref(), Some("while" | "for"))
+                    }) {
+                        open_dos += 1;
+                    }
+                }
+                _ => {}
+            }
+            if !in_body && parentheses == 0 && brackets == 0 && braces == 0 {
+                if matches!(text, ";" | "}" | "def" | "val" | "var" | "class" | "object" | "trait" | "import") {
+                    return Some(index);
+                }
+                if scala_identifier(text) {
+                    type_complete = !type_complete;
+                }
+            }
+            previous2 = previous;
+            previous = Some(index);
+        }
+        index += 1;
+    }
+    None
+}
+
+fn scala_expression_continues(
+    tokens: &[Token],
+    previous: Option<usize>,
+    previous2: Option<usize>,
+    next: usize,
+    after_condition: Option<&str>,
+    open_dos: usize,
+    blank_line: bool,
+) -> bool {
+    let next_text = tokens[next].text.as_str();
+    if matches!(next_text, "." | "{" | "else" | "catch" | "finally" | "match" | "with" | "yield") {
+        return !(next_text == "{"
+            && (blank_line
+                || previous.is_some_and(|previous| tokens[previous].text == "}")));
+    }
+    let Some(previous) = previous else {
+        return false;
+    };
+    let previous_text = tokens[previous].text.as_str();
+    let previous2_text = previous2.map(|index| tokens[index].text.as_str());
+    if previous2_text != Some(".")
+        && (matches!(
+            previous_text,
+            "&&" | "||" | "+" | "-" | "*" | "/" | "%" | "++" | "::" | "==" | "!=" | "=>"
+                | "<=" | ">=" | "<" | "<<" | ">" | ">>" | ">>>" | "|" | "&" | "^" | "->"
+                | "=" | "+=" | "-=" | ":" | "," | "." | "else" | "then" | "do" | "yield"
+                | "try" | "finally" | "match" | "catch" | "new" | "throw"
+        ) || previous_text.starts_with('#'))
+    {
+        return true;
+    }
+    if previous_text == ">" && previous2_text == Some(">") {
+        return true;
+    }
+    if matches!(previous_text, ")" | "}") && after_condition.is_some() {
+        return true;
+    }
+    next_text == "while" && open_dos > 0
+}
+
+fn scala_identifier(text: &str) -> bool {
+    text.starts_with('`')
+        || text.chars().next().is_some_and(|character| {
+            character.is_alphabetic() || character == '_' || character.is_ascii_digit()
+        })
 }
 
 fn declaration_line_end(tokens: &[Token], mut index: usize) -> Option<usize> {
