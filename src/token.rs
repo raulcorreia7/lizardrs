@@ -2341,7 +2341,7 @@ fn has_matching_angle(tokens: &[Token], close: usize) -> bool {
                     return true;
                 }
             }
-            ";" | "{" | "}" => return false,
+            ";" | "{" | "}" | "&&" | "||" | ":" => return false,
             _ => {}
         }
     }
