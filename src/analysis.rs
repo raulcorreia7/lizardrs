@@ -647,12 +647,7 @@ impl AnalysisContext {
                 }
             }
         }
-        let function_is_open = self
-            .nesting_stack
-            .iter()
-            .any(|nesting| matches!(nesting, Nesting::Function(_)));
-        let discard_open = self.discard_unclosed_function && function_is_open;
-        if self.current_function.name != "*global*" && !discard_open {
+        if self.current_function.name != "*global*" && !self.discard_unclosed_function {
             let enclosing = self
                 .stacked_functions
                 .pop()

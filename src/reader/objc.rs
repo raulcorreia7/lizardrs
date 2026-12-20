@@ -1,3 +1,4 @@
+use super::clike_rvalue;
 use super::common::{
     code_token_count, is_code, matching_delimiter, next_code, parameter_tokens, previous_code,
 };
@@ -58,11 +59,71 @@ pub fn analyze(
     let mut pending: Option<PendingDeclaration> = None;
     let mut pending_method: Option<PendingMethod> = None;
     let mut active_method: Option<ActiveMethod> = None;
+    let mut rvalue = clike_rvalue::ReferenceClassifier::new(true, context.conditions.contains("&&"));
+    #[derive(Clone, Copy, PartialEq, Eq)]
+    enum ObjcSkip {
+        None,
+        Declaration,
+        ProtocolHeader,
+        ProtocolExpr,
+    }
+    let mut skip = ObjcSkip::None;
+    let mut after_at = false;
 
     for index in 0..tokens.len() {
         let token = tokens[index].clone();
         let starts_line = context.newline;
-        if starts_line
+        let mut suppressed = skip != ObjcSkip::None;
+        match skip {
+            ObjcSkip::None => {
+                if token.is_code() {
+                    if after_at {
+                        after_at = false;
+                        if token.text == "interface" {
+                            skip = ObjcSkip::Declaration;
+                            suppressed = true;
+                            pending = None;
+                        } else if token.text == "protocol" {
+                            skip = ObjcSkip::ProtocolHeader;
+                            suppressed = true;
+                            pending = None;
+                        }
+                    } else if token.text == "@" {
+                        after_at = true;
+                    }
+                }
+            }
+            ObjcSkip::Declaration => {
+                if token.is_code() {
+                    if after_at {
+                        after_at = false;
+                        if token.text == "end" {
+                            skip = ObjcSkip::None;
+                        }
+                    } else if token.text == "@" {
+                        after_at = true;
+                    }
+                }
+            }
+            ObjcSkip::ProtocolHeader => {
+                if token.is_newline() {
+                    skip = ObjcSkip::Declaration;
+                } else if token.is_code() {
+                    if token.text == "(" {
+                        skip = ObjcSkip::ProtocolExpr;
+                    } else if token.text == ";" {
+                        skip = ObjcSkip::None;
+                    }
+                }
+            }
+            ObjcSkip::ProtocolExpr => {
+                if token.is_code() && token.text == ")" {
+                    skip = ObjcSkip::None;
+                }
+            }
+        }
+        if !suppressed
+            && starts_line
             && matches!(token.text.as_str(), "-" | "+")
             && pending_method.is_none()
             && active_method.is_none()
@@ -73,7 +134,8 @@ pub fn analyze(
             }
         }
 
-        if pending.is_none()
+        if !suppressed
+            && pending.is_none()
             && pending_method.is_none()
             && active_method.is_none()
             && token.text == "("
@@ -82,6 +144,12 @@ pub fn analyze(
         }
 
         let processed = context.process_token(token);
+        if let Some(processed_tok) = &processed {
+            let adj = rvalue.process(processed_tok);
+            if adj != 0 {
+                context.add_condition(adj);
+            }
+        }
         let actual_line = context.current_line;
 
         if pending_method
@@ -185,7 +253,7 @@ fn c_function(
     }
     let name_index = previous_code(tokens, open)?;
     if !is_code(&tokens[name_index])
-        || tokens[name_index].text.is_empty()
+        || !is_identifier(&tokens[name_index].text)
         || is_control_keyword(&tokens[name_index].text)
     {
         return None;

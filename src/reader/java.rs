@@ -1744,6 +1744,7 @@ pub fn analyze(
     tokens: Vec<Token>,
     context: &mut AnalysisContext,
 ) -> Result<(), String> {
+    context.discard_unclosed_function = true;
     let mut machine = JavaMachine::new();
     let mut nesting = JavaNesting::new();
     let mut tilde = false;

@@ -1855,8 +1855,70 @@ fn tokenize_with_options_impl(
             continue;
         }
 
+        if options.cpp_raw_strings
+            && character == '.'
+            && rest.as_bytes().get(1).is_some_and(u8::is_ascii_digit)
+        {
+            let bytes = rest.as_bytes();
+            let mut end = 1;
+            while end < bytes.len() && bytes[end].is_ascii_digit() {
+                end += 1;
+            }
+            if end < bytes.len() && matches!(bytes[end], b'e' | b'E') {
+                let e_pos = end;
+                end += 1;
+                if end < bytes.len() && matches!(bytes[end], b'+' | b'-') {
+                    end += 1;
+                }
+                if end < bytes.len() && bytes[end].is_ascii_digit() {
+                    while end < bytes.len() && bytes[end].is_ascii_digit() {
+                        end += 1;
+                    }
+                } else {
+                    end = e_pos;
+                }
+            }
+            tokens.push(Token::new(&rest[..end]));
+            position += end;
+            continue;
+        }
+
         if character.is_ascii_digit() {
-            let end = if options.javascript_numbers {
+            let end = if options.cpp_raw_strings {
+                let bytes = rest.as_bytes();
+                let mut end = 0;
+                while end < bytes.len() && bytes[end].is_ascii_digit() {
+                    end += 1;
+                }
+                if end < bytes.len() && bytes[end] == b'.' {
+                    end += 1;
+                    while end < bytes.len() && bytes[end].is_ascii_digit() {
+                        end += 1;
+                    }
+                    if end < bytes.len() && matches!(bytes[end], b'e' | b'E') {
+                        let e_pos = end;
+                        end += 1;
+                        if end < bytes.len() && matches!(bytes[end], b'+' | b'-') {
+                            end += 1;
+                        }
+                        if end < bytes.len() && bytes[end].is_ascii_digit() {
+                            while end < bytes.len() && bytes[end].is_ascii_digit() {
+                                end += 1;
+                            }
+                        } else {
+                            end = e_pos;
+                        }
+                    }
+                    end
+                } else {
+                    rest.char_indices()
+                        .find_map(|(index, next)| {
+                            (!(next.is_ascii_alphanumeric() || matches!(next, '_' | '\'')))
+                                .then_some(index)
+                        })
+                        .unwrap_or(rest.len())
+                }
+            } else if options.javascript_numbers {
                 let mut end = javascript_number_end(rest);
                 while let Some(next) = rest[end..].chars().next() {
                     if !is_identifier_continue(next) {
