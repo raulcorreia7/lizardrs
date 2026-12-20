@@ -510,7 +510,7 @@ pub fn analyze(
                     depth: 0,
                     braces: 0,
                     angles: 0,
-                    block_body: false,
+                    block_body: block_arrow_body(&tokens, index),
                     arrow_seen: true,
                     runtime_arrow: index,
                     anonymous: declaration.name == "(anonymous)",
@@ -592,7 +592,7 @@ pub fn analyze(
                             depth: 0,
                             braces: 0,
                             angles: 0,
-                            block_body: false,
+                            block_body: expression_arrow_block_body(&tokens, declaration.arrow),
                             arrow_seen: false,
                             runtime_arrow: declaration.arrow,
                             anonymous: false,
@@ -635,7 +635,7 @@ pub fn analyze(
                             depth: 0,
                             braces: 0,
                             angles: 0,
-                            block_body: false,
+                            block_body: expression_arrow_block_body(&tokens, declaration.arrow),
                             arrow_seen: false,
                             runtime_arrow: declaration.arrow,
                             anonymous: true,
@@ -678,7 +678,7 @@ pub fn analyze(
                             depth: 0,
                             braces: 0,
                             angles: 0,
-                            block_body: false,
+                            block_body: expression_arrow_block_body(&tokens, index),
                             arrow_seen: true,
                             runtime_arrow: index,
                             anonymous: true,
@@ -705,7 +705,7 @@ pub fn analyze(
                     depth: 0,
                     braces: 0,
                     angles: 0,
-                    block_body: tokens[index].text == "{",
+                    block_body: block_arrow_body(&tokens, index),
                     arrow_seen: true,
                     runtime_arrow: index,
                     anonymous: declaration.name == "(anonymous)",
@@ -1262,6 +1262,27 @@ fn mark_formal_end(
     formal_ends.remove(position);
 }
 
+fn expression_arrow_block_body(tokens: &[Token], arrow: usize) -> bool {
+    let Some(body) = next_code(tokens, arrow + 1) else {
+        return false;
+    };
+    block_arrow_body(tokens, body)
+}
+
+fn block_arrow_body(tokens: &[Token], body: usize) -> bool {
+    if tokens[body].text == "{" {
+        return true;
+    }
+    let Some(arrow) = next_code(tokens, body + 1) else {
+        return false;
+    };
+    if tokens[arrow].text != "=>" {
+        return false;
+    }
+    next_code(tokens, arrow + 1)
+        .is_some_and(|next| tokens[next].text == "{")
+}
+
 fn start_expression_arrow(
     current: &mut Option<ExpressionArrow>,
     stack: &mut Vec<ExpressionArrow>,
@@ -1278,8 +1299,16 @@ fn finish_expression_arrow(
     current: &mut Option<ExpressionArrow>,
     stack: &mut Vec<ExpressionArrow>,
 ) {
+    let finished_block = current.as_ref().is_some_and(|state| state.block_body);
     context.pop_nesting();
     *current = stack.pop();
+    if finished_block
+        && current.as_ref().is_some_and(|state| {
+            state.block_body && state.arrow_seen && state.depth == 0 && state.angles == 0
+        })
+    {
+        finish_expression_arrow(context, current, stack);
+    }
 }
 
 fn keyword_method_name_indices(tokens: &[Token]) -> BTreeSet<usize> {
