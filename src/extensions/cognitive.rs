@@ -85,6 +85,7 @@ struct Frame {
     paren_depth: i64,
     bracket_depth: i64,
     braced: bool,
+    false_arm: bool,
     indent: usize,
     line: i64,
 }
@@ -103,6 +104,7 @@ impl Frame {
             paren_depth: counter.paren_depth,
             bracket_depth: counter.bracket_depth,
             braced: false,
+            false_arm: false,
             indent: counter.current_indent,
             line: counter.current_line,
         }
@@ -275,11 +277,11 @@ impl<'a> CognitiveCounter<'a> {
                     self.logical.remove(&self.logical_depth());
                 }
                 ")" => self.close_paren(),
-                "[" => {
+                "[" | "<:" => {
                     self.bracket_depth += 1;
                     self.logical.remove(&self.logical_depth());
                 }
-                "]" => self.close_bracket(),
+                "]" | ":>" => self.close_bracket(),
                 "{" => {
                     if self.indented_language {
                         self.brace_depth += 1;
@@ -305,6 +307,9 @@ impl<'a> CognitiveCounter<'a> {
                     self.logical.remove(&self.logical_depth());
                 }
                 ":" => {
+                    if self.previous.as_deref() != Some("?") {
+                        self.conditional_alternate();
+                    }
                     self.logical.remove(&self.logical_depth());
                 }
                 "=" | "+=" | "-=" | "*=" | "/=" | "%=" | "&=" | "|=" | "^=" | "<<="
@@ -497,7 +502,8 @@ impl<'a> CognitiveCounter<'a> {
             let text = next.text.as_str();
             matches!(
                 text,
-                "?" | "." | ":" | ")" | "]" | "}" | "," | ";" | "=" | ">" | "<" | "&&"
+                "?" | "." | ":" | ")" | "]" | ":>" | "}" | "," | ";" | "=" | ">"
+                    | "<" | "&&"
                     | "||" | "extends"
             ) || (text == "super" && !self.super_ternary)
         })
@@ -619,11 +625,46 @@ impl<'a> CognitiveCounter<'a> {
     fn pop_ternaries(&mut self, closing_bracket: bool) {
         while self.frames.last().is_some_and(|frame| {
             frame.kind == FrameKind::Ternary
-                && (!closing_bracket
-                    || frame.paren_depth > self.paren_depth
-                    || frame.bracket_depth > self.bracket_depth)
         }) {
+            let frame = self.frames.last().expect("checked above");
+            let frame_depth = frame.paren_depth + frame.bracket_depth;
+            let current_depth = self.paren_depth + self.bracket_depth;
+            let pop = if closing_bracket {
+                frame_depth > current_depth
+            } else if self.c_family && frame.brace_depth != self.brace_depth {
+                false
+            } else {
+                frame_depth > current_depth
+                    || (frame_depth == current_depth && (!self.c_family || frame.false_arm))
+            };
+            if !pop {
+                break;
+            }
             self.frames.pop();
+        }
+    }
+
+    fn conditional_alternate(&mut self) {
+        let mut keep = self.frames.len();
+        while keep > 0 {
+            let index = keep - 1;
+            let frame = &self.frames[index];
+            if frame.kind != FrameKind::Ternary
+                || frame.brace_depth != self.brace_depth
+                || frame.paren_depth != self.paren_depth
+                || frame.bracket_depth != self.bracket_depth
+            {
+                break;
+            }
+            if !frame.false_arm {
+                self.frames.truncate(keep);
+                self.frames[index].false_arm = true;
+                return;
+            }
+            keep -= 1;
+        }
+        if self.c_family {
+            self.frames.truncate(keep);
         }
     }
 
