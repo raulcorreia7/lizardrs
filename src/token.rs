@@ -12,11 +12,19 @@ pub enum TokenKind {
     JsxAttributeEnd,
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum SoftKeyword {
+    None,
+    Match,
+    Case,
+}
+
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Token {
     pub text: String,
     pub kind: TokenKind,
     pub member_name: bool,
+    pub soft_keyword: SoftKeyword,
     pub optional: bool,
     pub ignored_condition: bool,
     pub in_string: bool,
@@ -31,6 +39,7 @@ impl Token {
             text: text.into(),
             kind: TokenKind::Code,
             member_name: false,
+            soft_keyword: SoftKeyword::None,
             optional: false,
             ignored_condition: false,
             in_string: false,
@@ -45,6 +54,7 @@ impl Token {
             text: text.into(),
             kind,
             member_name: false,
+            soft_keyword: SoftKeyword::None,
             optional: false,
             ignored_condition: false,
             in_string: false,
@@ -59,6 +69,7 @@ impl Token {
             text: text.into(),
             kind: TokenKind::Code,
             member_name: true,
+            soft_keyword: SoftKeyword::None,
             optional: false,
             ignored_condition: false,
             in_string: false,

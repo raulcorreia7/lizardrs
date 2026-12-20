@@ -1,7 +1,7 @@
 use super::common::{is_code, previous_code};
 use crate::analysis::AnalysisContext;
 use crate::reader::ReaderSpec;
-use crate::token::{tokenize_script, Token};
+use crate::token::{tokenize_script, SoftKeyword, Token};
 
 pub static SPEC: ReaderSpec = ReaderSpec {
     extensions: &["py"],
@@ -583,8 +583,16 @@ fn mark_python_keywords(tokens: &mut [Token]) {
             let keyword = at_line_start && delimiter_depth == 0 && soft_keyword_header(tokens, index);
             if keyword {
                 tokens[index].member_name = false;
-            } else if is_case || at_line_start || follows_dot {
-                tokens[index].member_name = true;
+                tokens[index].soft_keyword = if is_match {
+                    SoftKeyword::Match
+                } else {
+                    SoftKeyword::Case
+                };
+            } else {
+                tokens[index].soft_keyword = SoftKeyword::None;
+                if is_case || at_line_start || follows_dot {
+                    tokens[index].member_name = true;
+                }
             }
         } else if follows_dot {
             tokens[index].member_name = true;

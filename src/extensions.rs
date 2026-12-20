@@ -1,6 +1,6 @@
 use crate::analysis::AnalysisContext;
 use crate::extension::Extension;
-use crate::token::Token;
+use crate::token::{SoftKeyword, Token};
 use std::sync::Arc;
 
 pub mod boolcount;
@@ -76,12 +76,24 @@ impl Extension for Modified {
         if token.member_name {
             return Some(token);
         }
-        if token.text == "switch" {
-            context.add_condition(1);
-            context.add_nd_condition(1);
-        } else if token.text == "case" {
-            context.add_condition(-1);
-            context.add_nd_condition(-1);
+        match token.soft_keyword {
+            SoftKeyword::Match => {
+                context.add_condition(1);
+                context.add_nd_condition(1);
+            }
+            SoftKeyword::Case => {
+                context.add_condition(-1);
+                context.add_nd_condition(-1);
+            }
+            SoftKeyword::None => {
+                if token.text == "switch" {
+                    context.add_condition(1);
+                    context.add_nd_condition(1);
+                } else if token.text == "case" && context.conditions.contains("case") {
+                    context.add_condition(-1);
+                    context.add_nd_condition(-1);
+                }
+            }
         }
         Some(token)
     }
