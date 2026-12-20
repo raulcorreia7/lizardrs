@@ -121,7 +121,7 @@ pub fn analyze(
             if pending_expression.is_none() {
                 if let Some(name_index) = next_code(&tokens, index + 1) {
                 if is_code(&tokens[name_index]) && tokens[name_index].text != "(" {
-                    let name = tokens[name_index].text.clone();
+                    let name = declaration_name(&tokens[name_index].text);
                     if let Some((open, close)) = declaration_parameter_open(&tokens, name_index) {
                         if declaration_body_open(&tokens, close, newline_terminated, scala).is_some() {
                             pending = Some(PendingFunction {
@@ -500,7 +500,9 @@ fn expression_declaration(
         return None;
     }
     let name_index = next_code(tokens, keyword + 1)?;
-    if !is_code(&tokens[name_index]) || !is_declaration_name(&tokens[name_index].text) {
+    if !is_code(&tokens[name_index])
+        || !valid_declaration_name(&tokens[name_index].text, scala)
+    {
         return None;
     }
     let (open, close) = declaration_parameter_open(tokens, name_index)?;
@@ -530,7 +532,7 @@ fn expression_declaration(
         return None;
     }
     Some(PendingExpression {
-        name: tokens[name_index].text.clone(),
+        name: declaration_name(&tokens[name_index].text),
         parameters: parameters_for_language(&tokens[open + 1..close], false),
         start_line,
         start_index: keyword,
@@ -666,7 +668,9 @@ fn declaration_end(
     scala: bool,
 ) -> Option<usize> {
     let name_index = next_code(tokens, keyword + 1)?;
-    if !is_code(&tokens[name_index]) || !is_declaration_name(&tokens[name_index].text) {
+    if !is_code(&tokens[name_index])
+        || !valid_declaration_name(&tokens[name_index].text, scala)
+    {
         return None;
     }
     let after_name = next_code(tokens, name_index + 1)?;
@@ -893,6 +897,23 @@ fn is_declaration_name(text: &str) -> bool {
     text.chars().next().is_some_and(|character| {
         character.is_alphabetic() || matches!(character, '_' | '`')
     })
+}
+
+fn valid_declaration_name(text: &str, scala: bool) -> bool {
+    is_declaration_name(text)
+        || (scala
+            && !text.is_empty()
+            && text.chars().all(|character| {
+                "!#%&*+-/:<=>?@\\^|~".contains(character)
+            }))
+}
+
+fn declaration_name(text: &str) -> String {
+    if text.len() >= 2 && text.starts_with('`') && text.ends_with('`') {
+        text[1..text.len() - 1].to_owned()
+    } else {
+        text.to_owned()
+    }
 }
 
 pub(crate) fn function_body_open(tokens: &[Token], close: usize) -> Option<usize> {

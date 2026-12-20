@@ -1,12 +1,12 @@
 use crate::analysis::AnalysisContext;
 use crate::reader::ReaderSpec;
-use crate::token::{tokenize_c_like, Token};
+use crate::token::{tokenize_scala, Token};
 
 pub static SPEC: ReaderSpec = ReaderSpec {
     extensions: &["scala"],
     language_names: &["scala"],
     conditions: &["if", "for", "while", "catch", "do", "&&", "||", "case"],
-    tokenize: tokenize_c_like,
+    tokenize: tokenize_scala,
     analyze,
 };
 

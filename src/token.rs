@@ -197,6 +197,105 @@ pub fn tokenize_c_family(source: &str) -> Vec<Token> {
     )
 }
 
+pub fn tokenize_scala(source: &str) -> Vec<Token> {
+    let tokens = tokenize_with_options(
+        source,
+        TokenizeOptions {
+            macros: false,
+            triple_quotes: true,
+            backtick_strings: true,
+            ..TokenizeOptions::default()
+        },
+    );
+    finish_scala_tokens(tokens)
+}
+
+fn finish_scala_tokens(tokens: Vec<Token>) -> Vec<Token> {
+    let mut result = Vec::with_capacity(tokens.len());
+    let mut index = 0;
+    while index < tokens.len() {
+        if tokens[index].text == "??" || tokens[index].text == "??=" {
+            let assignment = tokens[index].text == "??=";
+            let mut first = Token::new("?");
+            first.space_before = tokens[index].space_before;
+            first.member_name = true;
+            let mut second = Token::new("?");
+            second.member_name = true;
+            result.push(first);
+            result.push(second);
+            if assignment {
+                result.push(Token::new("="));
+            }
+            index += 1;
+            continue;
+        }
+        if let Some(end) = scala_signature_end(&tokens, index) {
+            let mut text = String::new();
+            for token in &tokens[index..=end] {
+                text.push_str(&token.text);
+            }
+            let mut merged = Token::new(text);
+            merged.space_before = tokens[index].space_before;
+            result.push(merged);
+            index = end + 1;
+        } else {
+            let mut token = tokens[index].clone();
+            if token.text == "?" {
+                token.member_name = true;
+            }
+            result.push(token);
+            index += 1;
+        }
+    }
+    result
+}
+
+fn scala_signature_end(tokens: &[Token], start: usize) -> Option<usize> {
+    if !tokens[start].is_code() {
+        return None;
+    }
+    let sequences: &[&[&str]] = &[
+        &["=", ":", "="],
+        &["<", ":", "<"],
+        &["=", ">", ">"],
+        &["?", "=", ">"],
+    ];
+    for sequence in sequences {
+        let end = start + sequence.len() - 1;
+        if end < tokens.len()
+            && sequence.iter().enumerate().all(|(offset, text)| {
+                tokens[start + offset].text == *text && !tokens[start + offset].space_before
+            })
+        {
+            return Some(end);
+        }
+    }
+    let first = tokens[start].text.as_str();
+    let identifier_operator = first.ends_with('_')
+        && first.chars().next().is_some_and(|character| character.is_alphabetic());
+    if first != "#" && !identifier_operator {
+        return None;
+    }
+    let mut end = start;
+    let mut operators = 0;
+    for cursor in start + 1..tokens.len() {
+        if tokens[cursor].space_before || !tokens[cursor].is_code() {
+            break;
+        }
+        let text = tokens[cursor].text.as_str();
+        if text.is_empty()
+            || !text.chars().all(|character| {
+                "!#%&*+-/:<=>?@\\^|~".contains(character)
+            })
+        {
+            break;
+        }
+        end = cursor;
+        operators += 1;
+    }
+    (operators > 0).then_some(end)
+}
+
 fn c_family_digraph_end(source: &str) -> Option<usize> {
     if source.starts_with('<') {
         let colon = c_line_splices_end(source, 1);
