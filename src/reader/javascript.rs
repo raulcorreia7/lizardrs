@@ -482,9 +482,18 @@ pub fn analyze(
                 state.arrow_seen
                     && state.depth == 0
                     && state.angles == 0
-                    && ((state.anonymous && matches!(token.text.as_str(), ")" | "]"))
+                    && state.anonymous
+                    && (matches!(token.text.as_str(), ")" | "]")
                         || (token.text == "," && !inside_angle_brackets(&tokens, index)))
             });
+        let finish_after_comma = expression_arrow.as_ref().is_some_and(|state| {
+            !state.anonymous
+                && state.arrow_seen
+                && state.depth == 0
+                && state.angles == 0
+                && token.text == ","
+                && !inside_angle_brackets(&tokens, index)
+        });
         let finish_branch_colon = expression_arrow.as_ref().is_some_and(|state| {
             state.branch
                 && state.arrow_seen
@@ -497,7 +506,20 @@ pub fn analyze(
             && expression_arrow.as_ref().is_some_and(|state| {
                 state.branch && state.arrow_seen && state.depth == 0 && token.text == ";"
             });
-        if finish_before_close || finish_branch_colon || finish_branch_semicolon {
+        let finish_multiline_type_argument = expression_arrow.as_ref().is_some_and(|state| {
+            !state.anonymous
+                && state.arrow_seen
+                && state.depth == 0
+                && state.angles > 0
+                && token.text == ">"
+                && multiline_type_argument_close(&tokens, index)
+                && type_argument_close_before_call(&tokens, index)
+        });
+        if finish_before_close
+            || finish_branch_colon
+            || finish_branch_semicolon
+            || finish_multiline_type_argument
+        {
             finish_expression_arrow(
                 context,
                 &mut expression_arrow,
@@ -512,6 +534,10 @@ pub fn analyze(
                     && (declaration.branch
                         || (declaration.name == "(anonymous)" && declaration.early))
                     && tokens[index].text != "{"
+                    && !(declaration.name == "(anonymous)"
+                        && declaration.early
+                        && tokens[index].kind != TokenKind::JsxMarkup
+                        && single_arrow_multiline_end(&tokens, index))
             })
         {
             let declaration = pending_single.take().expect("pending single-parameter arrow");
@@ -550,6 +576,13 @@ pub fn analyze(
                 state.arrow_seen && state.depth == 0
             })
         {
+            finish_expression_arrow(
+                context,
+                &mut expression_arrow,
+                &mut expression_arrow_stack,
+            );
+        }
+        if finish_after_comma {
             finish_expression_arrow(
                 context,
                 &mut expression_arrow,
@@ -680,7 +713,9 @@ pub fn analyze(
                     pending_anonymous_block = Some(declaration);
                 }
                 ArrowBody::Expression => {
-                    if jsx_expression_arrow(&tokens, declaration.open) {
+                    if jsx_expression_arrow(&tokens, declaration.open)
+                        || return_expression_arrow(&tokens, declaration.open)
+                    {
                         pending_anonymous_expression = Some(declaration);
                     } else {
                         context.current_line = declaration.start_line;
@@ -1073,6 +1108,28 @@ fn followed_by_type_argument_close(tokens: &[Token], index: usize) -> bool {
         .is_some_and(|open| is_type_argument_open(tokens, open))
 }
 
+fn type_argument_close_before_call(tokens: &[Token], close: usize) -> bool {
+    let Some(next) = next_code(tokens, close + 1) else {
+        return false;
+    };
+    tokens[next].text == "("
+        && !tokens[close + 1..next]
+            .iter()
+            .any(|token| token.newline_count() > 0)
+}
+
+fn multiline_type_argument_close(tokens: &[Token], close: usize) -> bool {
+    if tokens[close].text != ">" {
+        return false;
+    }
+    let Some(open) = matching_type_argument_open(tokens, close) else {
+        return false;
+    };
+    tokens[open..=close]
+        .iter()
+        .any(|token| token.newline_count() > 0)
+}
+
 fn is_type_argument_end(tokens: &[Token], close: usize) -> bool {
     if is_packed_type_argument(&tokens[close]) {
         return followed_by_new_statement(tokens, close, true);
@@ -1314,6 +1371,24 @@ fn jsx_expression_arrow(tokens: &[Token], open: usize) -> bool {
         tokens[previous].kind == TokenKind::JsxMarkup
             && tokens[previous].text.ends_with('{')
     })
+}
+
+fn return_expression_arrow(tokens: &[Token], open: usize) -> bool {
+    let previous = generic_arrow_prefix(tokens, open).unwrap_or_else(|| previous_code(tokens, open));
+    let previous = unwrap_async_prefix(tokens, previous);
+    if !previous.is_some_and(|previous| tokens[previous].text == "return") {
+        return false;
+    }
+    let Some(close) = matching_delimiter(tokens, open, "(", ")") else {
+        return false;
+    };
+    let Some(arrow) = arrow_after_parameters(tokens, close) else {
+        return false;
+    };
+    let Some(body) = next_code(tokens, arrow + 1) else {
+        return false;
+    };
+    tokens[body].text != "["
 }
 
 fn start_anonymous_expression_arrow(
@@ -1600,7 +1675,9 @@ fn is_class_header(tokens: &[Token], open: usize) -> bool {
     let Some(previous) = previous_code(tokens, open) else {
         return false;
     };
-    if !is_identifier(&tokens[previous].text) && tokens[previous].text != ">" {
+    if !is_identifier(&tokens[previous].text)
+        && !matches!(tokens[previous].text.as_str(), ">" | ")" | "]")
+    {
         return false;
     }
     let mut cursor = previous;
@@ -1785,13 +1862,40 @@ fn is_type_argument_open(tokens: &[Token], index: usize) -> bool {
     can_take_type_arguments(text) || expression_prefix
 }
 
+fn computed_method_open(tokens: &[Token], close: usize) -> Option<usize> {
+    if tokens[close].text != "]" {
+        return None;
+    }
+    let mut depth = 1_usize;
+    for index in (0..close).rev() {
+        if !is_code(&tokens[index]) {
+            continue;
+        }
+        match tokens[index].text.as_str() {
+            "]" => depth += 1,
+            "[" => {
+                depth -= 1;
+                if depth == 0 {
+                    let before = previous_code(tokens, index)?;
+                    return matches!(tokens[before].text.as_str(), "{" | "," | ";")
+                        .then_some(index);
+                }
+            }
+            "{" | ";" if depth == 1 => return None,
+            _ => {}
+        }
+    }
+    None
+}
+
 fn javascript_method_declaration(
     tokens: &[Token],
     open: usize,
     start_line: i64,
 ) -> Option<PendingFunction> {
     let name_index = previous_code(tokens, open)?;
-    if !is_code(&tokens[name_index]) || !is_identifier(&tokens[name_index].text) {
+    let computed = computed_method_open(tokens, name_index).is_some();
+    if !computed && (!is_code(&tokens[name_index]) || !is_identifier(&tokens[name_index].text)) {
         return None;
     }
     let member_call = previous_code(tokens, name_index)
@@ -1815,10 +1919,14 @@ fn javascript_method_declaration(
     {
         return None;
     }
-    let name = previous_code(tokens, name_index)
-        .filter(|previous| matches!(tokens[*previous].text.as_str(), "get" | "set"))
-        .map(|previous| format!("{} {}", tokens[previous].text, tokens[name_index].text))
-        .unwrap_or_else(|| tokens[name_index].text.clone());
+    let name = if computed {
+        "(anonymous)".to_owned()
+    } else {
+        previous_code(tokens, name_index)
+            .filter(|previous| matches!(tokens[*previous].text.as_str(), "get" | "set"))
+            .map(|previous| format!("{} {}", tokens[previous].text, tokens[name_index].text))
+            .unwrap_or_else(|| tokens[name_index].text.clone())
+    };
     let optimistic_owner = has_optimistic_object_owner(tokens, body_open);
     Some(PendingFunction {
         name,
@@ -2028,6 +2136,10 @@ fn is_js_ignored_scope(tokens: &[Token], open: usize) -> bool {
 }
 
 fn javascript_function_body_open(tokens: &[Token], close: usize) -> Option<usize> {
+    let next = next_code(tokens, close + 1)?;
+    if !matches!(tokens[next].text.as_str(), "{" | ":" | "is") {
+        return None;
+    }
     let mut close = close;
     loop {
         let open = function_body_open(tokens, close)?;
@@ -2205,6 +2317,47 @@ fn single_arrow(
         branch,
         early: open_group_depth(tokens, parameter_index) > 0,
     })
+}
+
+fn single_arrow_multiline_end(tokens: &[Token], body_start: usize) -> bool {
+    let mut parentheses = 0_usize;
+    let mut brackets = 0_usize;
+    let mut braces = 0_usize;
+    let mut angles = 0_usize;
+    let mut newline = false;
+    for index in body_start..tokens.len() {
+        let token = &tokens[index];
+        let at_root = parentheses == 0 && brackets == 0 && braces == 0 && angles == 0;
+        if token.is_newline() || token.newline_count() > 0 {
+            if at_root {
+                newline = true;
+            }
+            continue;
+        }
+        if !is_code(token) {
+            continue;
+        }
+        let text = token.text.as_str();
+        if at_root && newline {
+            if matches!(text, ")" | "]" | "," | ";" | "}") || starts_statement(token) {
+                return true;
+            }
+            newline = false;
+        }
+        match text {
+            "(" => parentheses += 1,
+            "[" => brackets += 1,
+            "{" => braces += 1,
+            ")" if parentheses > 0 => parentheses -= 1,
+            "]" if brackets > 0 => brackets -= 1,
+            "}" if braces > 0 => braces -= 1,
+            "<" if is_type_argument_open(tokens, index) => angles += 1,
+            ">" if angles > 0 => angles -= 1,
+            ")" | "]" | "}" | ";" | "," if at_root => return false,
+            _ => {}
+        }
+    }
+    false
 }
 
 fn single_arrow_prefix(tokens: &[Token], parameter: usize) -> bool {
