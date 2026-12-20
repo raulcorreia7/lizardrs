@@ -739,6 +739,7 @@ pub fn analyze(
 
         let mut finish_expression = false;
         let mut closes_nested_brace = false;
+        let mut closes_jsx_child = false;
         if let Some(state) = expression_arrow.as_mut() {
             if processed
                 .as_ref()
@@ -769,6 +770,7 @@ pub fn analyze(
                     match token.text.as_str() {
                         "{" if token.kind == TokenKind::JsxChildBrace => state.depth += 1,
                         "}" if token.kind == TokenKind::JsxChildBraceClose => {
+                            closes_jsx_child = state.depth > 0;
                             state.depth = state.depth.saturating_sub(1);
                         }
                         "(" | "[" => state.depth += 1,
@@ -790,6 +792,7 @@ pub fn analyze(
                     }
                     if state.depth == 0
                         && state.angles == 0
+                        && !closes_jsx_child
                         && (!closes_nested_brace
                             || (state.block_body && state.braces == 0 && state.depth == 0))
                         && !followed_by_jsx_attribute_end
