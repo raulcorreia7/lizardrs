@@ -195,6 +195,22 @@ impl FunctionInfo {
         }
     }
 
+    pub fn add_parameter_declaration(&mut self, declaration: &str, name: Option<&str>) {
+        if let Some(name) = name {
+            self.parameter_names.get_or_insert_with(Vec::new).push(name.to_owned());
+        }
+        if !self.full_parameters.is_empty() {
+            self.add_to_long_name(" ,");
+        }
+        self.add_to_long_name(&format!(" {declaration}"));
+        let stored = if self.full_parameters.is_empty() {
+            declaration.to_owned()
+        } else {
+            format!(" {declaration}")
+        };
+        self.full_parameters.push(stored);
+    }
+
     pub fn metric(&self, name: &str) -> Option<MetricValue> {
         match name {
             "nloc" => Some(self.nloc.into()),

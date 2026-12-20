@@ -39,6 +39,19 @@ struct PendingExpression {
     end: usize,
 }
 
+fn add_brace_parameter(
+    context: &mut AnalysisContext,
+    scala: bool,
+    declaration: &str,
+    name: Option<&str>,
+) {
+    if scala {
+        context.parameter_declaration(declaration, name);
+    } else {
+        context.parameter(declaration, name);
+    }
+}
+
 fn start_brace_function(
     context: &mut AnalysisContext,
     scala: bool,
@@ -151,17 +164,25 @@ pub fn analyze(
                 if is_code(&tokens[name_index]) && tokens[name_index].text != "(" {
                     let name = declaration_name(&tokens[name_index].text);
                     if let Some((open, close)) = declaration_parameter_open(&tokens, name_index) {
-                        if declaration_body_open(&tokens, close, newline_terminated, scala).is_some() {
-                            pending = Some(PendingFunction {
-                                name,
-                                parameters: parameters_for_language(
-                                    &tokens[open + 1..close],
-                                    kotlin,
-                                ),
-                                start_line: context.current_line,
-                                start_index: index,
-                                capture_index: name_index,
-                            });
+                        let parameters_close = if scala {
+                            declaration_parameters_close(&tokens, close)
+                        } else {
+                            Some(close)
+                        };
+                        if let Some(parameters_close) = parameters_close {
+                            if declaration_body_open(&tokens, parameters_close, newline_terminated, scala).is_some() {
+                                pending = Some(PendingFunction {
+                                    name,
+                                    parameters: parameters_for_language(
+                                        &tokens[open + 1..parameters_close],
+                                        kotlin,
+                                        scala,
+                                    ),
+                                    start_line: context.current_line,
+                                    start_index: index,
+                                    capture_index: name_index,
+                                });
+                            }
                         }
                     }
                 }
@@ -208,7 +229,9 @@ pub fn analyze(
                 trailing_comma,
             } = declaration.parameters;
             for parameter in items {
-                context.parameter(
+                add_brace_parameter(
+                    context,
+                    scala,
                     &parameter.declaration,
                     parameter.name.as_deref(),
                 );
@@ -246,7 +269,9 @@ pub fn analyze(
                             trailing_comma,
                         } = declaration.parameters;
                         for parameter in items {
-                            context.parameter(
+                            add_brace_parameter(
+                                context,
+                                scala,
                                 &parameter.declaration,
                                 parameter.name.as_deref(),
                             );
@@ -318,7 +343,10 @@ impl KotlinWhenConditions {
     }
 }
 
-fn parameters_for_language(tokens: &[Token], kotlin: bool) -> Parameters {
+fn parameters_for_language(tokens: &[Token], kotlin: bool, scala: bool) -> Parameters {
+    if scala {
+        return scala_parameters(tokens);
+    }
     if !kotlin {
         return Parameters {
             items: parameter_tokens(tokens)
@@ -332,6 +360,77 @@ fn parameters_for_language(tokens: &[Token], kotlin: bool) -> Parameters {
         };
     }
     kotlin_parameters(tokens)
+}
+
+fn scala_parameters(tokens: &[Token]) -> Parameters {
+    let mut result = Parameters::default();
+    let mut current = Vec::new();
+    let mut depth = 0_usize;
+    let mut using = false;
+    let mut has_colon = false;
+    let mut list_start = true;
+    let mut index = 0;
+    while index < tokens.len() {
+        if !is_code(&tokens[index]) {
+            index += 1;
+            continue;
+        }
+        let text = tokens[index].text.as_str();
+        let next = next_code(tokens, index + 1);
+        if depth == 0 && text == ")" && next.is_some_and(|next| tokens[next].text == "(") {
+            push_scala_parameter(&mut result.items, &mut current, using, has_colon);
+            using = false;
+            has_colon = false;
+            list_start = true;
+            index = next.expect("parameter list boundary") + 1;
+            continue;
+        }
+        if depth == 0 && text == "," {
+            push_scala_parameter(&mut result.items, &mut current, using, has_colon);
+            has_colon = false;
+            result.trailing_comma = true;
+            index += 1;
+            continue;
+        }
+        result.trailing_comma = false;
+        if list_start {
+            using = text == "using";
+            list_start = false;
+        }
+        if depth == 0 && text == ":" {
+            has_colon = true;
+        }
+        current.push(text.to_owned());
+        match text {
+            "(" | "[" | "{" => depth += 1,
+            ")" | "]" | "}" => depth = depth.saturating_sub(1),
+            _ => {}
+        }
+        index += 1;
+    }
+    push_scala_parameter(&mut result.items, &mut current, using, has_colon);
+    result
+}
+
+fn push_scala_parameter(
+    items: &mut Vec<Parameter>,
+    current: &mut Vec<String>,
+    using: bool,
+    has_colon: bool,
+) {
+    if current.is_empty() {
+        return;
+    }
+    let declaration = if using && !has_colon {
+        "()".to_owned()
+    } else {
+        current.join(" ")
+    };
+    items.push(Parameter {
+        declaration,
+        name: None,
+    });
+    current.clear();
 }
 
 fn kotlin_parameters(tokens: &[Token]) -> Parameters {
@@ -521,6 +620,18 @@ fn declaration_parameter_open(tokens: &[Token], name: usize) -> Option<(usize, u
     Some((open, close))
 }
 
+fn declaration_parameters_close(tokens: &[Token], mut close: usize) -> Option<usize> {
+    loop {
+        let Some(next) = next_code(tokens, close + 1) else {
+            return Some(close);
+        };
+        if tokens[next].text != "(" {
+            return Some(close);
+        }
+        close = matching_delimiter(tokens, next, "(", ")")?;
+    }
+}
+
 fn expression_declaration(
     tokens: &[Token],
     keyword: usize,
@@ -538,13 +649,18 @@ fn expression_declaration(
         return None;
     }
     let (open, close) = declaration_parameter_open(tokens, name_index)?;
-    if declaration_body_open(tokens, close, newline_terminated, scala).is_some() {
+    let parameters_close = if scala {
+        declaration_parameters_close(tokens, close)?
+    } else {
+        close
+    };
+    if declaration_body_open(tokens, parameters_close, newline_terminated, scala).is_some() {
         return None;
     }
-    let end = declaration_line_end_for(tokens, close + 1, scala).unwrap_or(tokens.len());
+    let end = declaration_line_end_for(tokens, parameters_close + 1, scala).unwrap_or(tokens.len());
     let mut depth = 0_usize;
     let mut equals = None;
-    for index in close + 1..end {
+    for index in parameters_close + 1..end {
         if !is_code(&tokens[index]) {
             continue;
         }
@@ -565,7 +681,7 @@ fn expression_declaration(
     }
     Some(PendingExpression {
         name: declaration_name(&tokens[name_index].text),
-        parameters: parameters_for_language(&tokens[open + 1..close], false),
+        parameters: parameters_for_language(&tokens[open + 1..parameters_close], false, scala),
         start_line,
         start_index: keyword,
         capture_index: name_index,
@@ -596,7 +712,7 @@ fn kotlin_expression_declaration(
     }
     Some(PendingExpression {
         name: tokens[name_index].text.clone(),
-        parameters: parameters_for_language(&tokens[open + 1..close], true),
+        parameters: parameters_for_language(&tokens[open + 1..close], true, false),
         start_line,
         start_index: keyword,
         capture_index: name_index,
@@ -708,10 +824,15 @@ fn declaration_end(
     let after_name = next_code(tokens, name_index + 1)?;
     if matches!(tokens[after_name].text.as_str(), "(" | "[") {
         let (_, close) = declaration_parameter_open(tokens, name_index)?;
-        if declaration_body_open(tokens, close, newline_terminated, scala).is_some() {
+        let parameters_close = if scala {
+            declaration_parameters_close(tokens, close)?
+        } else {
+            close
+        };
+        if declaration_body_open(tokens, parameters_close, newline_terminated, scala).is_some() {
             return None;
         }
-        return declaration_line_end_for(tokens, close + 1, scala);
+        return declaration_line_end_for(tokens, parameters_close + 1, scala);
     }
     if !newline_terminated {
         return None;

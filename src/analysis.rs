@@ -443,6 +443,10 @@ impl AnalysisContext {
         self.current_function.add_parameter(token, name);
     }
 
+    pub fn parameter_declaration(&mut self, declaration: &str, name: Option<&str>) {
+        self.current_function.add_parameter_declaration(declaration, name);
+    }
+
     pub fn end_of_function(&mut self) {
         if !self.forgive
             && (self.current_function.name != "*global*" || !self.forgive_global)
