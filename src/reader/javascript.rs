@@ -94,6 +94,7 @@ struct ExpressionArrow {
     depth: usize,
     braces: usize,
     arrow_seen: bool,
+    runtime_arrow: usize,
     anonymous: bool,
     branch: bool,
     ternary_depth: usize,
@@ -104,6 +105,7 @@ struct ExpressionArrow {
 struct ImpliedState {
     groups: usize,
     object_braces: Vec<bool>,
+    last_closed_object: bool,
     previous: Option<usize>,
     before_previous: Option<usize>,
     line_break: bool,
@@ -150,6 +152,9 @@ impl ImpliedState {
             return false;
         }
         let close = token.text == "}";
+        if close && previous_token.text == "}" && !self.last_closed_object {
+            return false;
+        }
         if !close && (!self.line_break || !starts_statement(token)) {
             return false;
         }
@@ -211,7 +216,7 @@ impl ImpliedState {
                     }
                 }
                 "}" => {
-                    self.object_braces.pop();
+                    self.last_closed_object = self.object_braces.pop().unwrap_or(false);
                 }
                 ";" if self.groups == 0 => {
                     self.head_pending = false;
@@ -270,6 +275,7 @@ pub fn analyze(
     let mut type_only_end = None;
     let mut brace_dispositions = Vec::new();
     let mut function_keyword_line = 1_i64;
+    let mut binding_defaults_handled = BTreeSet::new();
 
     let implied_semicolons = context
         .record_tokens
@@ -282,6 +288,17 @@ pub fn analyze(
             context.record_implied_semicolon();
         }
         let token = &tokens[index];
+        if matches!(token.text.as_str(), "const" | "let" | "var" | "catch" | "for") {
+            if let Some((open, defaults)) = declaration_binding_defaults(&tokens, index) {
+                binding_defaults_handled.insert(open);
+                context.add_condition(defaults);
+            }
+        }
+        if matches!(token.text.as_str(), "{" | "[") && !binding_defaults_handled.contains(&index) {
+            if let Some(defaults) = assignment_binding_defaults(&tokens, index) {
+                context.add_condition(defaults);
+            }
+        }
         let followed_by_jsx_attribute_end = token.is_code()
             && next_code(&tokens, index + 1).is_some_and(|next| {
                 tokens[next].kind == TokenKind::JsxAttributeEnd
@@ -435,6 +452,7 @@ pub fn analyze(
                     depth: 0,
                     braces: 0,
                     arrow_seen: true,
+                    runtime_arrow: index,
                     anonymous: declaration.name == "(anonymous)",
                     branch: declaration.branch,
                     ternary_depth: usize::from(declaration.branch),
@@ -508,6 +526,7 @@ pub fn analyze(
                             depth: 0,
                             braces: 0,
                             arrow_seen: false,
+                            runtime_arrow: declaration.arrow,
                             anonymous: false,
                             branch,
                             ternary_depth: usize::from(branch),
@@ -548,6 +567,7 @@ pub fn analyze(
                             depth: 0,
                             braces: 0,
                             arrow_seen: false,
+                            runtime_arrow: declaration.arrow,
                             anonymous: true,
                             branch,
                             ternary_depth: usize::from(branch),
@@ -588,6 +608,7 @@ pub fn analyze(
                             depth: 0,
                             braces: 0,
                             arrow_seen: true,
+                            runtime_arrow: index,
                             anonymous: true,
                             branch,
                             ternary_depth: usize::from(branch),
@@ -612,6 +633,7 @@ pub fn analyze(
                     depth: 0,
                     braces: 0,
                     arrow_seen: true,
+                    runtime_arrow: index,
                     anonymous: declaration.name == "(anonymous)",
                     branch: declaration.branch,
                     ternary_depth: usize::from(declaration.branch),
@@ -630,6 +652,7 @@ pub fn analyze(
                 continue;
             }
             if !state.arrow_seen
+                && index == state.runtime_arrow
                 && processed
                     .as_ref()
                     .is_some_and(|token| token.text == "=>")
@@ -2443,6 +2466,83 @@ fn binding_parameter_tokens(tokens: &[Token]) -> ParameterList {
         conditions: parser.conditions,
         legacy: None,
     }
+}
+
+fn declaration_binding_defaults(tokens: &[Token], keyword: usize) -> Option<(usize, i64)> {
+    let mut open = next_code(tokens, keyword + 1)?;
+    if matches!(tokens[keyword].text.as_str(), "catch" | "for") && tokens[open].text == "(" {
+        open = next_code(tokens, open + 1)?;
+        if matches!(tokens[open].text.as_str(), "const" | "let" | "var") {
+            return None;
+        }
+    }
+    if !matches!(tokens[open].text.as_str(), "{" | "[") {
+        return None;
+    }
+    let (opening, closing) = if tokens[open].text == "{" { ("{", "}") } else { ("[", "]") };
+    let close = matching_delimiter(tokens, open, opening, closing)?;
+    Some((open, binding_parameter_tokens(&tokens[open..=close]).defaults))
+}
+
+fn assignment_binding_defaults(tokens: &[Token], open: usize) -> Option<i64> {
+    if tokens[open].text == "[" && computed_member_bracket(tokens, open) {
+        return None;
+    }
+    if function_parameter_binding(tokens, open) {
+        return None;
+    }
+    let (opening, closing) = if tokens[open].text == "{" { ("{", "}") } else { ("[", "]") };
+    let close = matching_delimiter(tokens, open, opening, closing)?;
+    if next_code(tokens, close + 1).is_none_or(|next| tokens[next].text != "=") {
+        return None;
+    }
+    Some(binding_parameter_tokens(&tokens[open..=close]).defaults)
+}
+
+fn computed_member_bracket(tokens: &[Token], open: usize) -> bool {
+    let Some(previous) = previous_code(tokens, open) else {
+        return false;
+    };
+    let text = tokens[previous].text.as_str();
+    if matches!(text, ")" | "]" | "?." | "this" | "super") {
+        return true;
+    }
+    is_identifier(text)
+        && !matches!(
+            text,
+            "return" | "throw" | "case" | "delete" | "void" | "typeof" | "new"
+                | "in" | "of" | "instanceof" | "yield" | "await" | "else" | "do"
+                | "const" | "let" | "var" | "function" | "if" | "for" | "while"
+                | "catch" | "switch" | "with" | "true" | "false" | "null"
+        )
+}
+
+fn function_parameter_binding(tokens: &[Token], open: usize) -> bool {
+    let Some(outer_open) = previous_code(tokens, open) else {
+        return false;
+    };
+    if tokens[outer_open].text != "(" {
+        return false;
+    }
+    let Some(outer_close) = matching_delimiter(tokens, outer_open, "(", ")") else {
+        return false;
+    };
+    let Some(after) = next_code(tokens, outer_close + 1) else {
+        return false;
+    };
+    if tokens[after].text == "=>" {
+        return true;
+    }
+    if tokens[after].text != "{" {
+        return false;
+    }
+    let Some(before) = previous_code(tokens, outer_open) else {
+        return false;
+    };
+    !matches!(
+        tokens[before].text.as_str(),
+        "if" | "for" | "while" | "switch" | "catch" | "with"
+    )
 }
 
 fn javascript_parameter_tokens(tokens: &[Token]) -> ParameterList {

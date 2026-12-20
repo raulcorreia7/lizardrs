@@ -1037,8 +1037,9 @@ fn is_brace_language(languages: &[String]) -> bool {
         matches!(
             language.as_str(),
             "c" | "cpp" | "java" | "csharp" | "objectivec" | "javascript" | "js"
-                | "typescript" | "ts" | "tsx" | "jsx" | "go" | "rust" | "kotlin" | "swift"
-                | "scala" | "php" | "perl" | "r" | "R" | "solidity" | "zig" | "ttcn" | "twig"
+                | "typescript" | "ts" | "tsx" | "jsx" | "vue" | "svelte" | "go" | "rust"
+                | "kotlin" | "swift" | "scala" | "php" | "perl" | "r" | "R" | "solidity"
+                | "zig" | "ttcn" | "twig"
         )
     })
 }
