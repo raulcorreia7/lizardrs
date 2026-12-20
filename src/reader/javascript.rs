@@ -1942,7 +1942,8 @@ fn javascript_method_declaration(
     start_line: i64,
 ) -> Option<PendingFunction> {
     let name_index = previous_code(tokens, open)?;
-    let computed = computed_method_open(tokens, name_index).is_some();
+    let computed_open = computed_method_open(tokens, name_index);
+    let computed = computed_open.is_some();
     if !computed && (!is_code(&tokens[name_index]) || !is_identifier(&tokens[name_index].text)) {
         return None;
     }
@@ -1972,8 +1973,8 @@ fn javascript_method_declaration(
     {
         return None;
     }
-    let name = if computed {
-        "(anonymous)".to_owned()
+    let name = if let Some(computed_open) = computed_open {
+        computed_method_name(tokens, computed_open, name_index)
     } else {
         previous_code(tokens, name_index)
             .filter(|previous| matches!(tokens[*previous].text.as_str(), "get" | "set"))
@@ -1991,6 +1992,23 @@ fn javascript_method_declaration(
         optimistic_owner,
         bodyless_end,
     })
+}
+
+fn computed_method_name(tokens: &[Token], open: usize, close: usize) -> String {
+    let mut name = tokens[open + 1..close]
+        .iter()
+        .filter(|token| is_code(token))
+        .map(|token| token.text.as_str())
+        .collect::<String>()
+        .replace(['\'', '"', '+', ' '], "");
+    let Some(first) = name.chars().next() else {
+        return "(anonymous)".to_owned();
+    };
+    if !first.is_alphabetic() && !matches!(first, '_' | '$' | '#') {
+        return "(anonymous)".to_owned();
+    }
+    name.replace_range(..first.len_utf8(), &first.to_lowercase().to_string());
+    name
 }
 
 fn method_declaration_scope(tokens: &[Token], open: usize) -> bool {
