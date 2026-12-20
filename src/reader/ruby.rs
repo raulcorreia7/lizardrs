@@ -49,7 +49,9 @@ pub fn analyze(
         let token_starts_line = context.newline;
         let processed = context.process_token(token.clone());
         let actual_line = context.current_line;
-        if pending.as_ref().is_some_and(|method| method.name_index == index) {
+        if processed.is_some()
+            && pending.as_ref().is_some_and(|method| method.name_index == index)
+        {
             let method = pending.take().expect("pending Ruby method");
             context.current_line = method.start_line;
             context.start_function_unqualified(&method.name);
