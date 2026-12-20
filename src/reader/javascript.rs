@@ -358,7 +358,6 @@ pub fn analyze(
                 pending_arrow = None;
                 pending_anonymous_block = None;
                 pending_single = None;
-                awaiting_body = None;
             }
         }
         if let Some(end) = type_only_end {
@@ -511,7 +510,7 @@ pub fn analyze(
                     depth: 0,
                     braces: 0,
                     angles: 0,
-                    block_body: false,
+                    block_body: block_arrow_body(&tokens, index),
                     arrow_seen: true,
                     runtime_arrow: index,
                     anonymous: declaration.name == "(anonymous)",
@@ -593,7 +592,7 @@ pub fn analyze(
                             depth: 0,
                             braces: 0,
                             angles: 0,
-                            block_body: false,
+                            block_body: expression_arrow_block_body(&tokens, declaration.arrow),
                             arrow_seen: false,
                             runtime_arrow: declaration.arrow,
                             anonymous: false,
@@ -636,7 +635,7 @@ pub fn analyze(
                             depth: 0,
                             braces: 0,
                             angles: 0,
-                            block_body: false,
+                            block_body: expression_arrow_block_body(&tokens, declaration.arrow),
                             arrow_seen: false,
                             runtime_arrow: declaration.arrow,
                             anonymous: true,
@@ -679,7 +678,7 @@ pub fn analyze(
                             depth: 0,
                             braces: 0,
                             angles: 0,
-                            block_body: false,
+                            block_body: expression_arrow_block_body(&tokens, index),
                             arrow_seen: true,
                             runtime_arrow: index,
                             anonymous: true,
@@ -706,7 +705,7 @@ pub fn analyze(
                     depth: 0,
                     braces: 0,
                     angles: 0,
-                    block_body: tokens[index].text == "{",
+                    block_body: block_arrow_body(&tokens, index),
                     arrow_seen: true,
                     runtime_arrow: index,
                     anonymous: declaration.name == "(anonymous)",
@@ -1263,6 +1262,27 @@ fn mark_formal_end(
     formal_ends.remove(position);
 }
 
+fn expression_arrow_block_body(tokens: &[Token], arrow: usize) -> bool {
+    let Some(body) = next_code(tokens, arrow + 1) else {
+        return false;
+    };
+    block_arrow_body(tokens, body)
+}
+
+fn block_arrow_body(tokens: &[Token], body: usize) -> bool {
+    if tokens[body].text == "{" {
+        return true;
+    }
+    let Some(arrow) = next_code(tokens, body + 1) else {
+        return false;
+    };
+    if tokens[arrow].text != "=>" {
+        return false;
+    }
+    next_code(tokens, arrow + 1)
+        .is_some_and(|next| tokens[next].text == "{")
+}
+
 fn start_expression_arrow(
     current: &mut Option<ExpressionArrow>,
     stack: &mut Vec<ExpressionArrow>,
@@ -1279,8 +1299,16 @@ fn finish_expression_arrow(
     current: &mut Option<ExpressionArrow>,
     stack: &mut Vec<ExpressionArrow>,
 ) {
+    let finished_block = current.as_ref().is_some_and(|state| state.block_body);
     context.pop_nesting();
     *current = stack.pop();
+    if finished_block
+        && current.as_ref().is_some_and(|state| {
+            state.block_body && state.arrow_seen && state.depth == 0 && state.angles == 0
+        })
+    {
+        finish_expression_arrow(context, current, stack);
+    }
 }
 
 fn keyword_method_name_indices(tokens: &[Token]) -> BTreeSet<usize> {
@@ -1589,10 +1617,13 @@ fn anonymous_arrow_declaration(
     let previous = generic_arrow_prefix(tokens, open).unwrap_or_else(|| previous_code(tokens, open));
     let previous = unwrap_async_prefix(tokens, previous);
     if previous.is_some_and(|previous| {
-        !matches!(
-            tokens[previous].text.as_str(),
-            "[" | "(" | "{" | "," | ";" | "return" | "?"
-        )
+        let jsx_attribute_prefix = tokens[previous].kind == TokenKind::JsxMarkup
+            && tokens[previous].text.ends_with('{');
+        !jsx_attribute_prefix
+            && !matches!(
+                tokens[previous].text.as_str(),
+                "[" | "(" | "{" | "," | ";" | "return" | "?"
+            )
     }) || inside_angle_brackets(tokens, open)
     {
         return None;
@@ -2098,6 +2129,9 @@ fn single_arrow_prefix(tokens: &[Token], parameter: usize) -> bool {
     let Some(prefix) = previous_code(tokens, parameter) else {
         return true;
     };
+    if tokens[prefix].kind == TokenKind::JsxMarkup && tokens[prefix].text.ends_with('{') {
+        return true;
+    }
     let text = tokens[prefix].text.as_str();
     if text == "=>" {
         return false;
