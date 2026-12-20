@@ -1289,6 +1289,8 @@ fn find_svelte_code_end(source: &str, start: usize, end: usize) -> Option<usize>
     let mut template_stack: Vec<usize> = Vec::new();
     let mut regex_allowed = true;
     let mut prev_word: Option<&str> = None;
+    let mut prev_was_dot = false;
+    let mut dot_after_number = false;
     let mut paren_stack: Vec<bool> = Vec::new(); // true if `(` opened a condition like if/while/for/with
 
     while i < end {
@@ -1303,6 +1305,8 @@ fn find_svelte_code_end(source: &str, start: usize, end: usize) -> Option<usize>
                     template_stack.pop();
                     regex_allowed = false;
                     prev_word = None;
+                    prev_was_dot = false;
+                    dot_after_number = false;
                     i += 1;
                     continue;
                 }
@@ -1310,6 +1314,8 @@ fn find_svelte_code_end(source: &str, start: usize, end: usize) -> Option<usize>
                     brace_depth += 1;
                     regex_allowed = true;
                     prev_word = None;
+                    prev_was_dot = false;
+                    dot_after_number = false;
                     i += 2;
                     continue;
                 }
@@ -1318,11 +1324,16 @@ fn find_svelte_code_end(source: &str, start: usize, end: usize) -> Option<usize>
             }
         }
 
-        let b = bytes[i];
-        if b.is_ascii_whitespace() {
-            i += 1;
+        let ch = source[i..end].chars().next().unwrap();
+        if ch.is_whitespace() || matches!(ch, '\u{2028}' | '\u{2029}' | '\u{feff}') {
+            if matches!(ch, '\r' | '\n' | '\u{2028}' | '\u{2029}') && dot_after_number {
+                prev_was_dot = false;
+                dot_after_number = false;
+            }
+            i += ch.len_utf8();
             continue;
         }
+        let b = bytes[i];
         // Line comment // (ends at \r, \n, U+2028, or U+2029)
         if b == b'/' && i + 1 < end && bytes[i + 1] == b'/' {
             i = source[i..end]
@@ -1368,6 +1379,8 @@ fn find_svelte_code_end(source: &str, start: usize, end: usize) -> Option<usize>
                 i = j;
                 regex_allowed = false;
                 prev_word = None;
+                prev_was_dot = false;
+                dot_after_number = false;
             } else {
                 i = quote_start + 1;
             }
@@ -1379,6 +1392,8 @@ fn find_svelte_code_end(source: &str, start: usize, end: usize) -> Option<usize>
                 return None;
             }
             template_stack.push(brace_depth);
+            prev_was_dot = false;
+            dot_after_number = false;
             i += 1;
             continue;
         }
@@ -1388,6 +1403,8 @@ fn find_svelte_code_end(source: &str, start: usize, end: usize) -> Option<usize>
                 i = rend;
                 regex_allowed = false;
                 prev_word = None;
+                prev_was_dot = false;
+                dot_after_number = false;
                 continue;
             }
         }
@@ -1395,6 +1412,8 @@ fn find_svelte_code_end(source: &str, start: usize, end: usize) -> Option<usize>
             brace_depth += 1;
             regex_allowed = true;
             prev_word = None;
+            prev_was_dot = false;
+            dot_after_number = false;
             i += 1;
             continue;
         }
@@ -1407,6 +1426,8 @@ fn find_svelte_code_end(source: &str, start: usize, end: usize) -> Option<usize>
                 regex_allowed = true;
                 prev_word = None;
             }
+            prev_was_dot = false;
+            dot_after_number = false;
             i += 1;
             continue;
         }
@@ -1415,6 +1436,8 @@ fn find_svelte_code_end(source: &str, start: usize, end: usize) -> Option<usize>
             paren_stack.push(is_ctrl);
             regex_allowed = true;
             prev_word = None;
+            prev_was_dot = false;
+            dot_after_number = false;
             i += 1;
             continue;
         }
@@ -1422,51 +1445,92 @@ fn find_svelte_code_end(source: &str, start: usize, end: usize) -> Option<usize>
             let is_ctrl = paren_stack.pop().unwrap_or(false);
             regex_allowed = is_ctrl;
             prev_word = None;
+            prev_was_dot = false;
+            dot_after_number = false;
             i += 1;
             continue;
         }
         if b == b']' {
             regex_allowed = false;
             prev_word = None;
+            prev_was_dot = false;
+            dot_after_number = false;
             i += 1;
+            continue;
+        }
+        // Arrow `=>` permits regex after it
+        if b == b'=' && i + 1 < end && bytes[i + 1] == b'>' {
+            regex_allowed = true;
+            prev_word = None;
+            prev_was_dot = false;
+            dot_after_number = false;
+            i += 2;
+            continue;
+        }
+        // Optional chaining `?.` (unless followed by digit) or dot `.`
+        if b == b'.' || (b == b'?' && i + 1 < end && bytes[i + 1] == b'.' && !bytes.get(i + 2).is_some_and(u8::is_ascii_digit)) {
+            let step = if b == b'?' { 2 } else { 1 };
+            regex_allowed = false;
+            prev_word = None;
+            prev_was_dot = true;
+            dot_after_number = false;
+            i += step;
             continue;
         }
         // Postfix ++ / --
         if (b == b'+' && i + 1 < end && bytes[i + 1] == b'+')
             || (b == b'-' && i + 1 < end && bytes[i + 1] == b'-')
         {
-            // After a value, ++/-- is postfix so `/` after it is division!
-            // Before a value, ++/-- is prefix so `/` after it would be regex!
-            // Keep regex_allowed unchanged!
             prev_word = None;
+            prev_was_dot = false;
+            dot_after_number = false;
             i += 2;
             continue;
         }
         // Numbers (including trailing dot like `1.`)
         if b.is_ascii_digit() {
+            let nstart = i;
             i += 1;
-            while i < end && (bytes[i].is_ascii_alphanumeric() || matches!(bytes[i], b'_' | b'.')) {
+            while i < end && (bytes[i].is_ascii_alphanumeric() || bytes[i] == b'_') {
                 i += 1;
+            }
+            if i < end && bytes[i] == b'.' {
+                i += 1;
+                if i < end && bytes[i].is_ascii_digit() {
+                    while i < end && (bytes[i].is_ascii_alphanumeric() || bytes[i] == b'_') {
+                        i += 1;
+                    }
+                    prev_was_dot = false;
+                    dot_after_number = false;
+                } else {
+                    // Trailing dot like `1.` — member access on same line, ends number at newline
+                    let _ = nstart;
+                    prev_was_dot = true;
+                    dot_after_number = true;
+                }
+            } else {
+                prev_was_dot = false;
+                dot_after_number = false;
             }
             regex_allowed = false;
             prev_word = None;
             continue;
         }
         // Identifiers & keywords
-        if let Some(ch) = source[i..end].chars().next() {
-            if ch.is_alphabetic() || matches!(ch, '_' | '$') {
-                let wstart = i;
-                i += ch.len_utf8();
-                while i < end {
-                    let c = source[i..end].chars().next().unwrap();
-                    if c.is_alphanumeric() || matches!(c, '_' | '$') {
-                        i += c.len_utf8();
-                    } else {
-                        break;
-                    }
+        if ch.is_alphabetic() || matches!(ch, '_' | '$') {
+            let wstart = i;
+            i += ch.len_utf8();
+            while i < end {
+                let c = source[i..end].chars().next().unwrap();
+                if c.is_alphanumeric() || matches!(c, '_' | '$') {
+                    i += c.len_utf8();
+                } else {
+                    break;
                 }
-                let word = &source[wstart..i];
-                regex_allowed = matches!(
+            }
+            let word = &source[wstart..i];
+            regex_allowed = !prev_was_dot
+                && matches!(
                     word,
                     "return"
                         | "throw"
@@ -1483,14 +1547,20 @@ fn find_svelte_code_end(source: &str, start: usize, end: usize) -> Option<usize>
                         | "else"
                         | "do"
                 );
-                prev_word = Some(word);
-                continue;
-            }
+            prev_word = if prev_was_dot { None } else { Some(word) };
+            prev_was_dot = false;
+            dot_after_number = false;
+            continue;
         }
-        // Any other operator/punctuation permits regex after it
-        regex_allowed = true;
+        // Only expression punctuation permits regex after it (`<` in Svelte markup does not!).
+        regex_allowed = matches!(
+            b,
+            b'=' | b',' | b'[' | b'?' | b':' | b'!' | b'&' | b'|' | b';' | b'+' | b'-' | b'*'
+                | b'/' | b'%' | b'~' | b'^'
+        );
         prev_word = None;
-        let ch = source[i..end].chars().next().unwrap();
+        prev_was_dot = false;
+        dot_after_number = false;
         i += ch.len_utf8();
     }
     None

@@ -814,6 +814,11 @@ impl TsMachine {
         }
     }
 
+    /// Close only the root frame's open function (matching Python `TypeScriptReader.__call__` EOF).
+    pub fn finish_root_only(&mut self, ctx: &mut AnalysisContext) {
+        self.statemachine_before_return(0, ctx);
+    }
+
     fn step_at(
         &mut self,
         idx: usize,
@@ -999,6 +1004,7 @@ impl TsMachine {
                             self.state_global(idx, tok, ctx);
                             if !runtime {
                                 self.frames[idx].phase = Phase::Global;
+                                self.frames.truncate(idx + 1);
                             }
                         }
                     }
@@ -1031,6 +1037,7 @@ impl TsMachine {
                             self.state_global(idx, tok, ctx);
                             // Python `handle_type_alias` returns True here, restoring saved_state (Global).
                             self.frames[idx].phase = Phase::Global;
+                            self.frames.truncate(idx + 1);
                         }
                     }
                     2 => {
@@ -1048,6 +1055,8 @@ impl TsMachine {
                             if text != ";" {
                                 self.state_global(idx, tok, ctx);
                             }
+                            self.frames[idx].phase = Phase::Global;
+                            self.frames.truncate(idx + 1);
                         } else {
                             self.frames[idx].phase = Phase::HandleTypeAlias {
                                 stage,
@@ -1411,7 +1420,20 @@ impl TsMachine {
         if self.frames[idx].started_function {
             let defined_in_fn = ctx.current_function.defined_in_function;
             let fn_end_line = ctx.current_function.end_line;
+            // For an expression-bodied arrow ended by a closing delimiter (')', ',', ';', '}'),
+            // Python pops the arrow before nd/ns/cognitive see that delimiter so the delimiter
+            // closes the enclosing group (e.g. `users.map(u => u.id)`).
+            let moved_closer = if self.frames[idx].expression_body && ctx.record_tokens {
+                ctx.current_function.tokens.last().and_then(|t| {
+                    matches!(t.text.as_str(), ")" | "]" | "," | ";").then(|| ())
+                }).and_then(|_| ctx.current_function.tokens.pop())
+            } else {
+                None
+            };
             ctx.end_of_function();
+            if let Some(closer) = moved_closer {
+                ctx.current_function.tokens.push(closer);
+            }
             if self.async_body_stack.len() > 1 {
                 self.async_body_stack.pop();
             }

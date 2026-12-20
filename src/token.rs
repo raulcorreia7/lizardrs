@@ -1754,6 +1754,9 @@ fn tokenize_with_options_impl(
                     i += 1;
                 }
                 i
+            } else if options.javascript_numbers {
+                rest.find(['\r', '\n', '\u{2028}', '\u{2029}'])
+                    .unwrap_or(rest.len())
             } else {
                 rest.find('\n').unwrap_or(rest.len())
             };
@@ -2374,6 +2377,7 @@ fn regex_allowed(tokens: &[Token], jsx: bool, ruby: bool) -> bool {
     }
     if previous_previous.is_some_and(|index| {
         matches!(tokens[index].text.as_str(), "." | "?.")
+            && !dot_ends_number_before_newline(tokens, index, previous_index)
     }) {
         return false;
     }
@@ -2432,9 +2436,27 @@ fn regex_allowed(tokens: &[Token], jsx: bool, ruby: bool) -> bool {
     true
 }
 
+fn dot_ends_number_before_newline(tokens: &[Token], dot: usize, next_code: usize) -> bool {
+    if tokens[dot].text != "." {
+        return false;
+    }
+    let has_nl = tokens[dot + 1..next_code]
+        .iter()
+        .any(|t| t.is_newline() || t.text.contains('\n'));
+    if !has_nl {
+        return false;
+    }
+    previous_code_index(tokens, dot).is_some_and(|num| {
+        let s = tokens[num].text.as_str();
+        s.chars().next().is_some_and(|c| c.is_ascii_digit())
+            && s.chars().all(|c| c.is_ascii_digit() || c == '_')
+    })
+}
+
 fn member_access_before(tokens: &[Token], before: usize) -> bool {
     previous_code_index(tokens, before).is_some_and(|previous| {
         matches!(tokens[previous].text.as_str(), "." | "?." | "#")
+            && !dot_ends_number_before_newline(tokens, previous, before)
     })
 }
 
