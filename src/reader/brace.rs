@@ -98,6 +98,7 @@ pub fn analyze(
     let mut expression_end = None;
     let mut bodyless_end = None;
     let mut brace_dispositions = Vec::new();
+    let mut deferred_function_end = false;
     let scala = context.language_names.iter().any(|name| name == "scala");
     let kotlin = context.language_names.iter().any(|name| name == "kotlin");
     let swift = context.language_names.iter().any(|name| name == "swift");
@@ -108,8 +109,10 @@ pub fn analyze(
     let mut index = 0;
     while index < tokens.len() {
         let token = tokens[index].clone();
+        let is_semicolon = token.text == ";";
         let expression_boundary = expression_end == Some(index);
-        let boundary_processed = kotlin && expression_boundary;
+        let boundary_processed = (kotlin && expression_boundary)
+            || (scala && expression_boundary && is_semicolon);
         let mut processed: Option<Token> = None;
         if expression_boundary {
             if boundary_processed {
@@ -296,7 +299,14 @@ pub fn analyze(
                 }
                 "}" => {
                     if brace_dispositions.pop() != Some(BraceDisposition::Ignored) {
-                        context.pop_nesting();
+                        if scala
+                            && next_code(&tokens, index + 1)
+                                .is_some_and(|next| tokens[next].text == ";")
+                        {
+                            deferred_function_end = true;
+                        } else {
+                            context.pop_nesting();
+                        }
                     }
                 }
                 ";" => {
@@ -305,6 +315,10 @@ pub fn analyze(
                 }
                 _ => {}
             }
+        }
+        if deferred_function_end && is_semicolon {
+            context.pop_nesting();
+            deferred_function_end = false;
         }
         index += 1;
     }
