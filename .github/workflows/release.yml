@@ -198,7 +198,7 @@ jobs:
           python-version: "3.12"
 
       - name: Download staged target binaries
-        uses: actions/download-artifact@v4
+        uses: actions/download-artifact@v8
         with:
           path: dist/artifacts
           pattern: build-*
@@ -260,7 +260,7 @@ jobs:
       contents: write
     steps:
       - name: Download release bundle
-        uses: actions/download-artifact@v4
+        uses: actions/download-artifact@v8
         with:
           name: release-bundle
           path: release-assets
@@ -286,7 +286,7 @@ jobs:
       contents: read
     steps:
       - name: Download npm packages
-        uses: actions/download-artifact@v4
+        uses: actions/download-artifact@v8
         with:
           name: npm-packages
           path: dist/npm
