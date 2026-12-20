@@ -1,6 +1,7 @@
 use crate::token::{Token, TokenKind};
 
 pub(crate) fn tokenize_jsx(tokens: Vec<Token>) -> Vec<Token> {
+    let tokens = repair_atomic_templates(tokens);
     let limit = tokens.len();
     let mut parser = JsxParser {
         tokens,
@@ -10,6 +11,33 @@ pub(crate) fn tokenize_jsx(tokens: Vec<Token>) -> Vec<Token> {
     };
     parser.run_code(0, limit);
     parser.output
+}
+
+fn repair_atomic_templates(mut tokens: Vec<Token>) -> Vec<Token> {
+    for token in &mut tokens {
+        if !token.interpolation_tokens.is_empty()
+            || !token.text.starts_with('`')
+            || !token.text.ends_with('`')
+            || !token.text.contains("${")
+        {
+            continue;
+        }
+        let options = crate::token::TokenizeOptions {
+            regex_literals: true,
+            backtick_strings: true,
+            jsx_regex: true,
+            javascript_numbers: true,
+            wildcard_type_arguments: true,
+            ..crate::token::TokenizeOptions::default()
+        };
+        if let Some(scanned) = crate::template::tokenize_atomic(&token.text, options)
+            .into_iter()
+            .next()
+        {
+            token.interpolation_tokens = scanned.interpolation_tokens;
+        }
+    }
+    tokens
 }
 
 struct JsxParser {
