@@ -54,6 +54,7 @@ struct PendingFunction {
     parameters: ParameterList,
     start_line: i64,
     optimistic_owner: bool,
+    bodyless_end: Option<usize>,
 }
 
 struct PendingArrow {
@@ -267,6 +268,7 @@ pub fn analyze(
     context: &mut AnalysisContext,
 ) -> Result<(), String> {
     let mut pending_function: Option<PendingFunction> = None;
+    let mut pending_bodyless: Option<PendingFunction> = None;
     let mut pending_arrow: Option<PendingArrow> = None;
     let mut pending_anonymous_block: Option<PendingArrow> = None;
     let mut pending_anonymous_expression: Option<PendingArrow> = None;
@@ -287,6 +289,14 @@ pub fn analyze(
         .record_tokens
         .then(|| implied_semicolon_indices(&tokens));
     for index in 0..tokens.len() {
+        if pending_bodyless
+            .as_ref()
+            .is_some_and(|declaration| declaration.bodyless_end == Some(index))
+        {
+            context.abandon_declaration();
+            pending_bodyless = None;
+            return_type_conditions = None;
+        }
         if implied_semicolons
             .as_ref()
             .is_some_and(|indices| indices.contains(&index))
@@ -403,7 +413,7 @@ pub fn analyze(
             }
             continue;
         }
-        if token.text == "function" {
+        if token.text == "function" && pending_bodyless.is_none() {
             function_keyword_line = context.current_line;
             pending_function = javascript_declaration(&tokens, index, context.current_line);
             if let Some(declaration) = &pending_function {
@@ -413,10 +423,17 @@ pub fn analyze(
                     declaration.parameters_end,
                     &mut type_annotation_indices,
                 );
+                record_bodyless_return_type(
+                    &tokens,
+                    declaration,
+                    &mut type_annotation_indices,
+                    &mut return_type_conditions,
+                );
             }
         }
         if token.text == "("
             && pending_arrow.is_none()
+            && pending_bodyless.is_none()
             && !type_annotation_indices.contains(&index)
         {
             pending_arrow = parenthesized_arrow(&tokens, index, context.current_line);
@@ -456,6 +473,12 @@ pub fn analyze(
                     declaration.open,
                     declaration.parameters_end,
                     &mut type_annotation_indices,
+                );
+                record_bodyless_return_type(
+                    &tokens,
+                    declaration,
+                    &mut type_annotation_indices,
+                    &mut return_type_conditions,
                 );
             }
             if let Some(declaration) = &pending_arrow {
@@ -599,22 +622,26 @@ pub fn analyze(
             .is_some_and(|declaration| declaration.open == index)
         {
             let declaration = pending_function.take().expect("pending JavaScript function");
-            // Declaration keywords and names remain in global metrics.
-            context.current_line = declaration.start_line;
-            context.start_function_unqualified(&declaration.name);
-            if declaration.optimistic_owner {
-                context.current_function.defined_in_function = true;
+            if declaration.bodyless_end.is_some() {
+                pending_bodyless = Some(declaration);
+            } else {
+                // Declaration keywords and names remain in global metrics.
+                context.current_line = declaration.start_line;
+                context.start_function_unqualified(&declaration.name);
+                if declaration.optimistic_owner {
+                    context.current_function.defined_in_function = true;
+                }
+                context.current_line = actual_line;
+                track_formal_end(
+                    &mut formal_ends,
+                    &context,
+                    &declaration.name,
+                    declaration.start_line,
+                    declaration.parameters_end,
+                );
+                apply_parameters(context, declaration.parameters);
+                awaiting_body = Some(declaration.body_open);
             }
-            context.current_line = actual_line;
-            track_formal_end(
-                &mut formal_ends,
-                &context,
-                &declaration.name,
-                declaration.start_line,
-                declaration.parameters_end,
-            );
-            apply_parameters(context, declaration.parameters);
-            awaiting_body = Some(declaration.body_open);
         } else if pending_arrow
             .as_ref()
             .is_some_and(|declaration| {
@@ -903,6 +930,9 @@ pub fn analyze(
                 _ => {}
             }
         }
+    }
+    if pending_bodyless.is_some() {
+        context.abandon_declaration();
     }
     if let Some(state) = expression_arrow.as_ref() {
         let incomplete_group = open_group_depth(&tokens, state.start) > 0 || state.depth > 0;
@@ -1931,7 +1961,12 @@ fn javascript_method_declaration(
     if arrow_after_parameters(tokens, close).is_some() {
         return None;
     }
-    let body_open = javascript_function_body_open(tokens, close)?;
+    let bodyless_end = (method_declaration_scope(tokens, open)
+        && method_signature_follower(tokens, close))
+    .then(|| bodyless_signature_end(tokens, close))
+    .flatten();
+    let body_open = bodyless_end
+        .or_else(|| javascript_function_body_open(tokens, close))?;
     if is_method_control_keyword(&tokens[name_index].text)
         && !is_keyword_method_scope(tokens, body_open)
     {
@@ -1954,6 +1989,32 @@ fn javascript_method_declaration(
         parameters: javascript_parameter_tokens(&tokens[open + 1..close]),
         start_line,
         optimistic_owner,
+        bodyless_end,
+    })
+}
+
+fn method_declaration_scope(tokens: &[Token], open: usize) -> bool {
+    let Some(enclosing) = enclosing_brace(tokens, open) else {
+        return false;
+    };
+    is_class_header(tokens, enclosing) || is_object_literal_open(tokens, enclosing)
+}
+
+fn method_signature_follower(tokens: &[Token], close: usize) -> bool {
+    if next_code(tokens, close + 1).is_none() {
+        return true;
+    }
+    let mut cursor = close + 1;
+    while cursor < tokens.len()
+        && matches!(tokens[cursor].kind, TokenKind::Whitespace | TokenKind::Comment)
+    {
+        cursor += 1;
+    }
+    if cursor < tokens.len() && tokens[cursor].kind == TokenKind::Newline {
+        return true;
+    }
+    next_code(tokens, close + 1).is_some_and(|next| {
+        matches!(tokens[next].text.as_str(), "{" | ":" | "is" | ";")
     })
 }
 
@@ -2153,6 +2214,198 @@ fn is_js_ignored_scope(tokens: &[Token], open: usize) -> bool {
     false
 }
 
+fn record_bodyless_return_type(
+    tokens: &[Token],
+    declaration: &PendingFunction,
+    indices: &mut BTreeSet<usize>,
+    conditions: &mut Option<(usize, usize)>,
+) {
+    let Some(boundary) = declaration.bodyless_end else {
+        return;
+    };
+    let Some(end) = previous_code(tokens, boundary) else {
+        return;
+    };
+    if end <= declaration.parameters_end {
+        return;
+    }
+    indices.extend(declaration.parameters_end + 1..=end);
+    *conditions = Some((declaration.parameters_end + 1, end));
+}
+
+fn bodyless_signature_end(tokens: &[Token], close: usize) -> Option<usize> {
+    let body = javascript_function_body_open(tokens, close);
+    let limit = body.unwrap_or(tokens.len());
+    let mut cursor = close + 1;
+    while cursor < limit {
+        if tokens[cursor].kind == TokenKind::Newline {
+            let next = next_code(tokens, cursor + 1);
+            if next == body {
+                cursor += 1;
+                continue;
+            }
+            if next.is_none_or(|next| {
+                next >= limit
+                    || declaration_header_at(tokens, next)
+                    || !type_continuation_at(tokens, cursor)
+            }) {
+                return Some(cursor);
+            }
+        }
+        if !is_code(&tokens[cursor]) {
+            cursor += 1;
+            continue;
+        }
+        match tokens[cursor].text.as_str() {
+            ";" | "}" => return Some(cursor),
+            "{" if is_return_type_literal(tokens, cursor) => {
+                cursor = matching_delimiter(tokens, cursor, "{", "}")? + 1;
+                continue;
+            }
+            "{" => return None,
+            "(" | "[" => {
+                if declaration_header_at(tokens, cursor) {
+                    return Some(cursor);
+                }
+                let (left, right) = if tokens[cursor].text == "(" {
+                    ("(", ")")
+                } else {
+                    ("[", "]")
+                };
+                cursor = matching_delimiter(tokens, cursor, left, right)? + 1;
+                continue;
+            }
+            "<" if is_type_argument_open(tokens, cursor) => {
+                cursor = matching_delimiter(tokens, cursor, "<", ">")? + 1;
+                continue;
+            }
+            _ => {}
+        }
+        cursor += 1;
+    }
+    body.is_none().then_some(tokens.len())
+}
+
+fn declaration_header_at(tokens: &[Token], index: usize) -> bool {
+    if tokens[index].text == "function" {
+        return true;
+    }
+    if tokens[index].text == "[" {
+        let Some(close) = matching_delimiter(tokens, index, "[", "]") else {
+            return false;
+        };
+        let Some(open) = next_code(tokens, close + 1) else {
+            return false;
+        };
+        return tokens[open].text == "(" && declaration_follower(tokens, open);
+    }
+    if !is_identifier(&tokens[index].text)
+        && !tokens[index].text.starts_with('\\')
+        && !tokens[index].text.chars().any(|character| !character.is_ascii())
+    {
+        return false;
+    }
+    if tokens[index].text == "new"
+        && previous_code(tokens, index).is_some_and(|previous| {
+            tokens[previous].text == "abstract"
+        })
+    {
+        return false;
+    }
+    if previous_code(tokens, index).is_some_and(|previous| {
+        matches!(
+            tokens[previous].text.as_str(),
+            "." | "?." | "=" | ":" | "=>" | "," | "?" | "|" | "&" | "return"
+        )
+    }) {
+        return false;
+    }
+    let Some(open) = next_code(tokens, index + 1) else {
+        return false;
+    };
+    tokens[open].text == "(" && declaration_follower(tokens, open)
+}
+
+fn declaration_follower(tokens: &[Token], open: usize) -> bool {
+    let Some(close) = matching_delimiter(tokens, open, "(", ")") else {
+        return false;
+    };
+    if next_code(tokens, close + 1).is_none() {
+        return true;
+    }
+    let mut cursor = close + 1;
+    while cursor < tokens.len()
+        && matches!(tokens[cursor].kind, TokenKind::Whitespace | TokenKind::Comment)
+    {
+        cursor += 1;
+    }
+    if cursor < tokens.len() && tokens[cursor].kind == TokenKind::Newline {
+        return true;
+    }
+    next_code(tokens, close + 1).is_some_and(|next| {
+        matches!(tokens[next].text.as_str(), "{" | ":" | "is" | ";")
+    })
+}
+
+fn type_continuation_at(tokens: &[Token], newline: usize) -> bool {
+    let Some(previous) = previous_code(tokens, newline) else {
+        return false;
+    };
+    let Some(next) = next_code(tokens, newline + 1) else {
+        return false;
+    };
+    if matches!(
+        tokens[next].text.as_str(),
+        "extends"
+            | "infer"
+            | "is"
+            | "as"
+            | "satisfies"
+            | "keyof"
+            | "readonly"
+            | "unique"
+            | "typeof"
+            | "|"
+            | "&"
+            | "?"
+            | ":"
+            | "=>"
+            | "."
+            | "<"
+            | "["
+            | "]"
+            | ")"
+            | ","
+            | "("
+    ) {
+        return true;
+    }
+    if matches!(
+        tokens[previous].text.as_str(),
+        "extends"
+            | "infer"
+            | "is"
+            | "asserts"
+            | "typeof"
+            | "keyof"
+            | "readonly"
+            | "unique"
+            | "abstract"
+            | "new"
+            | "|"
+            | "&"
+            | "?"
+            | ":"
+            | "=>"
+            | "."
+            | ","
+            | "("
+    ) {
+        return true;
+    }
+    tokens[next].text == "{" && is_return_type_literal(tokens, next)
+}
+
 fn javascript_function_body_open(tokens: &[Token], close: usize) -> Option<usize> {
     let next = next_code(tokens, close + 1)?;
     if !matches!(tokens[next].text.as_str(), "{" | ":" | "is") {
@@ -2219,7 +2472,9 @@ fn javascript_declaration(
         return None;
     }
     let close = matching_delimiter(tokens, open, "(", ")")?;
-    let body_open = javascript_function_body_open(tokens, close)?;
+    let bodyless_end = bodyless_signature_end(tokens, close);
+    let body_open = bodyless_end
+        .or_else(|| javascript_function_body_open(tokens, close))?;
     Some(PendingFunction {
         name,
         open,
@@ -2228,6 +2483,7 @@ fn javascript_declaration(
         parameters: javascript_parameter_tokens(&tokens[open + 1..close]),
         start_line,
         optimistic_owner: false,
+        bodyless_end,
     })
 }
 
