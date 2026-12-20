@@ -2099,6 +2099,10 @@ fn is_js_ignored_scope(tokens: &[Token], open: usize) -> bool {
 }
 
 fn javascript_function_body_open(tokens: &[Token], close: usize) -> Option<usize> {
+    let next = next_code(tokens, close + 1)?;
+    if !matches!(tokens[next].text.as_str(), "{" | ":" | "is") {
+        return None;
+    }
     let mut close = close;
     loop {
         let open = function_body_open(tokens, close)?;
