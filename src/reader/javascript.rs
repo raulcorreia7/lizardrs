@@ -380,7 +380,7 @@ pub fn analyze(
                 );
             }
         }
-        if type_only_end.is_none() {
+        if type_only_end.is_none() && !in_return_type {
             if let Some(end) = type_only_region(&tokens, index) {
                 type_only_end = Some(end);
                 pending_function = None;
@@ -1531,7 +1531,7 @@ fn keyword_method_name_indices(tokens: &[Token]) -> BTreeSet<usize> {
 fn declaration_return_type_condition_range(tokens: &[Token], colon: usize) -> Option<(usize, usize)> {
     if tokens[colon].text != ":"
         || previous_code(tokens, colon).is_none_or(|previous| tokens[previous].text != ")")
-        || is_ternary_colon(tokens, colon)
+        || (is_ternary_colon(tokens, colon) && !is_declaration_return_colon(tokens, colon))
     {
         return None;
     }
@@ -1542,6 +1542,68 @@ fn declaration_return_type_condition_range(tokens: &[Token], colon: usize) -> Op
     }
     let end = previous_code(tokens, body)?;
     (end > colon).then_some((colon + 1, end))
+}
+
+fn is_declaration_return_colon(tokens: &[Token], colon: usize) -> bool {
+    let Some(close) = previous_code(tokens, colon) else {
+        return false;
+    };
+    if tokens[close].text != ")" {
+        return false;
+    }
+    let mut depth = 0_usize;
+    let mut open = None;
+    for index in (0..=close).rev() {
+        if !is_code(&tokens[index]) {
+            continue;
+        }
+        match tokens[index].text.as_str() {
+            ")" => depth += 1,
+            "(" => {
+                depth = depth.saturating_sub(1);
+                if depth == 0 {
+                    open = Some(index);
+                    break;
+                }
+            }
+            _ => {}
+        }
+    }
+    let Some(open) = open else {
+        return false;
+    };
+    let Some(mut name) = previous_code(tokens, open) else {
+        return false;
+    };
+    if tokens[name].text == ">" {
+        let Some(type_open) = matching_type_argument_open(tokens, name) else {
+            return false;
+        };
+        let Some(before_type) = previous_code(tokens, type_open) else {
+            return false;
+        };
+        name = before_type;
+    }
+    let before_name = if tokens[name].text == "]" {
+        let Some(computed_open) = computed_method_open(tokens, name) else {
+            return false;
+        };
+        previous_code(tokens, computed_open)
+    } else {
+        if !is_identifier(&tokens[name].text)
+            && !tokens[name].text.starts_with('\\')
+            && !tokens[name].text.chars().any(|character| !character.is_ascii())
+        {
+            return false;
+        }
+        previous_code(tokens, name)
+    };
+    before_name.is_none_or(|before| {
+        !matches!(
+            tokens[before].text.as_str(),
+            "?" | ":" | "=" | "return" | "throw" | "=>" | "," | "(" | "[" | "." | "?."
+        )
+    })
 }
 
 fn return_type_condition_range(tokens: &[Token], colon: usize) -> Option<(usize, usize)> {
