@@ -1,6 +1,7 @@
 use crate::extension::Extension;
 use crate::model::{FileInformation, FunctionInfo, SourceToken};
 use crate::token::{Token, TokenKind};
+use std::borrow::Cow;
 use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Arc;
 
@@ -91,17 +92,7 @@ impl AnalysisContext {
         if self.generated_code {
             return None;
         }
-        if token.kind == TokenKind::Preprocessor {
-            let name = token
-                .text
-                .trim_start_matches('#')
-                .trim_start()
-                .split(|character: char| !character.is_alphanumeric() && character != '_')
-                .next()
-                .unwrap_or("");
-            if matches!(name, "if" | "ifdef" | "elif") {
-                self.add_condition(1);
-            }
+        if self.process_preprocessor(&token) {
             return None;
         }
         let extensions = std::mem::take(&mut self.extensions);
@@ -127,6 +118,38 @@ impl AnalysisContext {
         }
         self.extensions = extensions;
         result
+    }
+
+    pub fn process_token_ref<'a>(&mut self, token: &'a Token) -> Option<Cow<'a, Token>> {
+        if self.extensions.is_empty() {
+            if self.generated_code {
+                return None;
+            }
+            if self.process_preprocessor(token) {
+                return None;
+            }
+            return self
+                .core_token_ref(token)
+                .then_some(Cow::Borrowed(token));
+        }
+        self.process_token(token.clone()).map(Cow::Owned)
+    }
+
+    fn process_preprocessor(&mut self, token: &Token) -> bool {
+        if token.kind != TokenKind::Preprocessor {
+            return false;
+        }
+        let name = token
+            .text
+            .trim_start_matches('#')
+            .trim_start()
+            .split(|character: char| !character.is_alphanumeric() && character != '_')
+            .next()
+            .unwrap_or("");
+        if matches!(name, "if" | "ifdef" | "elif") {
+            self.add_condition(1);
+        }
+        true
     }
 
     pub fn record_implied_semicolon(&mut self) {
@@ -158,22 +181,26 @@ impl AnalysisContext {
     }
 
     fn core_token(&mut self, token: Token) -> Option<Token> {
+        self.core_token_ref(&token).then_some(token)
+    }
+
+    fn core_token_ref(&mut self, token: &Token) -> bool {
         if token.is_comment() {
             self.handle_comment(&token.text);
             if self.generated_code {
-                return None;
+                return false;
             }
             for _ in token.text.lines().skip(1) {
                 self.consume_newline();
             }
-            return None;
+            return false;
         }
         if token.is_whitespace() {
-            return None;
+            return false;
         }
         if token.is_newline() {
             self.consume_newline();
-            return None;
+            return false;
         }
 
         if !token.interpolation_tokens.is_empty() {
@@ -218,7 +245,7 @@ impl AnalysisContext {
             self.source_tokens.push(source_token.clone());
             self.current_function.tokens.push(source_token);
         }
-        Some(token)
+        true
     }
 
     fn count_interpolation_conditions(&mut self, tokens: &[Token]) {

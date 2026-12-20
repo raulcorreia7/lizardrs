@@ -275,14 +275,14 @@ pub fn analyze(
         {
             context.record_implied_semicolon();
         }
-        let token = tokens[index].clone();
+        let token = &tokens[index];
         let followed_by_jsx_attribute_end = next_code(&tokens, index + 1).is_some_and(|next| {
             tokens[next].kind == TokenKind::JsxAttributeEnd
         });
         let jsx_attribute_end = token.kind == TokenKind::JsxAttributeEnd;
         if context.newline
             && type_only_end.is_none()
-            && is_code(&token)
+            && is_code(token)
             && !token.text.trim().is_empty()
         {
             let finish = expression_arrow.as_ref().is_some_and(|state| {
@@ -293,7 +293,7 @@ pub fn analyze(
                             || is_assertion_type_end(&tokens, previous)
                             || is_type_argument_end(&tokens, previous)
                     })
-                    && starts_statement(&token)
+                    && starts_statement(token)
             });
             if finish {
                 finish_expression_arrow(
@@ -323,7 +323,7 @@ pub fn analyze(
                         && state.depth == 0
                         && (matches!(token.text.as_str(), "}" | ";") || token.is_newline())
                 });
-            let _ = context.process_token(token);
+            let _ = context.process_token_ref(token);
             if end == index {
                 if finish_at_region_end {
                     finish_expression_arrow(
@@ -436,7 +436,7 @@ pub fn analyze(
             );
         }
 
-        let processed = context.process_token(token);
+        let processed = context.process_token_ref(token);
         if jsx_attribute_end
             && expression_arrow.as_ref().is_some_and(|state| {
                 state.arrow_seen && state.depth == 0
