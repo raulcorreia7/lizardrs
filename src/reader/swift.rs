@@ -11,7 +11,7 @@ pub static SPEC: ReaderSpec = ReaderSpec {
 };
 
 fn tokenize(source: &str) -> Vec<Token> {
-    merge_suffixes(
+    let mut tokens = merge_suffixes(
         tokenize_with_options(
             source,
             TokenizeOptions {
@@ -20,7 +20,18 @@ fn tokenize(source: &str) -> Vec<Token> {
             },
         ),
         &["?", "!"],
-    )
+    );
+    for index in 0..tokens.len() {
+        if tokens[index].text != "?" || tokens[index].space_before || index == 0 {
+            continue;
+        }
+        let follows_closed_comment = tokens[index - 1].is_comment()
+            && tokens[index - 1].text.ends_with("*/");
+        if !follows_closed_comment {
+            tokens[index].optional = true;
+        }
+    }
+    tokens
 }
 
 pub fn analyze(
