@@ -21,6 +21,10 @@ test = false
 
 [dependencies]
 
+[features]
+default = []
+ffi = []
+
 [profile.release]
 opt-level = 3
 lto = "fat"
@@ -49,6 +53,11 @@ harness = false
 [[test]]
 name = "modern_features"
 path = "tests/modern_features.rs"
+harness = false
+
+[[test]]
+name = "layer_boundaries"
+path = "tests/layer_boundaries.rs"
 harness = false
 
 [[bin]]

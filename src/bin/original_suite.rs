@@ -1,7 +1,6 @@
-use lizardrs::analyzer::analyze_source_code_with_extensions;
-use lizardrs::executor::{available_parallelism, execute_indexed};
-use lizardrs::extensions::get_extensions;
-use lizardrs::model::{FileInformation, FunctionInfo, MetricValue};
+use lizardrs::{
+    available_parallelism, execute_indexed, EngineBuilder, FileInfo, FunctionInfo, MetricValue,
+};
 use std::collections::{BTreeMap, BTreeSet};
 use std::env;
 use std::fmt::Write as _;
@@ -41,12 +40,15 @@ fn evaluate_line(line: &str, filter: Option<&str>) -> CaseOutcome {
             return CaseOutcome::Skipped;
         }
     }
-    let extensions = match get_extensions(&case.extensions) {
-        Ok(extensions) => extensions,
-        Err(error) => return CaseOutcome::Unsupported(error),
+    let mut builder = EngineBuilder::new();
+    for ext in &case.extensions {
+        builder = builder.extension_name(ext.clone());
+    }
+    let engine = match builder.build() {
+        Ok(engine) => engine,
+        Err(error) => return CaseOutcome::Unsupported(error.to_string()),
     };
-    let file = match analyze_source_code_with_extensions(&case.filename, &case.source, &extensions)
-    {
+    let file = match engine.analyze_source(&case.filename, &case.source) {
         Ok(file) => file,
         Err(error) => return CaseOutcome::ParseError(format!("Rust analysis error: {error}")),
     };
@@ -200,7 +202,7 @@ fn parse_case(line: &str) -> Result<Case, String> {
     })
 }
 
-fn canonical_file(file: &FileInformation, extensions: &[String]) -> String {
+fn canonical_file(file: &FileInfo, extensions: &[String]) -> String {
     let file_metrics = file_metric_names(extensions);
     let function_metrics = function_metric_names(extensions);
     let mut lines = vec![format!(
@@ -266,7 +268,7 @@ fn file_metric_names(extensions: &[String]) -> BTreeSet<String> {
     result
 }
 
-fn canonical_file_metrics(file: &FileInformation, allowed: &BTreeSet<String>) -> String {
+fn canonical_file_metrics(file: &FileInfo, allowed: &BTreeSet<String>) -> String {
     let mut parts = Vec::new();
     for name in allowed {
         if name == "wordCount" {

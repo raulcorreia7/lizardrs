@@ -1,4 +1,6 @@
-use lizardrs::benchmark::{run, BenchmarkConfig, CSV_HEADER};
+use lizardrs::{
+    run_benchmark as run, BenchmarkConfig, BENCHMARK_CSV_HEADER as CSV_HEADER,
+};
 use std::env;
 use std::fs;
 use std::process;

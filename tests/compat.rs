@@ -1,6 +1,13 @@
-use lizardrs::analyzer::analyze_source_code;
 use lizardrs::output::ReportOptions;
+use lizardrs::{
+    detect_duplicates, detect_duplicates_with_threshold, get_all_source_files, Engine,
+    EngineBuilder, FileInfo, LizardError, ScanRequest,
+};
 use std::collections::BTreeMap;
+
+fn analyze_source_code(filename: &str, code: &str) -> Result<FileInfo, LizardError> {
+    Engine::default().analyze_source(filename, code)
+}
 
 fn main() {
     let c = analyze_source_code(
@@ -1334,25 +1341,27 @@ fn main() {
     assert_eq!((main.nloc, main.token_count, main.start_line), (1, 12, 10));
     assert_eq!(main.long_name, "main");
 
-    let modified = lizardrs::analyzer::analyze_source_code_with_extensions(
-        "extensions.c",
-        concat!(
-            "int choose(int x) {\n",
-            "  switch (x) {\n",
-            "    case 1:\n",
-            "      return 1;\n",
-            "    case 2:\n",
-            "      return 2;\n",
-            "    default:\n",
-            "      return 0;\n",
-            "  }\n",
-            "}\n",
-            "int global = choose(1);\n",
-        ),
-        &lizardrs::extensions::get_extensions(&["modified".to_owned()])
-            .expect("modified extension should load"),
-    )
-    .expect("modified analysis should succeed");
+    let modified = EngineBuilder::new()
+        .extension_name("modified")
+        .build()
+        .expect("modified engine should build")
+        .analyze_source(
+            "extensions.c",
+            concat!(
+                "int choose(int x) {\n",
+                "  switch (x) {\n",
+                "    case 1:\n",
+                "      return 1;\n",
+                "    case 2:\n",
+                "      return 2;\n",
+                "    default:\n",
+                "      return 0;\n",
+                "  }\n",
+                "}\n",
+                "int global = choose(1);\n",
+            ),
+        )
+        .expect("modified analysis should succeed");
     let choose = modified
         .function_list
         .iter()
@@ -1370,15 +1379,14 @@ fn main() {
         "        ",
     );
     let duplicate_source = duplicate_function.repeat(4);
-    let duplicate_extensions = lizardrs::extensions::get_extensions(&["duplicate".to_owned()])
-        .expect("duplicate extension should load");
-    let duplicate_file = lizardrs::analyzer::analyze_source_code_with_extensions(
-        "f3.cpp",
-        &duplicate_source,
-        &duplicate_extensions,
-    )
-    .expect("duplicate analysis should succeed");
-    let duplicate_report = lizardrs::extensions::duplicate::detect_duplicates(&[duplicate_file.clone()]);
+    let dup_engine = EngineBuilder::new()
+        .extension_name("duplicate")
+        .build()
+        .expect("duplicate engine should build");
+    let duplicate_file = dup_engine
+        .analyze_source("f3.cpp", &duplicate_source)
+        .expect("duplicate analysis should succeed");
+    let duplicate_report = detect_duplicates(&[duplicate_file.clone()]);
     assert_eq!(duplicate_report.blocks.len(), 1);
     assert_eq!(duplicate_report.blocks[0].len(), 4);
     let duplicate_lines: Vec<(i64, i64)> = duplicate_report.blocks[0]
@@ -1388,16 +1396,10 @@ fn main() {
     assert_eq!(duplicate_lines, vec![(1, 6), (7, 12), (13, 18), (19, 24)]);
     assert_eq!(format!("{:.2}%", duplicate_report.duplicate_rate * 100.0), "98.67%");
     assert_eq!(format!("{:.2}%", duplicate_report.unique_rate * 100.0), "31.40%");
-    let threshold_file = lizardrs::analyzer::analyze_source_code_with_extensions(
-        "f3.cpp",
-        &duplicate_function.repeat(3),
-        &duplicate_extensions,
-    )
-    .expect("threshold duplicate analysis should succeed");
-    let threshold_report = lizardrs::extensions::duplicate::detect_duplicates_with_threshold(
-        &[threshold_file],
-        50,
-    );
+    let threshold_file = dup_engine
+        .analyze_source("f3.cpp", &duplicate_function.repeat(3))
+        .expect("threshold duplicate analysis should succeed");
+    let threshold_report = detect_duplicates_with_threshold(&[threshold_file], 50);
     assert_eq!(threshold_report.blocks.len(), 1);
     assert_eq!(threshold_report.blocks[0].len(), 3);
     assert_eq!(
@@ -1431,7 +1433,7 @@ fn main() {
     std::fs::write(root.join("nested/b.rs"), "fn b() -> i32 { 1 }\n")
         .expect("write Rust fixture");
     let root_arg = root.to_string_lossy().into_owned();
-    let discovered = lizardrs::discovery::get_all_source_files(&[root_arg.clone()], &[], &[], true);
+    let discovered = get_all_source_files(&[root_arg.clone()], &[], &[], true);
     assert_eq!(
         discovered,
         vec![
@@ -1439,8 +1441,7 @@ fn main() {
             root.join("nested/b.rs").to_string_lossy().into_owned(),
         ]
     );
-    let without_ignore =
-        lizardrs::discovery::get_all_source_files(&[root_arg], &[], &[], false);
+    let without_ignore = get_all_source_files(&[root_arg], &[], &[], false);
     assert!(without_ignore
         .iter()
         .any(|path| path.ends_with("skip.c")));
@@ -1476,23 +1477,21 @@ fn main() {
     assert!(twig_block.function_list[0].defined_in_function);
 
     // Verify deterministic parallel analysis matches serial analysis exactly.
-    let src_dir = vec!["src/reader".to_owned()];
-    let serial = lizardrs::analyzer::analyze_paths_with_extensions_threads(
-        &src_dir,
-        &[],
-        &[],
-        false,
-        &[],
-        1,
-    );
-    let parallel = lizardrs::analyzer::analyze_paths_with_extensions_threads(
-        &src_dir,
-        &[],
-        &[],
-        false,
-        &[],
-        8,
-    );
+    let req = ScanRequest::paths(["src/domain/lang"]).use_gitignore(false);
+    let serial = EngineBuilder::new()
+        .threads(1)
+        .build()
+        .expect("serial engine")
+        .scan(&req)
+        .expect("serial scan")
+        .files;
+    let parallel = EngineBuilder::new()
+        .threads(8)
+        .build()
+        .expect("parallel engine")
+        .scan(&req)
+        .expect("parallel scan")
+        .files;
     assert_eq!(serial.len(), parallel.len());
     assert!(!serial.is_empty());
     let serial_csv = lizardrs::output::structured::csv(&serial, true);
@@ -1511,7 +1510,7 @@ fn main() {
         std::fs::create_dir_all(&sub).expect("create symlink cycle dir");
         std::fs::write(sub.join("ok.c"), "int ok(void) { return 1; }\n").expect("write ok.c");
         symlink(&cycle_root, sub.join("loop")).expect("create directory cycle symlink");
-        let found = lizardrs::discovery::get_all_source_files(
+        let found = get_all_source_files(
             &[cycle_root.to_string_lossy().into_owned()],
             &[],
             &[],

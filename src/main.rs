@@ -1,6 +1,3 @@
 fn main() {
-    let code = lizardrs::cli::main();
-    if code != 0 {
-        std::process::exit(code);
-    }
+    std::process::exit(lizardrs::cli_main());
 }

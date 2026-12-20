@@ -1,9 +1,18 @@
-use lizardrs::analyzer::analyze_source_code_with_extensions;
-use lizardrs::extension::Extension;
-use lizardrs::extensions::get_extensions;
-use lizardrs::model::{FileInformation, FunctionInfo, MetricValue};
 use lizardrs::output::{structured, OutputScheme};
+use lizardrs::{get_extensions, EngineBuilder, Extension, FileInfo, FunctionInfo, MetricValue};
 use std::sync::Arc;
+
+fn analyze_source_code_with_extensions(
+    filename: &str,
+    source: &str,
+    extensions: &[Arc<dyn Extension>],
+) -> Result<FileInfo, lizardrs::LizardError> {
+    let mut builder = EngineBuilder::new();
+    for ext in extensions {
+        builder = builder.with_extension(Arc::clone(ext));
+    }
+    builder.build()?.analyze_source(filename, source)
+}
 
 const SOURCE: &str = concat!(
     "int add(int a, int b, int c, int d, int e) {\n",
@@ -21,7 +30,7 @@ fn load(name: &str) -> Vec<Arc<dyn Extension>> {
     get_extensions(&[name.to_owned()]).expect("load extension")
 }
 
-fn function<'a>(file: &'a FileInformation, name: &str) -> &'a FunctionInfo {
+fn function<'a>(file: &'a FileInfo, name: &str) -> &'a FunctionInfo {
     file.function_list
         .iter()
         .find(|function| function.name == name)
@@ -66,7 +75,8 @@ fn main() {
     assert_eq!(metric(function(&files[0], "add"), "parameter_list_duplicated_in_files"), "2");
 
     let mut final_files = files.clone();
-    let rows = extensions[0].cross_file_rows(&mut final_files);
+    let (rows, _) = extensions[0].cross_file_rows(&mut final_files);
+    let rows = rows.expect("duplicated_param_list separates text rows");
     assert_eq!(metric(function(&rows[0], "add"), "parameter_list_duplicates"), "0");
     assert_eq!(metric(function(&final_files[0], "add"), "parameter_list_duplicates"), "4");
 

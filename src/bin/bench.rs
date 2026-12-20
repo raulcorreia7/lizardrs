@@ -1,4 +1,4 @@
-use lizardrs::benchmark::{run as run_benchmark, BenchmarkConfig};
+use lizardrs::{run_benchmark, BenchmarkConfig};
 use std::env;
 use std::process;
 
@@ -36,6 +36,12 @@ fn run() -> Result<(), String> {
                 config.warmup = parse_usize(&value(&mut arguments, "--warmup")?, "--warmup")?
             }
             "--profile" => config.profile = true,
+            "--threads" => {
+                config.threads = parse_usize(&value(&mut arguments, "--threads")?, "--threads")?;
+                if config.threads == 0 {
+                    return Err("--threads must be positive".to_owned());
+                }
+            }
             "--no-gitignore" => config.use_gitignore = false,
             _ if !argument.starts_with('-') => config.paths.push(argument),
             _ => return Err(format!("unrecognized argument '{argument}'")),

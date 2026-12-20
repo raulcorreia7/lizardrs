@@ -1,11 +1,22 @@
-use lizardrs::analyzer::analyze_source_code_with_extensions;
-use lizardrs::cli::validate_cli_args;
-use lizardrs::discovery::{get_all_source_files, read_source};
-use lizardrs::extensions::get_extensions;
-use lizardrs::model::{FileInformation, FunctionInfo, MetricValue};
 use lizardrs::output::{html, structured, OutputScheme, ReportOptions};
-use lizardrs::reader::reader_for_filename;
+use lizardrs::{
+    get_all_source_files, get_extensions, read_source, reader_for_filename, validate_cli_args,
+    EngineBuilder, Extension, FileInfo, FunctionInfo, MetricValue,
+};
 use std::fs;
+use std::sync::Arc;
+
+fn analyze_source_code_with_extensions(
+    filename: &str,
+    source: &str,
+    extensions: &[Arc<dyn Extension>],
+) -> Result<FileInfo, lizardrs::LizardError> {
+    let mut builder = EngineBuilder::new();
+    for ext in extensions {
+        builder = builder.with_extension(Arc::clone(ext));
+    }
+    builder.build()?.analyze_source(filename, source)
+}
 
 fn args(items: &[&str]) -> Vec<String> {
     items.iter().map(|s| (*s).to_owned()).collect()
@@ -83,7 +94,7 @@ fn check_outputs() {
     foo.nloc = 1;
     foo.token_count = 1;
     foo.cyclomatic_complexity = 1;
-    let mut file = FileInformation::new("FILENAME", 123);
+    let mut file = FileInfo::new("FILENAME", 123);
     file.function_list.push(foo.clone());
     file.token_count = 1;
 
@@ -110,7 +121,7 @@ fn check_outputs() {
     io_fn.set_metric("fan_in", MetricValue::Integer(1));
     io_fn.set_metric("fan_out", MetricValue::Integer(2));
     io_fn.set_metric("general_fan_out", MetricValue::Integer(3));
-    let mut io_file = FileInformation::new("FILENAME", 123);
+    let mut io_file = FileInfo::new("FILENAME", 123);
     io_file.function_list.push(io_fn);
     io_file.token_count = 1;
     let io_csv = structured::csv_with_scheme(&[io_file], true, &io_scheme);

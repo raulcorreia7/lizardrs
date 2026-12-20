@@ -2,11 +2,11 @@ use std::collections::BTreeMap;
 use std::fs;
 use std::path::Path;
 
-use lizardrs::cache::AnalysisCache;
-use lizardrs::config::{CustomBlockStyle, CustomLanguageRule, ProjectConfig, ThresholdPreset};
-use lizardrs::engine::EngineBuilder;
-use lizardrs::git_diff::parse_unified_diff;
 use lizardrs::output::modern::{json_report, sarif_report};
+use lizardrs::{
+    file_stat, parse_unified_diff, AnalysisCache, CustomBlockStyle, CustomLanguageRule,
+    EngineBuilder, ProjectConfig, ThresholdPreset,
+};
 
 fn check_per_language_presets() {
     let lizard_cfg = ProjectConfig::with_preset(ThresholdPreset::Lizard);
@@ -167,7 +167,7 @@ fn check_persistent_analysis_cache() {
 
     // Second run must hit packed single-file cache via (size, mtime_ns) and return identical metrics.
     let cache = AnalysisCache::open(&cache_dir, &[]).expect("open cache");
-    let (size, mtime_ns) = lizardrs::cache::file_stat(&src_file).expect("stat fixture");
+    let (size, mtime_ns) = file_stat(&src_file).expect("stat fixture");
     let (cached_hit, _) = cache
         .lookup_by_stat(&paths[0], size, mtime_ns)
         .expect("packed cache entry must exist after first run");
