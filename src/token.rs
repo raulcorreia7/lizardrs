@@ -1718,7 +1718,26 @@ fn tokenize_with_options_impl(
             continue;
         }
 
+        if options.jsx_regex
+            && character == '/'
+            && position > 0
+            && source.as_bytes()[position - 1] == b'<'
+            && jsx_closing_tag_end(rest).is_some()
+        {
+            tokens.push(Token::new("/"));
+            position += 1;
+            continue;
+        }
+
         if options.c_comments && rest.starts_with("//") {
+            if options.jsx_regex {
+                let line_end = rest.find('\n').unwrap_or(rest.len());
+                if let Some(close) = jsx_closing_tag_offset(&rest[..line_end]) {
+                    tokens.push(Token::with_kind(&rest[..close], TokenKind::Comment));
+                    position += close;
+                    continue;
+                }
+            }
             let end = if options.c_family {
                 let bytes = rest.as_bytes();
                 let mut i = 2;
@@ -1839,6 +1858,11 @@ fn tokenize_with_options_impl(
                     || (regex_jump_scan && after_jump_statement(&tokens)));
             if allowed {
                 if let Some(end) = regex_end(rest) {
+                    if options.jsx_regex && jsx_closing_tag_offset(&rest[..end]).is_some() {
+                        tokens.push(Token::new("/"));
+                        position += 1;
+                        continue;
+                    }
                     if options.ruby_regex
                         && ruby_unbalanced_interpolation(&rest[..end])
                     {
@@ -2245,6 +2269,44 @@ fn ruby_method_append(tokens: &[Token], shift: usize) -> bool {
         return matches!(token.text.as_str(), "." | ":" | "::");
     }
     false
+}
+
+fn jsx_closing_tag_end(rest: &str) -> Option<usize> {
+    let after = rest.strip_prefix('/')?;
+    if after.starts_with('>') {
+        return Some(2);
+    }
+    let mut characters = after.chars();
+    if !characters
+        .next()
+        .is_some_and(|character| character.is_alphabetic() || matches!(character, '_' | '$'))
+    {
+        return None;
+    }
+    for (index, character) in after.char_indices() {
+        match character {
+            '>' => return Some(index + 2),
+            '/' | '=' | '\'' | '"' | '`' | '{' | '}' => return None,
+            character
+                if character.is_alphanumeric()
+                    || character.is_whitespace()
+                    || matches!(character, '_' | '$' | '.' | ':' | '-') => {}
+            _ => return None,
+        }
+    }
+    None
+}
+
+fn jsx_closing_tag_offset(text: &str) -> Option<usize> {
+    let mut offset = 0;
+    while let Some(relative) = text[offset..].find("</") {
+        let start = offset + relative;
+        if jsx_closing_tag_end(&text[start + 1..]).is_some() {
+            return Some(start);
+        }
+        offset = start + 2;
+    }
+    None
 }
 
 fn regex_allowed(tokens: &[Token], jsx: bool, ruby: bool) -> bool {
