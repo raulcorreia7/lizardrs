@@ -1,4 +1,3 @@
-use super::common::{is_code, matching_delimiter, next_code};
 use crate::analysis::AnalysisContext;
 use crate::reader::ReaderSpec;
 use crate::token::{tokenize_perl, Token};
@@ -14,10 +13,344 @@ pub static SPEC: ReaderSpec = ReaderSpec {
     analyze,
 };
 
-struct PendingFunction {
-    name: String,
-    body_open: Option<usize>,
-    start_line: i64,
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum PerlState {
+    Global,
+    Package,
+    Variable,
+    Assignment,
+    FunctionDecl,
+    FunctionPrototype,
+    FunctionCall,
+    AnonSub,
+    AnonBraceSearch,
+    FunctionBody,
+    NestedSubDecl,
+    NestedNamedBraceSearch,
+    NestedSubBody,
+    NestedCall,
+    NestedAnonSearch,
+    NestedAnonBody,
+}
+
+struct PerlReader {
+    state: PerlState,
+    package_name: String,
+    function_name: String,
+    variable_name: String,
+    brace_count: i64,
+    paren_count: i64,
+    in_attribute: bool,
+}
+
+impl PerlReader {
+    fn new() -> Self {
+        Self {
+            state: PerlState::Global,
+            package_name: String::new(),
+            function_name: String::new(),
+            variable_name: String::new(),
+            brace_count: 0,
+            paren_count: 0,
+            in_attribute: false,
+        }
+    }
+
+    fn run(mut self, tokens: Vec<Token>, context: &mut AnalysisContext) -> Result<(), String> {
+        for token in tokens {
+            let processed = context.process_token(token.clone());
+            if token.is_comment() || token.is_newline() || token.is_whitespace() {
+                continue;
+            }
+            let Some(processed) = processed else {
+                continue;
+            };
+            let text = processed.text.as_str();
+            match self.state {
+                PerlState::Global => self.global(text),
+                PerlState::Package => self.package(text),
+                PerlState::Variable => self.variable(text),
+                PerlState::Assignment => self.assignment(text),
+                PerlState::FunctionDecl => self.function_decl(text, context),
+                PerlState::FunctionPrototype => self.function_prototype(text),
+                PerlState::FunctionCall => self.function_call(text, context),
+                PerlState::AnonSub => self.anon_sub(text, context),
+                PerlState::AnonBraceSearch => self.anon_brace_search(text),
+                PerlState::FunctionBody => self.function_body(text, context),
+                PerlState::NestedSubDecl => self.nested_sub_decl(text, context),
+                PerlState::NestedNamedBraceSearch => {
+                    self.nested_named_brace_search(text, context)
+                }
+                PerlState::NestedSubBody => self.nested_sub_body(text, context),
+                PerlState::NestedCall => self.nested_call(text, context),
+                PerlState::NestedAnonSearch => self.nested_anon_search(text),
+                PerlState::NestedAnonBody => self.nested_anon_body(text, context),
+            }
+        }
+        Ok(())
+    }
+
+    fn start_function(&self, context: &mut AnalysisContext, name: &str) {
+        let name = if self.package_name.is_empty() {
+            name.to_owned()
+        } else {
+            format!("{}::{name}", self.package_name)
+        };
+        context.replace_function_unqualified(&name);
+    }
+
+    fn global(&mut self, text: &str) {
+        match text {
+            "package" => self.state = PerlState::Package,
+            "sub" => {
+                self.function_name.clear();
+                self.state = PerlState::FunctionDecl;
+            }
+            "{" => self.brace_count += 1,
+            "}" => self.brace_count -= 1,
+            "(" => {
+                self.paren_count += 1;
+                self.state = PerlState::FunctionCall;
+            }
+            "$" | "my" | "our" | "local" => {
+                self.variable_name.clear();
+                self.state = PerlState::Variable;
+            }
+            _ => {}
+        }
+    }
+
+    fn package(&mut self, text: &str) {
+        self.package_name = text.to_owned();
+        self.state = PerlState::Global;
+    }
+
+    fn variable(&mut self, text: &str) {
+        match text {
+            "$" => {}
+            "=" => self.state = PerlState::Assignment,
+            ";" => {
+                self.variable_name.clear();
+                self.state = PerlState::Global;
+            }
+            _ if self.variable_name.is_empty() => self.variable_name = text.to_owned(),
+            _ => {}
+        }
+    }
+
+    fn assignment(&mut self, text: &str) {
+        match text {
+            "sub" => self.state = PerlState::AnonSub,
+            ";" => {
+                self.variable_name.clear();
+                self.state = PerlState::Global;
+            }
+            _ => {}
+        }
+    }
+
+    fn function_decl(&mut self, text: &str, context: &mut AnalysisContext) {
+        match text {
+            "{" => {
+                self.brace_count = 1;
+                if !self.function_name.is_empty() {
+                    self.start_function(context, &self.function_name.clone());
+                }
+                self.state = PerlState::FunctionBody;
+            }
+            ":" => self.in_attribute = true,
+            ";" => {
+                if !self.function_name.is_empty() {
+                    self.start_function(context, &self.function_name.clone());
+                    context.end_of_function();
+                }
+                self.state = PerlState::Global;
+            }
+            "(" => {
+                self.paren_count = 1;
+                self.state = PerlState::FunctionPrototype;
+            }
+            "sub" => {
+                self.start_function(context, "<anonymous>");
+                self.state = PerlState::AnonBraceSearch;
+            }
+            _ => {
+                if self.in_attribute {
+                    self.in_attribute = false;
+                } else {
+                    self.function_name = text.to_owned();
+                }
+            }
+        }
+    }
+
+    fn function_prototype(&mut self, text: &str) {
+        match text {
+            "(" => self.paren_count += 1,
+            ")" => {
+                self.paren_count -= 1;
+                if self.paren_count == 0 {
+                    self.state = PerlState::FunctionDecl;
+                }
+            }
+            _ => {}
+        }
+    }
+
+    fn function_call(&mut self, text: &str, context: &mut AnalysisContext) {
+        match text {
+            "sub" => {
+                self.start_function(context, "<anonymous>");
+                self.state = PerlState::AnonBraceSearch;
+            }
+            ")" => {
+                self.paren_count -= 1;
+                if self.paren_count == 0 {
+                    self.state = PerlState::Global;
+                }
+            }
+            "(" => self.paren_count += 1,
+            _ => {}
+        }
+    }
+
+    fn anon_sub(&mut self, text: &str, context: &mut AnalysisContext) {
+        if text == "{" {
+            self.brace_count = 1;
+            let name = if self.variable_name.is_empty() {
+                "<anonymous>".to_owned()
+            } else {
+                format!("${}", self.variable_name)
+            };
+            self.start_function(context, &name);
+            self.state = PerlState::FunctionBody;
+        }
+    }
+
+    fn anon_brace_search(&mut self, text: &str) {
+        match text {
+            "{" => {
+                self.brace_count = 1;
+                self.state = PerlState::FunctionBody;
+            }
+            "(" => self.paren_count += 1,
+            ")" => {
+                self.paren_count -= 1;
+                if self.paren_count == 0 {
+                    self.state = PerlState::Global;
+                }
+            }
+            _ => {}
+        }
+    }
+
+    fn function_body(&mut self, text: &str, context: &mut AnalysisContext) {
+        match text {
+            "{" => self.brace_count += 1,
+            "}" => {
+                self.brace_count -= 1;
+                if self.brace_count == 0 {
+                    context.end_of_function();
+                    self.state = PerlState::Global;
+                }
+            }
+            "?" | ":" => context.add_condition(1),
+            "sub" => self.state = PerlState::NestedSubDecl,
+            "(" => {
+                self.paren_count += 1;
+                self.state = PerlState::NestedCall;
+            }
+            _ => {}
+        }
+    }
+
+    fn nested_sub_decl(&mut self, text: &str, context: &mut AnalysisContext) {
+        if text == "{" {
+            self.brace_count += 1;
+            context.add_condition(1);
+            self.state = PerlState::FunctionBody;
+        } else {
+            self.start_function(context, text);
+            self.state = PerlState::NestedNamedBraceSearch;
+        }
+    }
+
+    fn nested_named_brace_search(&mut self, text: &str, context: &mut AnalysisContext) {
+        match text {
+            "{" => {
+                self.brace_count = 1;
+                self.state = PerlState::NestedSubBody;
+            }
+            ":" => self.in_attribute = true,
+            ";" => {
+                context.end_of_function();
+                self.state = PerlState::FunctionBody;
+            }
+            _ => {}
+        }
+    }
+
+    fn nested_sub_body(&mut self, text: &str, context: &mut AnalysisContext) {
+        match text {
+            "{" => self.brace_count += 1,
+            "}" => {
+                self.brace_count -= 1;
+                if self.brace_count == 0 {
+                    context.end_of_function();
+                    self.state = PerlState::FunctionBody;
+                }
+            }
+            _ => {}
+        }
+    }
+
+    fn nested_call(&mut self, text: &str, context: &mut AnalysisContext) {
+        match text {
+            "sub" => {
+                self.start_function(context, "<anonymous>");
+                self.state = PerlState::NestedAnonSearch;
+            }
+            ")" => {
+                self.paren_count -= 1;
+                if self.paren_count == 0 {
+                    self.state = PerlState::FunctionBody;
+                }
+            }
+            "(" => self.paren_count += 1,
+            _ => {}
+        }
+    }
+
+    fn nested_anon_search(&mut self, text: &str) {
+        match text {
+            "{" => {
+                self.brace_count += 1;
+                self.state = PerlState::NestedAnonBody;
+            }
+            "(" => self.paren_count += 1,
+            ")" => {
+                self.paren_count -= 1;
+                if self.paren_count == 0 {
+                    self.state = PerlState::FunctionBody;
+                }
+            }
+            _ => {}
+        }
+    }
+
+    fn nested_anon_body(&mut self, text: &str, context: &mut AnalysisContext) {
+        match text {
+            "{" => self.brace_count += 1,
+            "}" => {
+                self.brace_count -= 1;
+                if self.brace_count == 1 {
+                    context.end_of_function();
+                    self.state = PerlState::FunctionBody;
+                }
+            }
+            _ => {}
+        }
+    }
 }
 
 pub fn analyze(
@@ -25,108 +358,7 @@ pub fn analyze(
     tokens: Vec<Token>,
     context: &mut AnalysisContext,
 ) -> Result<(), String> {
-    let mut pending: Option<PendingFunction> = None;
-    let mut awaiting_body: Option<usize> = None;
-    let mut package_name: Option<String> = None;
-    let mut package_pending = false;
-    let mut paren_depth = 0_usize;
-
-    for index in 0..tokens.len() {
-        let token = tokens[index].clone();
-        if token.text == "package" && context.current_function.name == "*global*" {
-            package_pending = true;
-        } else if package_pending && token.is_code() {
-            package_name = Some(token.text.clone());
-            package_pending = false;
-        }
-        if token.text == "sub" {
-            pending = perl_function(&tokens, index, context.current_line);
-        }
-
-        let processed = context.process_token(token);
-        let actual_line = context.current_line;
-        if pending
-            .as_ref()
-            .is_some_and(|function| function.body_open == Some(index))
-        {
-            let function = pending.take().expect("pending Perl function");
-            context.current_line = function.start_line;
-            start_perl_function(context, &function, &package_name);
-            context.current_line = actual_line;
-            awaiting_body = function.body_open;
-        }
-
-        if let Some(processed) = processed {
-            match processed.text.as_str() {
-                "{" => {
-                    if awaiting_body == Some(index) {
-                        awaiting_body = None;
-                    } else {
-                        context.add_bare_nesting();
-                    }
-                }
-                "}" => context.pop_nesting(),
-                ";" => {
-                    if let Some(function) = pending.take() {
-                        if function.body_open.is_none() {
-                            context.current_line = function.start_line;
-                            start_perl_function(context, &function, &package_name);
-                            context.current_line = actual_line;
-                            context.pop_nesting();
-                        }
-                    }
-                }
-                "(" => paren_depth += 1,
-                ")" => paren_depth = paren_depth.saturating_sub(1),
-                "?" | ":" => {
-                    if context.current_function.name != "*global*" && paren_depth == 0 {
-                        context.add_condition(1);
-                    }
-                }
-                _ => {}
-            }
-        }
-    }
-    Ok(())
-}
-
-fn start_perl_function(
-    context: &mut AnalysisContext,
-    function: &PendingFunction,
-    package_name: &Option<String>,
-) {
-    let name = package_name.as_ref().map_or_else(
-        || function.name.clone(),
-        |package| format!("{package}::{}", function.name),
-    );
-    context.start_function_unqualified(&name);
-}
-
-fn perl_function(tokens: &[Token], keyword: usize, start_line: i64) -> Option<PendingFunction> {
-    let name_index = next_code(tokens, keyword + 1)?;
-    if !is_code(&tokens[name_index]) {
-        return None;
-    }
-    let name = tokens[name_index].text.clone();
-    let mut index = next_code(tokens, name_index + 1)?;
-    if tokens[index].text == "(" {
-        index = matching_delimiter(tokens, index, "(", ")")?;
-        index = next_code(tokens, index + 1)?;
-    }
-    while tokens[index].text == ":" {
-        index = next_code(tokens, index + 1)?;
-        index = next_code(tokens, index + 1)?;
-    }
-    let body_open = match tokens[index].text.as_str() {
-        "{" => Some(index),
-        ";" => None,
-        _ => return None,
-    };
-    Some(PendingFunction {
-        name,
-        body_open,
-        start_line,
-    })
+    PerlReader::new().run(tokens, context)
 }
 
 fn tokenize(source: &str) -> Vec<Token> {

@@ -334,6 +334,19 @@ impl AnalysisContext {
         self.start_function_named(name.to_owned(), 0);
     }
 
+    pub fn replace_function_unqualified(&mut self, name: &str) {
+        if self.current_function.name == "*global*" {
+            self.global_pseudo_function = self.current_function.clone();
+        }
+        let mut function = FunctionInfo::new(
+            name,
+            self.fileinfo.filename.clone(),
+            self.current_line,
+        );
+        function.top_nesting_level = 0;
+        self.current_function = function;
+    }
+
     fn start_function_named(&mut self, qualified_name: String, top_nesting_level: i64) {
         let enclosing_is_global = matches!(
             self.current_function.name.as_str(),
