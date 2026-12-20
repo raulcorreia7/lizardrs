@@ -1,6 +1,7 @@
 use crate::token::{Token, TokenKind};
 
 pub(crate) fn tokenize_jsx(tokens: Vec<Token>) -> Vec<Token> {
+    let tokens = group_regex_jsx_text(tokens);
     let tokens = repair_atomic_templates(tokens);
     let limit = tokens.len();
     let mut parser = JsxParser {
@@ -11,6 +12,53 @@ pub(crate) fn tokenize_jsx(tokens: Vec<Token>) -> Vec<Token> {
     };
     parser.run_code(0, limit);
     parser.output
+}
+
+fn group_regex_jsx_text(tokens: Vec<Token>) -> Vec<Token> {
+    let mut result = Vec::with_capacity(tokens.len());
+    let mut index = 0;
+    while index < tokens.len() {
+        if let Some(close) = regex_text_close(&tokens, index) {
+            let mut text = String::new();
+            for token in &tokens[index..=close] {
+                text.push_str(&token.text);
+            }
+            let mut combined = Token::new(text);
+            combined.space_before = tokens[index].space_before;
+            result.push(combined);
+            index = close + 1;
+        } else {
+            result.push(tokens[index].clone());
+            index += 1;
+        }
+    }
+    result
+}
+
+fn regex_text_close(tokens: &[Token], start: usize) -> Option<usize> {
+    if start + 2 >= tokens.len()
+        || tokens[start].text != "<"
+        || !is_name_start(&tokens[start + 1])
+        || tokens[start + 2].text != ">"
+    {
+        return None;
+    }
+    for index in start + 3..tokens.len() {
+        let token = &tokens[index];
+        if token.kind == TokenKind::Code && token.text == "<" || token.text == "{" {
+            return None;
+        }
+        if token.kind == TokenKind::Regex {
+            if !token.text.starts_with("/{") && token.text.contains("</") {
+                return tokens
+                    .get(index + 1)
+                    .is_some_and(|next| next.text == ">")
+                    .then_some(index + 1);
+            }
+            return None;
+        }
+    }
+    None
 }
 
 fn repair_atomic_templates(mut tokens: Vec<Token>) -> Vec<Token> {
@@ -292,6 +340,12 @@ impl JsxParser {
                 self.recover_invalid_namespace(markup);
                 continue;
             }
+            if is_plain_jsx_text(&self.tokens[self.index]) {
+                self.flush_markup(markup);
+                self.output.push(self.tokens[self.index].clone());
+                self.index += 1;
+                continue;
+            }
             if self.tokens[self.index].text == "<"
                 && self.index + 1 < self.limit
                 && self.tokens[self.index + 1].text == "/"
@@ -478,6 +532,13 @@ fn is_whitespace(token: &Token) -> bool {
 
 fn is_quoted(token: &Token) -> bool {
     token.is_code() && matches!(token.text.chars().next(), Some('\'' | '"'))
+}
+
+fn is_plain_jsx_text(token: &Token) -> bool {
+    token.kind == TokenKind::Code
+        && token.text.starts_with('<')
+        && token.text.contains("</")
+        && token.text.ends_with('>')
 }
 
 fn is_name_start(token: &Token) -> bool {

@@ -992,10 +992,106 @@ fn route_function_tokens(file: &FileInformation) -> Vec<Vec<SourceToken>> {
             copy_routed_token(&mut routed, inner, parent, token_index);
         }
     }
+    for (index, function) in functions.iter().enumerate() {
+        strip_discarded_declarations(function, &mut routed[index]);
+    }
     routed
         .into_iter()
         .map(|tokens| tokens.into_iter().map(|(token, _)| token).collect())
         .collect()
+}
+
+fn strip_discarded_declarations(function: &FunctionInfo, tokens: &mut Vec<RoutedToken>) {
+    let mut filtered = Vec::with_capacity(tokens.len());
+    let mut index = 0;
+    let mut parentheses = Vec::new();
+    while index < tokens.len() {
+        let token = &tokens[index].0;
+        if !token.jsx_markup {
+            match token.text.as_str() {
+                "(" => parentheses.push(
+                    index > 0 && is_control_header_keyword(&tokens[index - 1].0.text),
+                ),
+                ")" => {
+                    parentheses.pop();
+                }
+                _ => {}
+            }
+        }
+        if token.text == "static"
+            && !token.member_name
+            && tokens.get(index + 1).is_some_and(|(next, _)| next.text == "{")
+        {
+            if let Some(close) = matching_brace(tokens, index + 1) {
+                index = close + 1;
+                continue;
+            }
+        }
+        if token.text == "function"
+            && !token.member_name
+            && token.line > function.start_line
+            && !parentheses.iter().any(|control| *control)
+        {
+            if let Some(end) = function_declaration_end(tokens, index) {
+                index = end;
+                continue;
+            }
+        }
+        filtered.push(tokens[index].clone());
+        index += 1;
+    }
+    *tokens = filtered;
+}
+
+fn is_control_header_keyword(text: &str) -> bool {
+    matches!(text, "if" | "for" | "while" | "switch" | "catch" | "with")
+}
+
+fn function_declaration_end(tokens: &[RoutedToken], start: usize) -> Option<usize> {
+    let mut parens = 0_usize;
+    let mut brackets = 0_usize;
+    let mut braces = 0_usize;
+    for index in start + 1..tokens.len() {
+        let token = &tokens[index].0;
+        if token.jsx_markup {
+            continue;
+        }
+        match token.text.as_str() {
+            "(" => parens += 1,
+            ")" => parens = parens.saturating_sub(1),
+            "[" => brackets += 1,
+            "]" => brackets = brackets.saturating_sub(1),
+            "{" if parens == 0 && brackets == 0 && braces == 0 => {
+                return matching_brace(tokens, index).map(|close| close + 1);
+            }
+            "{" => braces += 1,
+            "}" => braces = braces.saturating_sub(1),
+            ";" if parens == 0 && brackets == 0 && braces == 0 => return Some(index + 1),
+            _ => {}
+        }
+    }
+    None
+}
+
+fn matching_brace(tokens: &[RoutedToken], open: usize) -> Option<usize> {
+    let mut depth = 0_usize;
+    for index in open..tokens.len() {
+        let token = &tokens[index].0;
+        if token.jsx_markup {
+            continue;
+        }
+        match token.text.as_str() {
+            "{" | "${" => depth += 1,
+            "}" => {
+                depth = depth.saturating_sub(1);
+                if depth == 0 {
+                    return Some(index);
+                }
+            }
+            _ => {}
+        }
+    }
+    None
 }
 
 fn align_tokens(global: &[SourceToken], tokens: &[SourceToken]) -> Vec<RoutedToken> {
