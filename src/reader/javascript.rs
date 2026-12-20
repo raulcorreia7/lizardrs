@@ -1675,7 +1675,9 @@ fn is_class_header(tokens: &[Token], open: usize) -> bool {
     let Some(previous) = previous_code(tokens, open) else {
         return false;
     };
-    if !is_identifier(&tokens[previous].text) && tokens[previous].text != ">" {
+    if !is_identifier(&tokens[previous].text)
+        && !matches!(tokens[previous].text.as_str(), ">" | ")" | "]")
+    {
         return false;
     }
     let mut cursor = previous;
