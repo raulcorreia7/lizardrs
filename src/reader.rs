@@ -14,6 +14,13 @@ pub struct ReaderSpec {
 }
 
 impl ReaderSpec {
+    pub fn tokenize_source(&self, filename: &str, source: &str) -> Vec<Token> {
+        if self.language_names.contains(&"fortran") {
+            return fortran::tokenize_for_filename(filename, source);
+        }
+        (self.tokenize)(source)
+    }
+
     pub fn matches(&self, filename: &str) -> bool {
         let lowercase = filename.to_lowercase();
         self.extensions.iter().any(|extension| {

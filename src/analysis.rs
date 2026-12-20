@@ -219,7 +219,7 @@ impl AnalysisContext {
         self.fileinfo.token_count += 1;
         self.current_function.token_count += 1;
         if token.kind != TokenKind::JsxMarkup
-            && self.conditions.contains(&token.text)
+            && self.is_condition(token)
             && !token.member_name
             && !token.optional
             && !token.ignored_condition
@@ -248,6 +248,16 @@ impl AnalysisContext {
         true
     }
 
+    fn is_condition(&self, token: &Token) -> bool {
+        if self.conditions.contains(&token.text) {
+            return true;
+        }
+        self.language_names.iter().any(|name| name == "fortran")
+            && self.conditions.iter().any(|condition| {
+                condition.eq_ignore_ascii_case(&token.text)
+            })
+    }
+
     fn count_interpolation_conditions(&mut self, tokens: &[Token]) {
         let mut earlier = None;
         let mut previous = None;
@@ -270,7 +280,7 @@ impl AnalysisContext {
                 .chars()
                 .next()
                 .is_some_and(|character| character.is_alphabetic());
-            if self.conditions.contains(&token.text)
+            if self.is_condition(token)
                 && !(member_access && alphabetic)
                 && !token.member_name
                 && !token.optional

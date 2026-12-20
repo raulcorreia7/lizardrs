@@ -1,7 +1,7 @@
 use super::common::{is_code, matching_delimiter, next_code};
 use crate::analysis::{AnalysisContext, Nesting};
 use crate::reader::ReaderSpec;
-use crate::token::{tokenize_c_like, Token};
+use crate::token::{tokenize_with_options, Token, TokenizeOptions};
 
 pub static SPEC: ReaderSpec = ReaderSpec {
     extensions: &["f70", "f90", "f95", "f03", "f08", "f", "for", "ftn", "fpp"],
@@ -150,7 +150,69 @@ fn normalized_space(token: &str) -> String {
 }
 
 fn tokenize(source: &str) -> Vec<Token> {
-    let tokens = tokenize_c_like(source);
+    tokenize_for_filename("", source)
+}
+
+pub(crate) fn tokenize_for_filename(filename: &str, source: &str) -> Vec<Token> {
+    let extension = filename.rsplit('.').next().unwrap_or("").to_ascii_lowercase();
+    let fixed_form = !filename.is_empty()
+        && !matches!(extension.as_str(), "f90" | "f95" | "f03" | "f08");
+    let fixed_source;
+    let source = if fixed_form {
+        fixed_source = fixed_form_comments(source);
+        fixed_source.as_str()
+    } else {
+        source
+    };
+    let tokens = tokenize_with_options(
+        source,
+        TokenizeOptions {
+            c_comments: false,
+            cpp_raw_strings: false,
+            ..TokenizeOptions::default()
+        },
+    );
+    normalize_fortran_tokens(strip_fortran_comments(tokens))
+}
+
+fn fixed_form_comments(source: &str) -> String {
+    let mut result = String::with_capacity(source.len());
+    for line in source.split_inclusive('\n') {
+        let mut characters = line.chars();
+        let Some(first) = characters.next() else {
+            continue;
+        };
+        result.push(if matches!(first, 'C' | 'c' | '*') {
+            '!'
+        } else {
+            first
+        });
+        result.push_str(characters.as_str());
+    }
+    result
+}
+
+fn strip_fortran_comments(tokens: Vec<Token>) -> Vec<Token> {
+    let mut result = Vec::with_capacity(tokens.len());
+    let mut tokens = tokens.into_iter();
+    while let Some(token) = tokens.next() {
+        if token.text.starts_with('!') {
+            for next in tokens.by_ref() {
+                if next.is_newline() {
+                    result.push(next);
+                    break;
+                }
+            }
+        } else {
+            result.push(token);
+        }
+    }
+    result
+}
+
+fn normalize_fortran_tokens(tokens: Vec<Token>) -> Vec<Token> {
+    let tokens = merge_fortran_strings(tokens);
+    let tokens = merge_fortran_concatenation(tokens);
     let mut result = Vec::new();
     let mut index = 0;
     while index < tokens.len() {
@@ -188,15 +250,54 @@ fn tokenize(source: &str) -> Vec<Token> {
                 continue;
             }
         }
-        let mut token = tokens[index].clone();
-        if token.is_code() {
-            let lower = token.text.to_lowercase();
-            if matches!(lower.as_str(), "if" | "do" | "case" | ".and." | ".or.") {
-                token.text = lower;
+        result.push(tokens[index].clone());
+        index += 1;
+    }
+    result
+}
+
+fn merge_fortran_strings(tokens: Vec<Token>) -> Vec<Token> {
+    let mut result: Vec<Token> = Vec::with_capacity(tokens.len());
+    for token in tokens {
+        if let Some(previous) = result.last_mut() {
+            if is_complete_quoted_string(previous)
+                && is_complete_quoted_string(&token)
+                && previous.text.chars().next() == token.text.chars().next()
+                && !token.space_before
+            {
+                previous.text.push_str(&token.text);
+                continue;
             }
         }
         result.push(token);
-        index += 1;
+    }
+    result
+}
+
+fn is_complete_quoted_string(token: &Token) -> bool {
+    let Some(first) = token.text.chars().next() else {
+        return false;
+    };
+    token.text.len() >= 2
+        && matches!(first, '\'' | '"')
+        && token.text.chars().last() == Some(first)
+}
+
+fn merge_fortran_concatenation(tokens: Vec<Token>) -> Vec<Token> {
+    let mut result = Vec::with_capacity(tokens.len());
+    let mut tokens = tokens.into_iter().peekable();
+    while let Some(token) = tokens.next() {
+        if token.text == "/"
+            && tokens.peek().is_some_and(|next| {
+                next.text == "/" && !next.space_before
+            })
+        {
+            let mut merged = token;
+            merged.text.push_str(&tokens.next().expect("peeked concatenation").text);
+            result.push(merged);
+        } else {
+            result.push(token);
+        }
     }
     result
 }
