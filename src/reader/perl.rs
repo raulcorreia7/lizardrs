@@ -1,7 +1,7 @@
 use super::common::{is_code, matching_delimiter, next_code};
 use crate::analysis::AnalysisContext;
 use crate::reader::ReaderSpec;
-use crate::token::{tokenize_with_options, Token, TokenizeOptions};
+use crate::token::{tokenize_perl, Token};
 
 pub static SPEC: ReaderSpec = ReaderSpec {
     extensions: &["pl", "pm"],
@@ -27,9 +27,17 @@ pub fn analyze(
 ) -> Result<(), String> {
     let mut pending: Option<PendingFunction> = None;
     let mut awaiting_body: Option<usize> = None;
+    let mut package_name: Option<String> = None;
+    let mut package_pending = false;
 
     for index in 0..tokens.len() {
         let token = tokens[index].clone();
+        if token.text == "package" && context.current_function.name == "*global*" {
+            package_pending = true;
+        } else if package_pending && token.is_code() {
+            package_name = Some(token.text.clone());
+            package_pending = false;
+        }
         if token.text == "sub" {
             pending = perl_function(&tokens, index, context.current_line);
         }
@@ -42,7 +50,7 @@ pub fn analyze(
         {
             let function = pending.take().expect("pending Perl function");
             context.current_line = function.start_line;
-            context.start_function(&function.name);
+            start_perl_function(context, &function, &package_name);
             context.current_line = actual_line;
             awaiting_body = function.body_open;
         }
@@ -61,7 +69,7 @@ pub fn analyze(
                     if let Some(function) = pending.take() {
                         if function.body_open.is_none() {
                             context.current_line = function.start_line;
-                            context.start_function(&function.name);
+                            start_perl_function(context, &function, &package_name);
                             context.current_line = actual_line;
                             context.pop_nesting();
                         }
@@ -72,6 +80,18 @@ pub fn analyze(
         }
     }
     Ok(())
+}
+
+fn start_perl_function(
+    context: &mut AnalysisContext,
+    function: &PendingFunction,
+    package_name: &Option<String>,
+) {
+    let name = package_name.as_ref().map_or_else(
+        || function.name.clone(),
+        |package| format!("{package}::{}", function.name),
+    );
+    context.start_function_unqualified(&name);
 }
 
 fn perl_function(tokens: &[Token], keyword: usize, start_line: i64) -> Option<PendingFunction> {
@@ -102,15 +122,5 @@ fn perl_function(tokens: &[Token], keyword: usize, start_line: i64) -> Option<Pe
 }
 
 fn tokenize(source: &str) -> Vec<Token> {
-    tokenize_with_options(
-        source,
-        TokenizeOptions {
-            c_comments: false,
-            hash_comments: true,
-            macros: false,
-            triple_quotes: false,
-            backtick_strings: false,
-            ..TokenizeOptions::default()
-        },
-    )
+    tokenize_perl(source)
 }

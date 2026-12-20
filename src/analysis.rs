@@ -268,12 +268,18 @@ impl AnalysisContext {
             .or_else(|| stripped.strip_prefix("/*"))
             .unwrap_or(stripped)
             .trim();
-        if body.starts_with("#lizard forgive global") {
+        let body = if self.language_names.iter().any(|name| name == "perl") {
+            body.trim_start_matches('#').trim_start()
+        } else {
+            body
+        };
+        let directive = body.strip_prefix('#').unwrap_or(body).trim_start();
+        if directive.starts_with("lizard forgive global") {
             self.forgive_global = true;
-        } else if body.starts_with("#lizard forgives(") {
-            if let Some(start) = body.find('(') {
-                if let Some(end) = body[start..].find(')') {
-                    let metrics = &body[start + 1..start + end];
+        } else if directive.starts_with("lizard forgives(") {
+            if let Some(start) = directive.find('(') {
+                if let Some(end) = directive[start..].find(')') {
+                    let metrics = &directive[start + 1..start + end];
                     self.current_function.forgiven_metrics.extend(
                         metrics
                             .split(',')
@@ -283,7 +289,7 @@ impl AnalysisContext {
                     );
                 }
             }
-        } else if body.starts_with("#lizard forgive") {
+        } else if directive.starts_with("lizard forgive") {
             self.forgive = true;
         }
         if comment.contains("GENERATED CODE") {

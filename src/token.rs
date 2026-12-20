@@ -197,6 +197,32 @@ pub fn tokenize_c_family(source: &str) -> Vec<Token> {
     )
 }
 
+pub fn tokenize_perl(source: &str) -> Vec<Token> {
+    let tokens = tokenize_with_options(
+        source,
+        TokenizeOptions {
+            c_comments: false,
+            hash_comments: true,
+            macros: false,
+            ..TokenizeOptions::default()
+        },
+    );
+    let mut result = Vec::with_capacity(tokens.len());
+    for token in tokens {
+        if token.is_code() && token.text.starts_with('$') && token.text.len() > 1 {
+            let mut sigil = Token::new("$");
+            sigil.space_before = token.space_before;
+            let mut name = Token::new(&token.text[1..]);
+            name.space_before = false;
+            result.push(sigil);
+            result.push(name);
+        } else {
+            result.push(token);
+        }
+    }
+    result
+}
+
 pub fn tokenize_scala(source: &str) -> Vec<Token> {
     let tokens = tokenize_with_options(
         source,
