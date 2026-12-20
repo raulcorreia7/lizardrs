@@ -94,6 +94,7 @@ struct ExpressionArrow {
     depth: usize,
     braces: usize,
     arrow_seen: bool,
+    runtime_arrow: usize,
     anonymous: bool,
     branch: bool,
     ternary_depth: usize,
@@ -451,6 +452,7 @@ pub fn analyze(
                     depth: 0,
                     braces: 0,
                     arrow_seen: true,
+                    runtime_arrow: index,
                     anonymous: declaration.name == "(anonymous)",
                     branch: declaration.branch,
                     ternary_depth: usize::from(declaration.branch),
@@ -524,6 +526,7 @@ pub fn analyze(
                             depth: 0,
                             braces: 0,
                             arrow_seen: false,
+                            runtime_arrow: declaration.arrow,
                             anonymous: false,
                             branch,
                             ternary_depth: usize::from(branch),
@@ -564,6 +567,7 @@ pub fn analyze(
                             depth: 0,
                             braces: 0,
                             arrow_seen: false,
+                            runtime_arrow: declaration.arrow,
                             anonymous: true,
                             branch,
                             ternary_depth: usize::from(branch),
@@ -604,6 +608,7 @@ pub fn analyze(
                             depth: 0,
                             braces: 0,
                             arrow_seen: true,
+                            runtime_arrow: index,
                             anonymous: true,
                             branch,
                             ternary_depth: usize::from(branch),
@@ -628,6 +633,7 @@ pub fn analyze(
                     depth: 0,
                     braces: 0,
                     arrow_seen: true,
+                    runtime_arrow: index,
                     anonymous: declaration.name == "(anonymous)",
                     branch: declaration.branch,
                     ternary_depth: usize::from(declaration.branch),
@@ -646,6 +652,7 @@ pub fn analyze(
                 continue;
             }
             if !state.arrow_seen
+                && index == state.runtime_arrow
                 && processed
                     .as_ref()
                     .is_some_and(|token| token.text == "=>")
