@@ -238,6 +238,9 @@ impl<'a> CognitiveCounter<'a> {
             if self.indented_language {
                 self.process_indented_token(tokens, index, token, statement_start);
             } else {
+            let recursion = self.is_recursion(tokens, index, token);
+            let recursive_member_call = recursion
+                && matches!(self.previous.as_deref(), Some("." | "->" | "::" | "?."));
             if self.pending_else_if && text != "if" && !else_if_prefix_token(text) {
                 self.pending_else_if = false;
             }
@@ -261,13 +264,17 @@ impl<'a> CognitiveCounter<'a> {
             } else if self.profile.is_structure(text)
                 && !token.member_name
                 && !token.optional
-                && !self.is_recursion(tokens, index, token)
+                && !recursive_member_call
             {
                 self.structural(if self.profile.is_do_like(text) {
                     FrameKind::Do
                 } else {
                     FrameKind::Control
                 });
+                if recursion {
+                    self.recursed = true;
+                    self.complexity += 1;
+                }
                 if text == "guard" {
                     if let Some(frame) = self.frames.last_mut() {
                         frame.guard = true;
@@ -282,7 +289,7 @@ impl<'a> CognitiveCounter<'a> {
                 && labeled_jump(tokens, index, token.line)
             {
                 self.complexity += 1;
-            } else if self.is_recursion(tokens, index, token) {
+            } else if recursion {
                 self.recursed = true;
                 self.complexity += 1;
             }
@@ -622,7 +629,6 @@ impl<'a> CognitiveCounter<'a> {
     fn is_recursion(&self, tokens: &[SourceToken], index: usize, token: &SourceToken) -> bool {
         if self.recursed
             || self.previous.is_none()
-            || token.member_name
             || token.text != self.function_name
             || next_code(tokens, index + 1).is_none_or(|next| next.text != "(")
         {
@@ -630,14 +636,18 @@ impl<'a> CognitiveCounter<'a> {
         }
         let previous = self.previous.as_deref();
         let previous2 = self.previous2.as_deref();
-        if self.indented_language && previous == Some(".") {
-            return matches!(previous2, Some("self" | "cls"));
-        }
-        if matches!(previous, Some("." | "->" | "::" | "?.")) {
-            return matches!(previous, Some("->" | "?."))
+        let reserved_structure = self.profile.is_structure(&token.text) || token.text == "new";
+        if matches!(previous, Some("." | "->" | "::")) {
+            return previous != Some("::")
                 && matches!(previous2, Some("this" | "self" | "cls"));
         }
-        true
+        if previous == Some("?.")
+            && self.profile.optional_chaining()
+            && !matches!(previous2, Some(")" | "!"))
+        {
+            return matches!(previous2, Some("this" | "self" | "cls"));
+        }
+        token.member_name || !(self.profile.reserved_structures() && reserved_structure)
     }
 
     fn open_brace(&mut self, tokens: &[SourceToken], index: usize) {
