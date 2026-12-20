@@ -269,6 +269,7 @@ pub fn analyze(
     let mut pending_function: Option<PendingFunction> = None;
     let mut pending_arrow: Option<PendingArrow> = None;
     let mut pending_anonymous_block: Option<PendingArrow> = None;
+    let mut pending_anonymous_expression: Option<PendingArrow> = None;
     let mut pending_single: Option<PendingSingleArrow> = None;
     let mut awaiting_body: Option<usize> = None;
     let mut expression_arrow: Option<ExpressionArrow> = None;
@@ -301,6 +302,22 @@ pub fn analyze(
         } else {
             token
         };
+        if pending_anonymous_expression.as_ref().is_some_and(|declaration| {
+            next_code(&tokens, declaration.arrow + 1).is_some_and(|body_start| {
+                index > body_start && is_code(token) && !token.text.trim().is_empty()
+            })
+        }) {
+            let declaration = pending_anonymous_expression
+                .take()
+                .expect("pending anonymous expression arrow");
+            start_anonymous_expression_arrow(
+                declaration,
+                &tokens,
+                context,
+                &mut expression_arrow,
+                &mut expression_arrow_stack,
+            );
+        }
         if return_type_conditions.is_some_and(|(_, end)| index > end) {
             return_type_conditions = None;
         }
@@ -663,30 +680,34 @@ pub fn analyze(
                     pending_anonymous_block = Some(declaration);
                 }
                 ArrowBody::Expression => {
-                    context.current_line = declaration.start_line;
-                    context.start_function_unqualified(&declaration.name);
-                    context.current_line = actual_line;
-                    apply_anonymous_parameters(
-                        context,
-                        declaration.parameters,
-                        declaration.property,
-                    );
-                    start_expression_arrow(
-                        &mut expression_arrow,
-                        &mut expression_arrow_stack,
-                        ExpressionArrow {
-                            depth: 0,
-                            braces: 0,
-                            angles: 0,
-                            block_body: expression_arrow_block_body(&tokens, index),
-                            arrow_seen: true,
-                            runtime_arrow: index,
-                            anonymous: true,
-                            branch,
-                            ternary_depth: usize::from(branch),
-                            start: index,
-                        },
-                    );
+                    if jsx_expression_arrow(&tokens, declaration.open) {
+                        pending_anonymous_expression = Some(declaration);
+                    } else {
+                        context.current_line = declaration.start_line;
+                        context.start_function_unqualified(&declaration.name);
+                        context.current_line = actual_line;
+                        apply_anonymous_parameters(
+                            context,
+                            declaration.parameters,
+                            declaration.property,
+                        );
+                        start_expression_arrow(
+                            &mut expression_arrow,
+                            &mut expression_arrow_stack,
+                            ExpressionArrow {
+                                depth: 0,
+                                braces: 0,
+                                angles: 0,
+                                block_body: expression_arrow_block_body(&tokens, index),
+                                arrow_seen: true,
+                                runtime_arrow: index,
+                                anonymous: true,
+                                branch,
+                                ternary_depth: usize::from(branch),
+                                start: index,
+                            },
+                        );
+                    }
                 }
             }
         } else if pending_single
@@ -1281,6 +1302,64 @@ fn block_arrow_body(tokens: &[Token], body: usize) -> bool {
     }
     next_code(tokens, arrow + 1)
         .is_some_and(|next| tokens[next].text == "{")
+}
+
+fn jsx_expression_arrow(tokens: &[Token], open: usize) -> bool {
+    let previous = generic_arrow_prefix(tokens, open).unwrap_or_else(|| previous_code(tokens, open));
+    let previous = unwrap_async_prefix(tokens, previous);
+    previous.is_some_and(|previous| {
+        tokens[previous].kind == TokenKind::JsxMarkup
+            && tokens[previous].text.ends_with('{')
+    })
+}
+
+fn start_anonymous_expression_arrow(
+    declaration: PendingArrow,
+    tokens: &[Token],
+    context: &mut AnalysisContext,
+    current: &mut Option<ExpressionArrow>,
+    stack: &mut Vec<ExpressionArrow>,
+) {
+    let body_start = next_code(tokens, declaration.arrow + 1)
+        .expect("anonymous expression arrow body");
+    let depth = anonymous_expression_depth(tokens, declaration.open, body_start);
+    let actual_line = context.current_line;
+    context.current_line = declaration.start_line;
+    context.start_function_unqualified(&declaration.name);
+    context.current_line = actual_line;
+    apply_anonymous_parameters(context, declaration.parameters, declaration.property);
+    start_expression_arrow(
+        current,
+        stack,
+        ExpressionArrow {
+            depth,
+            braces: 0,
+            angles: 0,
+            block_body: expression_arrow_block_body(tokens, declaration.arrow),
+            arrow_seen: true,
+            runtime_arrow: declaration.arrow,
+            anonymous: true,
+            branch: declaration.branch,
+            ternary_depth: usize::from(declaration.branch),
+            start: declaration.open,
+        },
+    );
+}
+
+fn anonymous_expression_depth(tokens: &[Token], open: usize, body_start: usize) -> usize {
+    let start = (0..open)
+        .rev()
+        .find(|&index| {
+            (tokens[index].kind == TokenKind::JsxMarkup
+                && tokens[index].text.ends_with('{'))
+                || tokens[index].kind == TokenKind::JsxChildBrace
+        })
+        .map_or(0, |index| index + 1);
+    let mut depth = open_group_depth(&tokens[start..open], open - start);
+    if matches!(tokens[body_start].text.as_str(), "(" | "[") {
+        depth += 1;
+    }
+    depth
 }
 
 fn start_expression_arrow(
