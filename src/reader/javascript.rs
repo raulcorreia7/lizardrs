@@ -680,7 +680,9 @@ pub fn analyze(
                     pending_anonymous_block = Some(declaration);
                 }
                 ArrowBody::Expression => {
-                    if jsx_expression_arrow(&tokens, declaration.open) {
+                    if jsx_expression_arrow(&tokens, declaration.open)
+                        || return_expression_arrow(&tokens, declaration.open)
+                    {
                         pending_anonymous_expression = Some(declaration);
                     } else {
                         context.current_line = declaration.start_line;
@@ -1314,6 +1316,24 @@ fn jsx_expression_arrow(tokens: &[Token], open: usize) -> bool {
         tokens[previous].kind == TokenKind::JsxMarkup
             && tokens[previous].text.ends_with('{')
     })
+}
+
+fn return_expression_arrow(tokens: &[Token], open: usize) -> bool {
+    let previous = generic_arrow_prefix(tokens, open).unwrap_or_else(|| previous_code(tokens, open));
+    let previous = unwrap_async_prefix(tokens, previous);
+    if !previous.is_some_and(|previous| tokens[previous].text == "return") {
+        return false;
+    }
+    let Some(close) = matching_delimiter(tokens, open, "(", ")") else {
+        return false;
+    };
+    let Some(arrow) = arrow_after_parameters(tokens, close) else {
+        return false;
+    };
+    let Some(body) = next_code(tokens, arrow + 1) else {
+        return false;
+    };
+    tokens[body].text != "["
 }
 
 fn start_anonymous_expression_arrow(
