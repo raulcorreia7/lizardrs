@@ -282,9 +282,10 @@ pub fn analyze(
             context.record_implied_semicolon();
         }
         let token = &tokens[index];
-        let followed_by_jsx_attribute_end = next_code(&tokens, index + 1).is_some_and(|next| {
-            tokens[next].kind == TokenKind::JsxAttributeEnd
-        });
+        let followed_by_jsx_attribute_end = token.is_code()
+            && next_code(&tokens, index + 1).is_some_and(|next| {
+                tokens[next].kind == TokenKind::JsxAttributeEnd
+            });
         let jsx_attribute_end = token.kind == TokenKind::JsxAttributeEnd;
         if context.newline
             && type_only_end.is_none()
