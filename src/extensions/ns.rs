@@ -646,6 +646,21 @@ impl JsNsMachine {
         self.read_token(tokens, index);
     }
 
+    fn statement_end(&self, tokens: &[SourceToken], index: usize) -> bool {
+        if super::nd::js_line_end(tokens, index) {
+            return true;
+        }
+        if index == 0 || tokens[index - 1].text != "}" {
+            return false;
+        }
+        let text = tokens[index].text.as_str();
+        !matches!(
+            text,
+            "}" | ")" | "]" | "," | "." | "?." | ";" | "else" | "elif" | "catch"
+                | "finally"
+        ) && !(text == "while" && self.do_scopes.last() == Some(&self.piles.len()))
+    }
+
     fn before_token(&mut self, tokens: &[SourceToken], index: usize) {
         let token = &tokens[index];
         let text = token.text.as_str();
@@ -654,7 +669,7 @@ impl JsNsMachine {
             self.do_tail = false;
         }
         if !self.structure_head
-            && super::nd::js_line_end(tokens, index)
+            && self.statement_end(tokens, index)
             && !matches!(text, "else" | "elif" | "catch" | "finally")
         {
             reset_js_ns(&mut self.piles, &mut self.open_ifs);
