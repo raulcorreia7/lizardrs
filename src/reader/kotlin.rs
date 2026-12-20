@@ -1,7 +1,7 @@
 use super::common::merge_suffixes;
 use crate::analysis::AnalysisContext;
 use crate::reader::ReaderSpec;
-use crate::token::{tokenize_c_like, Token};
+use crate::token::{tokenize_with_options, Token, TokenizeOptions};
 
 pub static SPEC: ReaderSpec = ReaderSpec {
     extensions: &["kt", "kts"],
@@ -12,7 +12,19 @@ pub static SPEC: ReaderSpec = ReaderSpec {
 };
 
 fn tokenize(source: &str) -> Vec<Token> {
-    let tokens = merge_suffixes(tokenize_c_like(source), &["!!", "?"]);
+    let tokens = merge_suffixes(
+        tokenize_with_options(
+            source,
+            TokenizeOptions {
+                nested_comments: true,
+                triple_quotes: true,
+                backtick_strings: true,
+                cpp_raw_strings: true,
+                ..TokenizeOptions::default()
+            },
+        ),
+        &["!!", "?"],
+    );
     let mut result = Vec::with_capacity(tokens.len());
     let mut iterator = tokens.into_iter().peekable();
     while let Some(token) = iterator.next() {
