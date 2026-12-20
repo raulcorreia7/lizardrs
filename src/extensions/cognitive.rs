@@ -130,6 +130,7 @@ struct CognitiveCounter<'a> {
     object_brace_depth: i64,
     object_braces: Vec<bool>,
     interpolation_depth: usize,
+    jsx_attribute_depths: Vec<i64>,
     logical: Vec<Option<String>>,
     previous: Option<String>,
     previous2: Option<String>,
@@ -178,6 +179,7 @@ impl<'a> CognitiveCounter<'a> {
             object_brace_depth: 0,
             object_braces: Vec::new(),
             interpolation_depth: 0,
+            jsx_attribute_depths: Vec::new(),
             logical: Vec::new(),
             previous: None,
             previous2: None,
@@ -287,6 +289,21 @@ impl<'a> CognitiveCounter<'a> {
             }
 
             match text {
+                _ if token.jsx_attribute_end => {
+                    if let Some(start) = self.jsx_attribute_depths.pop() {
+                        while self.frames.last().is_some_and(|frame| {
+                            frame.kind == FrameKind::Ternary && frame.paren_depth > start
+                        }) {
+                            self.frames.pop();
+                        }
+                    }
+                    self.paren_depth = (self.paren_depth - 1).max(0);
+                    self.retain_logical(self.logical_depth());
+                }
+                _ if token.jsx_markup && text.ends_with('{') => {
+                    self.jsx_attribute_depths.push(self.paren_depth);
+                    self.paren_depth += 1;
+                }
                 "(" => {
                     self.paren_depth += 1;
                     self.clear_logical(self.logical_depth());

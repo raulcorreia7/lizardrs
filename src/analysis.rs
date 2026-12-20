@@ -171,6 +171,7 @@ impl AnalysisContext {
             formal_end: false,
             jsx_markup: false,
             jsx_child_brace: false,
+            jsx_attribute_end: false,
         };
         self.source_tokens.push(token.clone());
         self.current_function.tokens.push(token);
@@ -245,6 +246,7 @@ impl AnalysisContext {
                         token.kind,
                         TokenKind::JsxChildBrace | TokenKind::JsxChildBraceClose
                     ),
+                    jsx_attribute_end: token.kind == TokenKind::JsxAttributeEnd,
                 };
             self.source_tokens.push(source_token.clone());
             self.current_function.tokens.push(source_token);
@@ -478,6 +480,7 @@ impl AnalysisContext {
                         token.kind,
                         TokenKind::JsxChildBrace | TokenKind::JsxChildBraceClose
                     ),
+                    jsx_attribute_end: token.kind == TokenKind::JsxAttributeEnd,
                 });
             }
             line += token.newline_count();
