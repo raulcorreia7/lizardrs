@@ -1617,10 +1617,13 @@ fn anonymous_arrow_declaration(
     let previous = generic_arrow_prefix(tokens, open).unwrap_or_else(|| previous_code(tokens, open));
     let previous = unwrap_async_prefix(tokens, previous);
     if previous.is_some_and(|previous| {
-        !matches!(
-            tokens[previous].text.as_str(),
-            "[" | "(" | "{" | "," | ";" | "return" | "?"
-        )
+        let jsx_attribute_prefix = tokens[previous].kind == TokenKind::JsxMarkup
+            && tokens[previous].text.ends_with('{');
+        !jsx_attribute_prefix
+            && !matches!(
+                tokens[previous].text.as_str(),
+                "[" | "(" | "{" | "," | ";" | "return" | "?"
+            )
     }) || inside_angle_brackets(tokens, open)
     {
         return None;
@@ -2126,6 +2129,9 @@ fn single_arrow_prefix(tokens: &[Token], parameter: usize) -> bool {
     let Some(prefix) = previous_code(tokens, parameter) else {
         return true;
     };
+    if tokens[prefix].kind == TokenKind::JsxMarkup && tokens[prefix].text.ends_with('{') {
+        return true;
+    }
     let text = tokens[prefix].text.as_str();
     if text == "=>" {
         return false;
