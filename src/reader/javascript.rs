@@ -482,9 +482,18 @@ pub fn analyze(
                 state.arrow_seen
                     && state.depth == 0
                     && state.angles == 0
-                    && ((state.anonymous && matches!(token.text.as_str(), ")" | "]"))
+                    && state.anonymous
+                    && (matches!(token.text.as_str(), ")" | "]")
                         || (token.text == "," && !inside_angle_brackets(&tokens, index)))
             });
+        let finish_after_comma = expression_arrow.as_ref().is_some_and(|state| {
+            !state.anonymous
+                && state.arrow_seen
+                && state.depth == 0
+                && state.angles == 0
+                && token.text == ","
+                && !inside_angle_brackets(&tokens, index)
+        });
         let finish_branch_colon = expression_arrow.as_ref().is_some_and(|state| {
             state.branch
                 && state.arrow_seen
@@ -550,6 +559,13 @@ pub fn analyze(
                 state.arrow_seen && state.depth == 0
             })
         {
+            finish_expression_arrow(
+                context,
+                &mut expression_arrow,
+                &mut expression_arrow_stack,
+            );
+        }
+        if finish_after_comma {
             finish_expression_arrow(
                 context,
                 &mut expression_arrow,
