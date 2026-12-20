@@ -1214,6 +1214,11 @@ fn type_only_region(tokens: &[Token], index: usize) -> Option<usize> {
             type_line_end(tokens, function)
         }
         "abstract" => {
+            if previous_code(tokens, index)
+                .is_some_and(|previous| tokens[previous].text == ":")
+            {
+                return None;
+            }
             let name = next_code(tokens, index + 1)?;
             if !is_code(&tokens[name]) || !is_identifier(&tokens[name].text) {
                 return None;
@@ -1736,6 +1741,11 @@ fn parenthesized_arrow(
     } else {
         ArrowBody::Expression
     };
+    let start_line = start_line
+        + tokens[open..arrow]
+            .iter()
+            .map(Token::newline_count)
+            .sum::<i64>();
     Some(PendingArrow {
         name,
         open,
@@ -2075,6 +2085,10 @@ fn arrow_after_parameters(tokens: &[Token], close: usize) -> Option<usize> {
             }
             match tokens[index].text.as_str() {
                 "=>" if depth == 0 => {
+                    if is_type_function_arrow(tokens, index, type_start) {
+                        index += 1;
+                        continue;
+                    }
                     result = Some(index);
                     break;
                 }
@@ -2099,6 +2113,46 @@ fn arrow_after_parameters(tokens: &[Token], close: usize) -> Option<usize> {
         return None;
     }
     Some(arrow)
+}
+
+fn is_type_function_arrow(tokens: &[Token], arrow: usize, type_start: usize) -> bool {
+    if next_code(tokens, arrow + 1)
+        .is_some_and(|next| tokens[next].text == "{")
+    {
+        return false;
+    }
+    let Some(close) = previous_code(tokens, arrow) else {
+        return false;
+    };
+    if tokens[close].text != ")" {
+        return false;
+    }
+    let mut depth = 0_usize;
+    let mut open = None;
+    for index in (0..close).rev() {
+        if !is_code(&tokens[index]) {
+            continue;
+        }
+        match tokens[index].text.as_str() {
+            ")" => depth += 1,
+            "(" => {
+                if depth == 0 {
+                    open = Some(index);
+                    break;
+                }
+                depth -= 1;
+            }
+            _ => {}
+        }
+    }
+    let Some(open) = open else {
+        return false;
+    };
+    if open == type_start {
+        return true;
+    }
+    previous_code(tokens, open)
+        .is_some_and(|previous| tokens[previous].text == "new")
 }
 
 fn is_alternate_parenthesized(tokens: &[Token], close: usize) -> bool {
