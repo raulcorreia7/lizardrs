@@ -93,6 +93,7 @@ enum ArrowBody {
 struct ExpressionArrow {
     depth: usize,
     braces: usize,
+    angles: usize,
     arrow_seen: bool,
     runtime_arrow: usize,
     anonymous: bool,
@@ -450,6 +451,7 @@ pub fn analyze(
             && expression_arrow.as_ref().is_some_and(|state| {
                 state.arrow_seen
                     && state.depth == 0
+                    && state.angles == 0
                     && ((state.anonymous && matches!(token.text.as_str(), ")" | "]"))
                         || (token.text == "," && !inside_angle_brackets(&tokens, index)))
             });
@@ -494,6 +496,7 @@ pub fn analyze(
                 ExpressionArrow {
                     depth: 0,
                     braces: 0,
+                    angles: 0,
                     arrow_seen: true,
                     runtime_arrow: index,
                     anonymous: declaration.name == "(anonymous)",
@@ -574,6 +577,7 @@ pub fn analyze(
                         ExpressionArrow {
                             depth: 0,
                             braces: 0,
+                            angles: 0,
                             arrow_seen: false,
                             runtime_arrow: declaration.arrow,
                             anonymous: false,
@@ -615,6 +619,7 @@ pub fn analyze(
                         ExpressionArrow {
                             depth: 0,
                             braces: 0,
+                            angles: 0,
                             arrow_seen: false,
                             runtime_arrow: declaration.arrow,
                             anonymous: true,
@@ -656,6 +661,7 @@ pub fn analyze(
                         ExpressionArrow {
                             depth: 0,
                             braces: 0,
+                            angles: 0,
                             arrow_seen: true,
                             runtime_arrow: index,
                             anonymous: true,
@@ -681,6 +687,7 @@ pub fn analyze(
                 ExpressionArrow {
                     depth: 0,
                     braces: 0,
+                    angles: 0,
                     arrow_seen: true,
                     runtime_arrow: index,
                     anonymous: declaration.name == "(anonymous)",
@@ -730,6 +737,8 @@ pub fn analyze(
                             state.depth += 1;
                             state.braces += 1;
                         }
+                        "<" if is_type_argument_open(&tokens, index) => state.angles += 1,
+                        ">" if state.angles > 0 => state.angles -= 1,
                         ")" | "]" => state.depth = state.depth.saturating_sub(1),
                         "}" => {
                             state.depth = state.depth.saturating_sub(1);
@@ -741,6 +750,7 @@ pub fn analyze(
                         _ => {}
                     }
                     if state.depth == 0
+                        && state.angles == 0
                         && !closes_nested_brace
                         && !followed_by_jsx_attribute_end
                         && ((state.anonymous && matches!(token.text.as_str(), ")" | "]"))
