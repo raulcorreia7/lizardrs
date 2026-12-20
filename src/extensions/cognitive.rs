@@ -39,6 +39,7 @@ impl Extension for Cognitive {
         for function in &mut file.function_list {
             let value = CognitiveCounter::new(
                 function.unqualified_name(),
+                &file.filename,
                 brace_language,
                 indented_language,
                 gated,
@@ -85,6 +86,7 @@ struct Frame {
     bracket_depth: i64,
     braced: bool,
     false_arm: bool,
+    closing: bool,
     indent: usize,
     line: i64,
 }
@@ -104,6 +106,7 @@ impl Frame {
             bracket_depth: counter.bracket_depth,
             braced: false,
             false_arm: false,
+            closing: false,
             indent: counter.current_indent,
             line: counter.current_line,
         }
@@ -116,6 +119,8 @@ struct CognitiveCounter<'a> {
     indented_language: bool,
     profile: CognitiveProfile,
     c_family: bool,
+    cpp_operator_names: bool,
+    header_operator_comma_followers: bool,
     super_ternary: bool,
     complexity: i64,
     frames: Vec<Frame>,
@@ -142,6 +147,7 @@ struct CognitiveCounter<'a> {
 impl<'a> CognitiveCounter<'a> {
     fn new(
         function_name: &'a str,
+        filename: &str,
         brace_language: bool,
         indented_language: bool,
         gated: bool,
@@ -149,12 +155,19 @@ impl<'a> CognitiveCounter<'a> {
         super_ternary: bool,
         profile: CognitiveProfile,
     ) -> Self {
+        let lowercase = filename.to_ascii_lowercase();
+        let cpp_operator_names = filename.ends_with(".C")
+            || [".cpp", ".cc", ".cxx", ".hpp", ".hh", ".mm"]
+                .iter()
+                .any(|suffix| lowercase.ends_with(suffix));
         Self {
             function_name,
             brace_language,
             indented_language,
             profile,
             c_family,
+            cpp_operator_names,
+            header_operator_comma_followers: lowercase.ends_with(".h"),
             super_ternary,
             complexity: 0,
             frames: Vec::new(),
@@ -212,6 +225,7 @@ impl<'a> CognitiveCounter<'a> {
                 self.remember(token);
                 continue;
             }
+            self.resolve_closing();
             let statement_start = if self.indented_language {
                 self.track_indentation(token)
             } else {
@@ -220,7 +234,7 @@ impl<'a> CognitiveCounter<'a> {
             if self.indented_language {
                 self.process_indented_token(tokens, index, token, statement_start);
             } else {
-            if self.pending_else_if && text != "if" {
+            if self.pending_else_if && text != "if" && !else_if_prefix_token(text) {
                 self.pending_else_if = false;
             }
             if text == "while" && self.do_tail {
@@ -301,8 +315,10 @@ impl<'a> CognitiveCounter<'a> {
                 }
                 ";" => self.statement_end(),
                 "," => {
-                    self.pop_ternaries(false);
-                    self.clear_logical(self.logical_depth());
+                    if !self.operator_comma(tokens, index) {
+                        self.pop_ternaries(false);
+                        self.clear_logical(self.logical_depth());
+                    }
                 }
                 ":" => {
                     if self.previous.as_deref() != Some("?") {
@@ -495,7 +511,18 @@ impl<'a> CognitiveCounter<'a> {
 
     fn structural(&mut self, kind: FrameKind) {
         if self.brace_language || self.indented_language {
-            self.complexity += 1 + self.frames.len() as i64;
+            let header_ternary = kind == FrameKind::Ternary
+                && self.paren_depth > 0
+                && self.frames.iter().rev().find(|frame| {
+                    frame.kind != FrameKind::Ternary
+                }).is_some_and(|frame| {
+                    frame.phase == Phase::Head && self.paren_depth > frame.paren_depth
+                });
+            if header_ternary {
+                self.complexity += self.frames.len() as i64;
+            } else {
+                self.complexity += 1 + self.frames.len() as i64;
+            }
             self.frames.push(Frame::new(kind, self));
         } else {
             self.complexity += 1;
@@ -524,10 +551,10 @@ impl<'a> CognitiveCounter<'a> {
             let text = next.text.as_str();
             matches!(
                 text,
-                "?" | "." | ":" | ")" | "]" | ":>" | "}" | "," | ";" | "=" | ">"
-                    | "<" | "&&"
+                "?" | "." | ":" | ")" | "]" | ":>" | "}" | "," | ";" | "="                     | ">" | "<"
                     | "||" | "extends"
-            ) || (text == "super" && !self.super_ternary)
+            ) || (text == "&&" && !self.c_family)
+                || (text == "super" && !self.super_ternary)
         })
     }
 
@@ -605,6 +632,30 @@ impl<'a> CognitiveCounter<'a> {
             }
         }
         self.brace_depth = (self.brace_depth - 1).max(0);
+        self.mark_closing_frames();
+    }
+
+    fn resolve_closing(&mut self) {
+        while self.frames.last().is_some_and(|frame| frame.closing) {
+            self.frames.pop();
+        }
+    }
+
+    fn mark_closing_frames(&mut self) {
+        let mut index = self.frames.len();
+        while index > 0 {
+            let frame = &self.frames[index - 1];
+            let eligible = !frame.braced
+                && matches!(frame.kind, FrameKind::Control | FrameKind::Do)
+                && frame.brace_depth == self.brace_depth
+                && frame.paren_depth == self.paren_depth
+                && frame.bracket_depth == self.bracket_depth;
+            if !eligible {
+                break;
+            }
+            self.frames[index - 1].closing = true;
+            index -= 1;
+        }
     }
 
     fn logical_depth(&self) -> i64 {
@@ -640,6 +691,19 @@ impl<'a> CognitiveCounter<'a> {
         self.bracket_depth = (self.bracket_depth - 1).max(0);
         self.pop_ternaries(true);
         self.retain_logical(self.logical_depth());
+    }
+
+    fn operator_comma(&self, tokens: &[SourceToken], index: usize) -> bool {
+        if !self.c_family || self.previous.as_deref() != Some("operator") {
+            return false;
+        }
+        if self.cpp_operator_names {
+            return true;
+        }
+        self.header_operator_comma_followers
+            && next_code(tokens, index + 1).is_some_and(|next| {
+                matches!(next.text.as_str(), "?" | "==" | "!=")
+            })
     }
 
     fn pop_ternaries(&mut self, closing_bracket: bool) {
@@ -811,12 +875,15 @@ fn lambda_capture(tokens: &[SourceToken], close: usize) -> bool {
     let Some(open) = matching_open(tokens, close, "[", "]") else {
         return false;
     };
+    if tokens.get(open + 1).is_some_and(|token| token.text == "[") {
+        return false;
+    }
     let Some(prefix) = previous_code(tokens, open) else {
         return true;
     };
     matches!(
         tokens[prefix].text.as_str(),
-        "=" | "(" | "[" | "{" | "," | "return" | "=>" | "->"
+        "=" | "(" | "[" | "{" | "," | "return" | "=>" | "->" | "+"
     )
 }
 
@@ -848,6 +915,18 @@ fn previous_code(tokens: &[SourceToken], mut index: usize) -> Option<usize> {
         }
     }
     None
+}
+
+fn else_if_prefix_token(text: &str) -> bool {
+    if matches!(text, "[" | "]" | "<:" | ":>" | ":") {
+        return true;
+    }
+    is_word(text)
+        && !matches!(
+            text,
+            "else" | "if" | "for" | "while" | "switch" | "catch" | "return" | "break"
+                | "continue"
+        )
 }
 
 fn is_word(text: &str) -> bool {
