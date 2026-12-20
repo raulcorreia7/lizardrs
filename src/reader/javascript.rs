@@ -350,6 +350,23 @@ pub fn analyze(
                 ) {
                     pending_function =
                         javascript_method_declaration(&tokens, index, context.current_line);
+                } else if context.language_names.iter().any(|name| {
+                    matches!(name.as_str(), "javascript" | "js" | "typescript" | "ts" | "tsx" | "jsx")
+                }) {
+                    if let Some(declaration) =
+                        javascript_method_declaration(&tokens, index, context.current_line)
+                    {
+                        if nested_method_scope(&tokens, declaration.body_open)
+                            && nested_method_member(&tokens, index)
+                            && nested_method_body(
+                                &tokens,
+                                declaration.parameters_end,
+                                declaration.body_open,
+                            )
+                        {
+                            pending_function = Some(declaration);
+                        }
+                    }
                 }
                 if pending_function.is_none() {
                     pending_arrow =
@@ -1489,6 +1506,40 @@ fn javascript_method_declaration(
     })
 }
 
+fn nested_method_member(tokens: &[Token], open: usize) -> bool {
+    let Some(name) = previous_code(tokens, open) else {
+        return false;
+    };
+    let mut cursor = previous_code(tokens, name);
+    while cursor.is_some_and(|index| {
+        matches!(tokens[index].text.as_str(), "static" | "async" | "get" | "set" | "*")
+    }) {
+        cursor = previous_code(tokens, cursor.expect("checked above"));
+    }
+    cursor.is_some_and(|index| {
+        matches!(tokens[index].text.as_str(), "{" | "}" | ";" | ",")
+    })
+}
+
+fn nested_method_body(tokens: &[Token], close: usize, body_open: usize) -> bool {
+    let Some(after) = next_code(tokens, close + 1) else {
+        return false;
+    };
+    if !matches!(tokens[after].text.as_str(), "{" | ":" | "is") {
+        return false;
+    }
+    !(after + 1..body_open).any(|index| {
+        is_code(&tokens[index]) && matches!(tokens[index].text.as_str(), "," | ";" | "=>")
+    })
+}
+
+fn nested_method_scope(tokens: &[Token], body_open: usize) -> bool {
+    let Some(object_open) = enclosing_brace(tokens, body_open) else {
+        return false;
+    };
+    is_object_literal_open(tokens, object_open) || is_class_header(tokens, object_open)
+}
+
 fn has_optimistic_object_owner(tokens: &[Token], body_open: usize) -> bool {
     let Some(object_open) = enclosing_brace(tokens, body_open) else {
         return false;
@@ -1538,10 +1589,49 @@ fn is_object_literal_open(tokens: &[Token], open: usize) -> bool {
     let Some(previous) = previous_code(tokens, open) else {
         return false;
     };
+    if tokens[previous].text == ":" && is_statement_label_colon(tokens, previous) {
+        return false;
+    }
+    if matches!(tokens[previous].text.as_str(), "return" | "yield")
+        && tokens[previous + 1..open]
+            .iter()
+            .any(|token| token.is_newline() || token.text.contains('\n'))
+    {
+        return false;
+    }
     matches!(
         tokens[previous].text.as_str(),
-        "=" | "(" | "[" | "," | ":" | "?" | "return" | "=>"
+        "=" | "(" | "[" | "," | ":" | "?" | "return" | "yield"
     )
+}
+
+fn is_statement_label_colon(tokens: &[Token], colon: usize) -> bool {
+    let Some(value) = previous_code(tokens, colon) else {
+        return false;
+    };
+    let mut cursor = value;
+    for _ in 0..32 {
+        if tokens[cursor].text == "case" {
+            return true;
+        }
+        if matches!(tokens[cursor].text.as_str(), ";" | "{" | "}") {
+            break;
+        }
+        let Some(previous) = previous_code(tokens, cursor) else {
+            break;
+        };
+        cursor = previous;
+    }
+    let Some(before) = previous_code(tokens, value) else {
+        return false;
+    };
+    if !matches!(tokens[before].text.as_str(), "{" | ";" | "}") {
+        return false;
+    }
+    let Some(enclosing) = enclosing_brace(tokens, colon) else {
+        return false;
+    };
+    !is_object_literal_open(tokens, enclosing) && !is_class_header(tokens, enclosing)
 }
 
 fn is_method_control_keyword(token: &str) -> bool {
