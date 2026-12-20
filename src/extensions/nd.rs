@@ -1,7 +1,20 @@
 use crate::extension::{Column, Extension};
 use crate::model::{FileInformation, SourceToken};
+use crate::token::SoftKeyword;
 
-pub struct NestingDepth;
+pub struct NestingDepth {
+    modified: bool,
+    modified_before_nd: bool,
+}
+
+impl NestingDepth {
+    pub fn new(modified: bool, modified_before_nd: bool) -> Self {
+        Self {
+            modified,
+            modified_before_nd,
+        }
+    }
+}
 
 impl Extension for NestingDepth {
     fn name(&self) -> &str {
@@ -15,7 +28,12 @@ impl Extension for NestingDepth {
     fn process_file(&self, file: &mut FileInformation) {
         let languages = &file.language_names;
         for function in &mut file.function_list {
-            function.max_nesting_depth = nesting_depth(&function.tokens, languages);
+            function.max_nesting_depth = nesting_depth(
+                &function.tokens,
+                languages,
+                self.modified,
+                self.modified_before_nd,
+            );
         }
     }
 
@@ -26,9 +44,14 @@ impl Extension for NestingDepth {
     }
 }
 
-fn nesting_depth(tokens: &[SourceToken], languages: &[String]) -> i64 {
+fn nesting_depth(
+    tokens: &[SourceToken],
+    languages: &[String],
+    modified: bool,
+    modified_before_nd: bool,
+) -> i64 {
     if languages.iter().any(|name| matches!(name.as_str(), "python" | "GDScript")) {
-        return indentation_depth(tokens);
+        return indentation_depth(tokens, modified, modified_before_nd);
     }
     let profile = NestingProfile::for_languages(languages);
     let mut depth = 0_i64;
@@ -128,16 +151,48 @@ fn is_loop(text: &str) -> bool {
     DEFAULT_NESTING_PROFILE.is_loop(text)
 }
 
-fn indentation_depth(tokens: &[SourceToken]) -> i64 {
+fn indentation_depth(
+    tokens: &[SourceToken],
+    modified: bool,
+    modified_before_nd: bool,
+) -> i64 {
     let mut maximum = 0_i64;
     let mut depth = 0_i64;
-    let mut previous_line: Option<i64> = None;
+    let mut previous_else = false;
     for token in tokens {
-        if Some(token.line) != previous_line && is_loop(&token.text) && !token.member_name {
-            depth += 1;
-            maximum = maximum.max(depth);
+        let text = token.text.as_str();
+        if modified && modified_before_nd {
+            apply_modified_nd(token, &mut depth, &mut maximum);
         }
-        previous_line = Some(token.line);
+        if text == "else" && !token.member_name {
+            previous_else = true;
+        }
+        if is_loop(text) && !token.member_name && !token.optional {
+            if text != "if" || !previous_else {
+                depth += 1;
+                maximum = maximum.max(depth);
+            }
+            previous_else = false;
+        }
+        if modified && !modified_before_nd {
+            apply_modified_nd(token, &mut depth, &mut maximum);
+        }
+        if text == ";" {
+            previous_else = false;
+        }
     }
     maximum
+}
+
+fn apply_modified_nd(token: &SourceToken, depth: &mut i64, maximum: &mut i64) {
+    match token.soft_keyword {
+        SoftKeyword::Match => {
+            *depth += 1;
+            *maximum = (*maximum).max(*depth);
+        }
+        SoftKeyword::Case => {
+            *depth = (*depth - 1).max(0);
+        }
+        SoftKeyword::None => {}
+    }
 }
