@@ -44,6 +44,16 @@ fn nesting_depth(tokens: &[SourceToken], languages: &[String]) -> i64 {
             ")" => conditions = (conditions - 1).max(0),
             _ => {}
         }
+        if profile.is_block_end(text) {
+            let released = blocks.pop().unwrap_or(1);
+            depth -= released;
+            if depth < 0 {
+                depth = 0;
+                awaiting = 0;
+                blocks.clear();
+            }
+            previous_else = false;
+        }
         if profile.is_loop(text) && !token.member_name && !token.optional {
             if text != "if" || !previous_else {
                 awaiting += 1;
@@ -54,27 +64,13 @@ fn nesting_depth(tokens: &[SourceToken], languages: &[String]) -> i64 {
         } else if text == "else" && !token.member_name {
             previous_else = true;
         }
-        match text {
-            "{" => {
-                blocks.push(awaiting);
-                awaiting = 0;
-            }
-            "}" => {
-                let released = blocks.pop().unwrap_or(1);
-                depth -= released;
-                if depth < 0 {
-                    depth = 0;
-                    awaiting = 0;
-                    blocks.clear();
-                }
-                previous_else = false;
-            }
-            ";" if conditions == 0 => {
-                depth -= awaiting;
-                awaiting = 0;
-                previous_else = false;
-            }
-            _ => {}
+        if profile.is_block_start(text) {
+            blocks.push(awaiting);
+            awaiting = 0;
+        } else if text == ";" && conditions == 0 {
+            depth -= awaiting;
+            awaiting = 0;
+            previous_else = false;
         }
     }
     maximum
@@ -82,28 +78,54 @@ fn nesting_depth(tokens: &[SourceToken], languages: &[String]) -> i64 {
 
 struct NestingProfile {
     loops: &'static [&'static str],
+    block_starts: &'static [&'static str],
+    block_ends: &'static [&'static str],
 }
+
+const DEFAULT_NESTING_PROFILE: NestingProfile = NestingProfile {
+    loops: &["if", "for", "foreach", "while", "catch", "case", "try", "def", "do", "?"],
+    block_starts: &["{"],
+    block_ends: &["}"],
+};
+
+const ST_NESTING_PROFILE: NestingProfile = NestingProfile {
+    loops: &[
+        "if", "case", "for", "while", "repeat", "IF", "CASE", "FOR", "WHILE", "REPEAT",
+        "elsif", "ELSIF",
+    ],
+    block_starts: &["then", "do", "of", "repeat", "THEN", "DO", "OF", "REPEAT"],
+    block_ends: &["END", "elsif", "ELSIF"],
+};
 
 impl NestingProfile {
     fn for_languages(languages: &[String]) -> Self {
-        if languages.iter().any(|name| name == "twig") {
+        if languages.iter().any(|name| name == "st") {
+            ST_NESTING_PROFILE
+        } else if languages.iter().any(|name| name == "twig") {
             Self {
                 loops: &["if", "for", "?"],
+                ..DEFAULT_NESTING_PROFILE
             }
         } else {
-            Self {
-                loops: &["if", "for", "foreach", "while", "catch", "case", "try", "def", "do", "?"],
-            }
+            DEFAULT_NESTING_PROFILE
         }
     }
 
     fn is_loop(&self, text: &str) -> bool {
         self.loops.contains(&text)
     }
+
+    fn is_block_start(&self, text: &str) -> bool {
+        self.block_starts.contains(&text)
+    }
+
+    fn is_block_end(&self, text: &str) -> bool {
+        self.block_ends.contains(&text)
+    }
 }
 
 fn is_loop(text: &str) -> bool {
-    NestingProfile::for_languages(&[]).is_loop(text)
+    DEFAULT_NESTING_PROFILE.is_loop(text)
 }
 
 fn indentation_depth(tokens: &[SourceToken]) -> i64 {
