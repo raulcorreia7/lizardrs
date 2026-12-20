@@ -37,6 +37,9 @@ impl Extension for Cognitive {
                     | "fortran" | "plsql"
             )
         });
+        let c_family = file.language_names.first().is_some_and(|name| {
+            matches!(name.as_str(), "cpp" | "objectivec" | "objective-c" | "objc")
+        });
         for function in &mut file.function_list {
             let value = CognitiveCounter::new(
                 function.unqualified_name(),
@@ -46,6 +49,7 @@ impl Extension for Cognitive {
                 when_language,
                 goto_language,
                 gated,
+                c_family,
             )
             .run(&function.tokens);
             function.extra.insert(
@@ -114,6 +118,7 @@ struct CognitiveCounter<'a> {
     match_language: bool,
     when_language: bool,
     goto_language: bool,
+    c_family: bool,
     complexity: i64,
     frames: Vec<Frame>,
     brace_depth: i64,
@@ -131,6 +136,8 @@ struct CognitiveCounter<'a> {
     current_line: i64,
     current_indent: usize,
     comprehension: Option<(bool, i64)>,
+    pending_logical: bool,
+    pending_logical_word: bool,
 }
 
 impl<'a> CognitiveCounter<'a> {
@@ -142,6 +149,7 @@ impl<'a> CognitiveCounter<'a> {
         when_language: bool,
         goto_language: bool,
         gated: bool,
+        c_family: bool,
     ) -> Self {
         Self {
             function_name,
@@ -150,6 +158,7 @@ impl<'a> CognitiveCounter<'a> {
             match_language,
             when_language,
             goto_language,
+            c_family,
             complexity: 0,
             frames: Vec::new(),
             brace_depth: 0,
@@ -167,6 +176,8 @@ impl<'a> CognitiveCounter<'a> {
             current_line: 0,
             current_indent: 0,
             comprehension: None,
+            pending_logical: false,
+            pending_logical_word: false,
         }
     }
 
@@ -190,6 +201,10 @@ impl<'a> CognitiveCounter<'a> {
                 continue;
             }
 
+            if self.c_family && self.resolve_c_family_logical(token) {
+                self.remember(token);
+                continue;
+            }
             let statement_start = if self.indented_language {
                 self.track_indentation(token)
             } else {
@@ -284,15 +299,52 @@ impl<'a> CognitiveCounter<'a> {
                 && !token.optional
                 && !token.ignored_condition
             {
-                let depth = self.logical_depth();
-                if self.logical.get(&depth).map(String::as_str) != Some(text) {
-                    self.complexity += 1;
-                    self.logical.insert(depth, text.to_owned());
+                if self.c_family && text == "&&" {
+                    self.consume_c_family_and(tokens, index);
+                } else {
+                    self.logical_operator(text);
                 }
             }
             self.remember(token);
         }
         self.complexity
+    }
+
+    fn consume_c_family_and(&mut self, tokens: &[SourceToken], index: usize) {
+        let previous = self.previous.as_deref();
+        if matches!(previous, Some("?" | ":"))
+            || (previous == Some("=") && self.previous2.as_deref() != Some("operator"))
+        {
+            return;
+        }
+        if !in_lambda_parameters(tokens, index) {
+            self.pending_logical = true;
+            self.pending_logical_word = false;
+        }
+    }
+
+    fn resolve_c_family_logical(&mut self, token: &SourceToken) -> bool {
+        if !self.pending_logical {
+            return false;
+        }
+        if !self.pending_logical_word && is_word(&token.text) {
+            self.pending_logical_word = true;
+            return true;
+        }
+        self.pending_logical = false;
+        if !(self.pending_logical_word && matches!(token.text.as_str(), "=" | ":")) {
+            self.logical_operator("&&");
+        }
+        self.pending_logical_word = false;
+        false
+    }
+
+    fn logical_operator(&mut self, operator: &str) {
+        let depth = self.logical_depth();
+        if self.logical.get(&depth).map(String::as_str) != Some(operator) {
+            self.complexity += 1;
+            self.logical.insert(depth, operator.to_owned());
+        }
     }
 
     fn track_indentation(&mut self, token: &SourceToken) -> bool {
@@ -615,6 +667,27 @@ fn lambda_brace(tokens: &[SourceToken], index: usize) -> bool {
             return false;
         }
         cursor = before;
+    }
+    false
+}
+
+fn in_lambda_parameters(tokens: &[SourceToken], index: usize) -> bool {
+    let mut nested = 0_usize;
+    for cursor in (0..index).rev() {
+        match tokens[cursor].text.as_str() {
+            ")" => nested += 1,
+            "(" => {
+                if nested > 0 {
+                    nested -= 1;
+                    continue;
+                }
+                let Some(close) = previous_code(tokens, cursor) else {
+                    return false;
+                };
+                return tokens[close].text == "]" && lambda_capture(tokens, close);
+            }
+            _ => {}
+        }
     }
     false
 }
