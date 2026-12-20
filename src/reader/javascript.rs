@@ -93,6 +93,7 @@ enum ArrowBody {
 struct ExpressionArrow {
     depth: usize,
     braces: usize,
+    angles: usize,
     arrow_seen: bool,
     runtime_arrow: usize,
     anonymous: bool,
@@ -273,9 +274,11 @@ pub fn analyze(
     let mut expression_arrow_stack = Vec::new();
     let mut formal_ends = Vec::new();
     let mut type_only_end = None;
+    let mut return_type_conditions = None;
     let mut brace_dispositions = Vec::new();
     let mut function_keyword_line = 1_i64;
     let mut binding_defaults_handled = BTreeSet::new();
+    let mut type_annotation_indices = BTreeSet::new();
 
     let implied_semicolons = context
         .record_tokens
@@ -288,6 +291,17 @@ pub fn analyze(
             context.record_implied_semicolon();
         }
         let token = &tokens[index];
+        if return_type_conditions.is_some_and(|(_, end)| index > end) {
+            return_type_conditions = None;
+        }
+        if return_type_conditions.is_none() {
+            if let Some(range) = return_type_condition_range(&tokens, index) {
+                type_annotation_indices.extend(range.0..=range.1);
+                return_type_conditions = Some(range);
+            }
+        }
+        let in_return_type = return_type_conditions
+            .is_some_and(|(start, end)| index >= start && index <= end);
         if matches!(token.text.as_str(), "const" | "let" | "var" | "catch" | "for") {
             if let Some((open, defaults)) = declaration_binding_defaults(&tokens, index) {
                 binding_defaults_handled.insert(open);
@@ -364,8 +378,19 @@ pub fn analyze(
         if token.text == "function" {
             function_keyword_line = context.current_line;
             pending_function = javascript_declaration(&tokens, index, context.current_line);
+            if let Some(declaration) = &pending_function {
+                record_parameter_type_annotations(
+                    &tokens,
+                    declaration.open,
+                    declaration.parameters_end,
+                    &mut type_annotation_indices,
+                );
+            }
         }
-        if token.text == "(" && pending_arrow.is_none() {
+        if token.text == "("
+            && pending_arrow.is_none()
+            && !type_annotation_indices.contains(&index)
+        {
             pending_arrow = parenthesized_arrow(&tokens, index, context.current_line);
             if pending_arrow.is_none() && pending_function.is_none() {
                 if matches!(
@@ -397,8 +422,27 @@ pub fn analyze(
                         anonymous_arrow_declaration(&tokens, index, context.current_line);
                 }
             }
+            if let Some(declaration) = &pending_function {
+                record_parameter_type_annotations(
+                    &tokens,
+                    declaration.open,
+                    declaration.parameters_end,
+                    &mut type_annotation_indices,
+                );
+            }
+            if let Some(declaration) = &pending_arrow {
+                record_parameter_type_annotations(
+                    &tokens,
+                    declaration.open,
+                    declaration.parameters_end,
+                    &mut type_annotation_indices,
+                );
+            }
         }
-        if token.text == "=>" && pending_arrow.is_none() {
+        if token.text == "=>"
+            && pending_arrow.is_none()
+            && !type_annotation_indices.contains(&index)
+        {
             pending_single =
                 single_arrow(&tokens, index, context.current_line, expression_arrow.is_none());
         }
@@ -407,6 +451,7 @@ pub fn analyze(
             && expression_arrow.as_ref().is_some_and(|state| {
                 state.arrow_seen
                     && state.depth == 0
+                    && state.angles == 0
                     && ((state.anonymous && matches!(token.text.as_str(), ")" | "]"))
                         || (token.text == "," && !inside_angle_brackets(&tokens, index)))
             });
@@ -451,6 +496,7 @@ pub fn analyze(
                 ExpressionArrow {
                     depth: 0,
                     braces: 0,
+                    angles: 0,
                     arrow_seen: true,
                     runtime_arrow: index,
                     anonymous: declaration.name == "(anonymous)",
@@ -461,7 +507,13 @@ pub fn analyze(
             );
         }
 
-        let processed = context.process_token_ref(token);
+        let ignored_token;
+        let processed = if in_return_type {
+            ignored_token = token.clone().with_ignored_condition();
+            context.process_token_ref(&ignored_token)
+        } else {
+            context.process_token_ref(token)
+        };
         if jsx_attribute_end
             && expression_arrow.as_ref().is_some_and(|state| {
                 state.arrow_seen && state.depth == 0
@@ -525,6 +577,7 @@ pub fn analyze(
                         ExpressionArrow {
                             depth: 0,
                             braces: 0,
+                            angles: 0,
                             arrow_seen: false,
                             runtime_arrow: declaration.arrow,
                             anonymous: false,
@@ -566,6 +619,7 @@ pub fn analyze(
                         ExpressionArrow {
                             depth: 0,
                             braces: 0,
+                            angles: 0,
                             arrow_seen: false,
                             runtime_arrow: declaration.arrow,
                             anonymous: true,
@@ -607,6 +661,7 @@ pub fn analyze(
                         ExpressionArrow {
                             depth: 0,
                             braces: 0,
+                            angles: 0,
                             arrow_seen: true,
                             runtime_arrow: index,
                             anonymous: true,
@@ -632,6 +687,7 @@ pub fn analyze(
                 ExpressionArrow {
                     depth: 0,
                     braces: 0,
+                    angles: 0,
                     arrow_seen: true,
                     runtime_arrow: index,
                     anonymous: declaration.name == "(anonymous)",
@@ -681,6 +737,8 @@ pub fn analyze(
                             state.depth += 1;
                             state.braces += 1;
                         }
+                        "<" if is_type_argument_open(&tokens, index) => state.angles += 1,
+                        ">" if state.angles > 0 => state.angles -= 1,
                         ")" | "]" => state.depth = state.depth.saturating_sub(1),
                         "}" => {
                             state.depth = state.depth.saturating_sub(1);
@@ -692,6 +750,7 @@ pub fn analyze(
                         _ => {}
                     }
                     if state.depth == 0
+                        && state.angles == 0
                         && !closes_nested_brace
                         && !followed_by_jsx_attribute_end
                         && ((state.anonymous && matches!(token.text.as_str(), ")" | "]"))
@@ -1202,6 +1261,75 @@ fn finish_expression_arrow(
 ) {
     context.pop_nesting();
     *current = stack.pop();
+}
+
+fn return_type_condition_range(tokens: &[Token], colon: usize) -> Option<(usize, usize)> {
+    if tokens[colon].text != ":"
+        || previous_code(tokens, colon).is_none_or(|previous| tokens[previous].text != ")")
+        || is_ternary_colon(tokens, colon)
+    {
+        return None;
+    }
+    let close = previous_code(tokens, colon)?;
+    let arrow = arrow_after_parameters(tokens, close)?;
+    let end = previous_code(tokens, arrow)?;
+    (end > colon).then_some((colon + 1, end))
+}
+
+fn record_parameter_type_annotations(
+    tokens: &[Token],
+    open: usize,
+    close: usize,
+    indices: &mut BTreeSet<usize>,
+) {
+    let mut depth = 0_usize;
+    let mut initializing = false;
+    for index in open + 1..close {
+        if !is_code(&tokens[index]) {
+            continue;
+        }
+        let text = tokens[index].text.as_str();
+        if depth == 0 && text == "=" {
+            initializing = true;
+            continue;
+        }
+        if depth == 0 && text == "," {
+            initializing = false;
+            continue;
+        }
+        if depth == 0 && text == ":" && !initializing {
+            if let Some(end) = parameter_type_end(tokens, index, close) {
+                if end > index {
+                    indices.extend(index + 1..=end);
+                }
+            }
+            continue;
+        }
+        match text {
+            "(" | "[" | "{" | "<" | "${" => depth += 1,
+            ")" | "]" | "}" | ">" => depth = depth.saturating_sub(1),
+            _ => {}
+        }
+    }
+}
+
+fn parameter_type_end(tokens: &[Token], colon: usize, close: usize) -> Option<usize> {
+    let mut depth = 0_usize;
+    for index in colon + 1..close {
+        if !is_code(&tokens[index]) {
+            continue;
+        }
+        let text = tokens[index].text.as_str();
+        if depth == 0 && matches!(text, "," | "=") {
+            return previous_code(tokens, index);
+        }
+        match text {
+            "(" | "[" | "{" | "<" | "${" => depth += 1,
+            ")" | "]" | "}" | ">" => depth = depth.saturating_sub(1),
+            _ => {}
+        }
+    }
+    previous_code(tokens, close)
 }
 
 fn type_only_region(tokens: &[Token], index: usize) -> Option<usize> {
@@ -2101,6 +2229,7 @@ fn arrow_after_parameters(tokens: &[Token], close: usize) -> Option<usize> {
 
     let alternate = is_alternate_parenthesized(tokens, close);
     let type_start = next_code(tokens, index + 1)?;
+    let colon = index;
     let arrow = if tokens[type_start].text == "{" {
         let type_close = matching_delimiter(tokens, type_start, "{", "}")?;
         let arrow = next_code(tokens, type_close + 1)?;
@@ -2126,9 +2255,9 @@ fn arrow_after_parameters(tokens: &[Token], close: usize) -> Option<usize> {
                     index = matching_delimiter(tokens, index, "{", "}")? + 1;
                     continue;
                 }
-                ";" | "{" | "}" if depth == 0 => break,
-                "(" | "[" | "<" => depth += 1,
-                ")" | "]" | ">" => depth = depth.saturating_sub(1),
+                ";" | "}" if depth == 0 => break,
+                "(" | "[" | "{" | "<" | "${" => depth += 1,
+                ")" | "]" | "}" | ">" => depth = depth.saturating_sub(1),
                 _ => {}
             }
             index += 1;
@@ -2137,7 +2266,7 @@ fn arrow_after_parameters(tokens: &[Token], close: usize) -> Option<usize> {
     };
     let arrow = arrow?;
     if !alternate
-        && is_ternary_colon(tokens, index)
+        && is_ternary_colon(tokens, colon)
         && !has_following_ternary_colon(tokens, arrow)
     {
         return None;
