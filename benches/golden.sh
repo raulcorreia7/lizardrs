@@ -3,7 +3,16 @@ set -eu
 
 ROOT=$(CDPATH= cd -- "$(dirname -- "$0")/.." && pwd)
 cd "$ROOT"
-BLAZE=${BLAZE:-$HOME/.cargo/bin/blaze}
+BLAZE=${BLAZE:-$(command -v blaze || printf '%s' "$HOME/.cargo/bin/blaze")}
+if [ -z "${PYTHON:-}" ]; then
+  if [ -x "$ROOT/.venv/bin/python" ]; then
+    PYTHON="$ROOT/.venv/bin/python"
+  elif [ -x "$ROOT/../lizardrs/.venv/bin/python" ]; then
+    PYTHON="$ROOT/../lizardrs/.venv/bin/python"
+  else
+    PYTHON=python3
+  fi
+fi
 "$BLAZE" build
 TMP=$(mktemp -d)
 trap 'rm -rf "$TMP"' EXIT HUP INT TERM
@@ -22,7 +31,7 @@ compare() {
   name=$1
   shift
   target/debug/lizardrs "$@" > "$TMP/rust-$name"
-  python3 "$ROOT/../lizard/lizard.py" "$@" > "$TMP/python-$name"
+  "$PYTHON" "$ROOT/../lizard/lizard.py" "$@" > "$TMP/python-$name"
   if ! cmp -s "$TMP/rust-$name" "$TMP/python-$name"; then
     diff -u "$TMP/python-$name" "$TMP/rust-$name" || true
     return 1

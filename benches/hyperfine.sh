@@ -3,15 +3,45 @@ set -eu
 
 ROOT=$(CDPATH= cd -- "$(dirname -- "$0")/.." && pwd)
 cd "$ROOT"
-BLAZE=${BLAZE:-$HOME/.cargo/bin/blaze}
+BLAZE=${BLAZE:-$(command -v blaze || printf '%s' "$HOME/.cargo/bin/blaze")}
+if [ -z "${PYTHON:-}" ]; then
+  if [ -x "$ROOT/.venv/bin/python" ]; then
+    PYTHON="$ROOT/.venv/bin/python"
+  elif [ -x "$ROOT/../lizardrs/.venv/bin/python" ]; then
+    PYTHON="$ROOT/../lizardrs/.venv/bin/python"
+  else
+    PYTHON=python3
+  fi
+fi
 HYPERFINE=${HYPERFINE:-hyperfine}
 RUNS=${RUNS:-5}
 WARMUP=${WARMUP:-1}
 CORPUS=${CORPUS:-src}
 OUT=${OUT:-benches/results}
+TOOLCHAIN=${TOOLCHAIN:-blaze}
+PROFILE=${PROFILE:-debug}
+EXTRA_ARGS=${EXTRA_ARGS:-}
 
 mkdir -p "$OUT"
-"$BLAZE" build
+case "$TOOLCHAIN:$PROFILE" in
+  blaze:debug)
+    "$BLAZE" build --bin lizardrs
+    RUST_BIN="$ROOT/target/debug/lizardrs"
+    ;;
+  blaze:release)
+    "$BLAZE" build --release --bin lizardrs
+    RUST_BIN="$ROOT/target/release/lizardrs"
+    ;;
+  cargo:release)
+    CARGO_TARGET_DIR="$ROOT/target/cargo-release" cargo build --release --bin lizardrs
+    RUST_BIN="$ROOT/target/cargo-release/release/lizardrs"
+    ;;
+  *)
+    printf 'Unsupported TOOLCHAIN:PROFILE = %s:%s\n' "$TOOLCHAIN" "$PROFILE" >&2
+    exit 2
+    ;;
+esac
+
 "$HYPERFINE" \
   --shell=bash \
   --warmup "$WARMUP" \
@@ -20,7 +50,7 @@ mkdir -p "$OUT"
   --export-csv "$OUT/cli.csv" \
   --export-json "$OUT/cli.json" \
   --export-markdown "$OUT/cli.md" \
-  --command-name rust \
+  --command-name "rust-$TOOLCHAIN-$PROFILE" \
   --command-name python \
-  "target/debug/lizardrs --csv '$CORPUS'" \
-  "python3 '$ROOT/../lizard/lizard.py' --csv '$CORPUS'"
+  "'$RUST_BIN' $EXTRA_ARGS --csv '$CORPUS'" \
+  "'$PYTHON' '$ROOT/../lizard/lizard.py' $EXTRA_ARGS --csv '$CORPUS'"
