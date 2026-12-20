@@ -615,6 +615,7 @@ pub fn tokenize_javascript(source: &str) -> Vec<Token> {
         plain_templates: !source.contains("${"),
         javascript_numbers: true,
         macros: false,
+        wildcard_type_arguments: true,
         ..TokenizeOptions::default()
     };
     let tokens = if source.contains('`') && source.contains("${") {
@@ -632,6 +633,7 @@ pub fn tokenize_tsx(source: &str) -> Vec<Token> {
         jsx_regex: true,
         javascript_numbers: true,
         macros: false,
+        wildcard_type_arguments: true,
         ..TokenizeOptions::default()
     };
     let tokens = if source.contains('`') && source.contains("${") {
@@ -2929,13 +2931,18 @@ fn mark_spaced_javascript_optional_tokens(tokens: &mut [Token]) {
         let name = tokens[previous].text.chars().next().is_some_and(is_identifier_start)
             && tokens[previous].text.chars().all(is_identifier_continue);
         let quoted = tokens[previous].text.starts_with(['\"', '\'']);
-        if !name && !quoted {
-            continue;
-        }
         let next = (index + 1..tokens.len()).find(|next| {
             tokens[*next].is_code() && !tokens[*next].text.trim().is_empty()
         });
-        if next.is_some_and(|next| matches!(tokens[next].text.as_str(), ":" | "," | ")")) {
+        let mapped_modifier = matches!(tokens[previous].text.as_str(), "]" | "+" | "-")
+            && next.is_some_and(|next| tokens[next].text == ":");
+        let nullable_type = (name || quoted)
+            && next.is_some_and(|next| tokens[next].text == ">");
+        if mapped_modifier
+            || nullable_type
+            || ((name || quoted)
+                && next.is_some_and(|next| matches!(tokens[next].text.as_str(), ":" | "," | ")")))
+        {
             tokens[index].optional = true;
         }
     }

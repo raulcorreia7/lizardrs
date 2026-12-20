@@ -322,7 +322,9 @@ pub fn analyze(
             return_type_conditions = None;
         }
         if return_type_conditions.is_none() {
-            if let Some(range) = return_type_condition_range(&tokens, index) {
+            if let Some(range) = return_type_condition_range(&tokens, index)
+                .or_else(|| declaration_return_type_condition_range(&tokens, index))
+            {
                 type_annotation_indices.extend(range.0..=range.1);
                 return_type_conditions = Some(range);
             }
@@ -1496,6 +1498,22 @@ fn keyword_method_name_indices(tokens: &[Token]) -> BTreeSet<usize> {
     indices
 }
 
+fn declaration_return_type_condition_range(tokens: &[Token], colon: usize) -> Option<(usize, usize)> {
+    if tokens[colon].text != ":"
+        || previous_code(tokens, colon).is_none_or(|previous| tokens[previous].text != ")")
+        || is_ternary_colon(tokens, colon)
+    {
+        return None;
+    }
+    let close = previous_code(tokens, colon)?;
+    let body = javascript_function_body_open(tokens, close)?;
+    if !(colon + 1..body).any(|index| is_code(&tokens[index]) && tokens[index].text == "?") {
+        return None;
+    }
+    let end = previous_code(tokens, body)?;
+    (end > colon).then_some((colon + 1, end))
+}
+
 fn return_type_condition_range(tokens: &[Token], colon: usize) -> Option<(usize, usize)> {
     if tokens[colon].text != ":"
         || previous_code(tokens, colon).is_none_or(|previous| tokens[previous].text != ")")
@@ -2155,7 +2173,7 @@ fn is_return_type_literal(tokens: &[Token], open: usize) -> bool {
         return false;
     };
     match tokens[previous].text.as_str() {
-        ":" => true,
+        ":" | "?" => true,
         "is" => previous_code(tokens, previous).is_some_and(|before| {
             is_identifier(&tokens[before].text)
                 && !matches!(tokens[before].text.as_str(), "is" | "typeof")
@@ -2192,6 +2210,8 @@ fn javascript_declaration(
         if tokens[open].text == "<" {
             let type_end = matching_delimiter(tokens, open, "<", ">")?;
             open = next_code(tokens, type_end + 1)?;
+        } else if is_packed_type_argument(&tokens[open]) {
+            open = next_code(tokens, open + 1)?;
         }
         (name, open)
     };
@@ -2544,6 +2564,9 @@ fn unwrap_async_prefix(tokens: &[Token], prefix: Option<usize>) -> Option<usize>
 
 fn generic_arrow_prefix(tokens: &[Token], open: usize) -> Option<Option<usize>> {
     let previous = previous_code(tokens, open)?;
+    if is_packed_type_argument(&tokens[previous]) {
+        return Some(previous_code(tokens, previous));
+    }
     if tokens[previous].text != ">" {
         return None;
     }
@@ -3074,10 +3097,7 @@ fn javascript_parameter_tokens(tokens: &[Token]) -> ParameterList {
     if tokens.iter().any(|token| {
         matches!(token.text.as_str(), "{" | "[" | "<" | ">" | "=>")
     }) {
-        return ParameterList {
-            legacy: Some(legacy_parameter_tokens(tokens)),
-            ..ParameterList::default()
-        };
+        return legacy_parameter_tokens(tokens);
     }
 
     let mut result = ParameterList::default();
@@ -3096,10 +3116,7 @@ fn javascript_parameter_tokens(tokens: &[Token]) -> ParameterList {
                 ")" => depth = (depth - 1).max(0),
                 "," if depth == 0 => {
                     if !append_simple_parameter(&tokens[segment_start..index], &mut result) {
-                        return ParameterList {
-                            legacy: Some(legacy_parameter_tokens(tokens)),
-                            ..ParameterList::default()
-                        };
+                        return legacy_parameter_tokens(tokens);
                     }
                     result.display.push(",".to_owned());
                     segment_start = index + 1;
@@ -3108,10 +3125,7 @@ fn javascript_parameter_tokens(tokens: &[Token]) -> ParameterList {
             }
         }
         if at_end && !append_simple_parameter(&tokens[segment_start..index], &mut result) {
-            return ParameterList {
-                legacy: Some(legacy_parameter_tokens(tokens)),
-                ..ParameterList::default()
-            };
+            return legacy_parameter_tokens(tokens);
         }
         index += 1;
     }
@@ -3167,9 +3181,11 @@ fn append_simple_parameter(tokens: &[Token], result: &mut ParameterList) -> bool
     let Some(first) = code.first() else {
         return false;
     };
-    if !is_identifier(&first.text) {
+    let binding_name = first.text.strip_suffix('?').unwrap_or(&first.text);
+    if !is_identifier(binding_name) {
         return false;
     }
+    let binding_token = Token::new(binding_name);
 
     let mut depth = 0_i64;
     let mut colon = None;
@@ -3195,15 +3211,20 @@ fn append_simple_parameter(tokens: &[Token], result: &mut ParameterList) -> bool
             None => index < equal.unwrap_or(code.len()),
         };
         let in_default = equal.is_some_and(|equal| index > equal);
-        if in_default || (in_binding && token.text != "?") {
-            display_tokens.push(*token);
+        let display_token = if index == 0 && in_binding {
+            &binding_token
+        } else {
+            *token
+        };
+        if in_default || (in_binding && display_token.text != "?") {
+            display_tokens.push(display_token);
         }
     }
     if display_tokens.is_empty() {
         return false;
     }
 
-    let binding = first.text.clone();
+    let binding = binding_name.to_owned();
     if result.full.is_empty() {
         result.full.push(binding);
     } else {
@@ -3232,8 +3253,11 @@ fn is_js_condition(text: &str) -> bool {
 fn apply_parameters(context: &mut AnalysisContext, parameters: ParameterList) {
     context.add_to_long_name(" (");
     if let Some(legacy) = parameters.legacy {
-        for parameter in legacy {
-            context.parameter(&parameter, None);
+        for parameter in &legacy {
+            context.parameter(parameter, None);
+        }
+        if !parameters.full.is_empty() {
+            context.current_function.full_parameters = parameters.full;
         }
     } else {
         for token in parameters.display {
@@ -3264,7 +3288,11 @@ fn apply_anonymous_parameters(
         context.add_to_long_name(" )");
     }
     if let Some(legacy) = parameters.legacy {
-        context.current_function.full_parameters = legacy;
+        context.current_function.full_parameters = if parameters.full.is_empty() {
+            legacy
+        } else {
+            parameters.full
+        };
     } else {
         context.current_function.full_parameters = parameters.full;
         context.add_condition(parameters.conditions + parameters.defaults);
@@ -3288,8 +3316,37 @@ fn quoted_property_arrow(tokens: &[Token], open: usize) -> bool {
         && !is_identifier(&tokens[key].text)
 }
 
-fn legacy_parameter_tokens(tokens: &[Token]) -> Vec<String> {
+fn mapped_type_display_tokens(tokens: &[Token]) -> Vec<String> {
     let mut result = Vec::new();
+    let mut index = 0;
+    while index < tokens.len() {
+        if tokens[index].text != "[" || !is_code(&tokens[index]) {
+            index += 1;
+            continue;
+        }
+        let Some(close) = matching_delimiter(tokens, index, "[", "]") else {
+            index += 1;
+            continue;
+        };
+        if tokens[index + 1..close]
+            .iter()
+            .any(|token| is_code(token) && token.text == "in")
+        {
+            result.extend(
+                tokens[index + 1..=close]
+                    .iter()
+                    .filter(|token| is_code(token))
+                    .map(|token| token.text.clone()),
+            );
+        }
+        index = close + 1;
+    }
+    result
+}
+
+fn legacy_parameter_tokens(tokens: &[Token]) -> ParameterList {
+    let mut legacy = Vec::new();
+    let mut full = Vec::new();
     let mut segment_start = 0;
     let mut index = 0;
     let mut depth = 0usize;
@@ -3305,22 +3362,38 @@ fn legacy_parameter_tokens(tokens: &[Token]) -> Vec<String> {
                 "(" | "[" | "{" | "<" => depth += 1,
                 ")" | "]" | "}" | ">" => depth = depth.saturating_sub(1),
                 "," if depth == 0 => {
-                    append_parameter(&tokens[segment_start..index], &mut result);
-                    result.push(",".to_owned());
+                    append_parameter(
+                        &tokens[segment_start..index],
+                        &mut legacy,
+                        &mut full,
+                    );
+                    legacy.push(",".to_owned());
+                    full.push(",".to_owned());
                     segment_start = index + 1;
                 }
                 _ => {}
             }
         }
         if at_end {
-            append_parameter(&tokens[segment_start..index], &mut result);
+            append_parameter(
+                &tokens[segment_start..index],
+                &mut legacy,
+                &mut full,
+            );
         }
         index += 1;
     }
-    result
+    if legacy.len() == full.len() {
+        full.clear();
+    }
+    ParameterList {
+        legacy: Some(legacy),
+        full,
+        ..ParameterList::default()
+    }
 }
 
-fn append_parameter(tokens: &[Token], output: &mut Vec<String>) {
+fn append_parameter(tokens: &[Token], output: &mut Vec<String>, full: &mut Vec<String>) {
     let mut depth = 0usize;
     let mut colon = None;
     let mut default_equal = None;
@@ -3343,27 +3416,21 @@ fn append_parameter(tokens: &[Token], output: &mut Vec<String>) {
     }
 
     let Some(colon) = colon else {
-        output.extend(
-            tokens
-                .iter()
-                .filter(|token| is_code(token))
-                .map(|token| token.text.clone()),
-        );
+        extend_parameter_tokens(tokens, output, full);
         return;
     };
 
-    output.extend(
-        tokens[..colon]
-            .iter()
-            .filter(|token| is_code(token))
-            .map(|token| token.text.clone()),
-    );
+    extend_parameter_tokens(&tokens[..colon], output, full);
+    output.extend(mapped_type_display_tokens(&tokens[colon + 1..]));
     if let Some(equal) = default_equal.filter(|equal| *equal > colon) {
-        output.extend(
-            tokens[equal..]
-                .iter()
-                .filter(|token| is_code(token))
-                .map(|token| token.text.clone()),
-        );
+        extend_parameter_tokens(&tokens[equal..], output, full);
+    }
+}
+
+fn extend_parameter_tokens(tokens: &[Token], output: &mut Vec<String>, full: &mut Vec<String>) {
+    for token in tokens.iter().filter(|token| is_code(token)) {
+        let text = token.text.clone();
+        output.push(text.clone());
+        full.push(text);
     }
 }
