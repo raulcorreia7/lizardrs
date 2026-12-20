@@ -245,7 +245,7 @@ impl PlsqlReader {
         self.state = PlsqlState::TriggerAfterName;
     }
 
-    fn before_begin(&mut self, token: Token, context: &mut AnalysisContext) {
+    fn before_begin(&mut self, token: Token, _context: &mut AnalysisContext) {
         if keyword(&token, "procedure") {
             self.declaring_nested_function = true;
             self.nested_br_level.get_or_insert(0);

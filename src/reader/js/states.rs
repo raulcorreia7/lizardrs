@@ -493,10 +493,6 @@ impl TsMachine {
         self.frames.first().and_then(|f| f.last_text())
     }
 
-    pub fn active_last_token_text(&self) -> Option<&str> {
-        self.active().last_text()
-    }
-
     pub fn active_prev_token(&self) -> &str {
         &self.active().prev_token
     }

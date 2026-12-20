@@ -156,14 +156,12 @@ fn string_tokens(source: &str, start: usize, opener: &str, output: &mut Vec<Toke
                 position = end;
                 text_start = end;
             }
-            StringSpecial::Skip => position = special_end,
         }
     }
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum StringSpecial {
-    Skip,
     Close,
     Newline,
     Interpolation,

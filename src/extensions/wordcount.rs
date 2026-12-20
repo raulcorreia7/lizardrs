@@ -1,5 +1,5 @@
 use crate::extension::Extension;
-use crate::model::{FileInformation, MetricValue, SourceToken};
+use crate::model::{FileInformation, MetricValue};
 use std::collections::BTreeMap;
 use std::fmt::Write as _;
 use std::fs;

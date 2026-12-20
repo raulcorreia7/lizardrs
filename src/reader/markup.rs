@@ -194,9 +194,9 @@ fn decode_html_entities(value: &str) -> String {
 // =========================================================================
 
 enum MarkupToken<'a> {
-    Comment { start: usize, end: usize },
-    Interpolation { start: usize, end: usize },
-    Cdata { start: usize, end: usize },
+    Comment { end: usize },
+    Interpolation { end: usize },
+    Cdata { end: usize },
     Tag {
         start: usize,
         end: usize,
@@ -214,7 +214,6 @@ fn next_markup_item<'a>(source: &'a str, mut pos: usize, v_pre_mode: bool) -> Op
         if !v_pre_mode && b == b'{' && pos + 1 < len && bytes[pos + 1] == b'{' {
             if let Some(close) = source[pos + 2..].find("}}") {
                 return Some(MarkupToken::Interpolation {
-                    start: pos,
                     end: pos + 2 + close + 2,
                 });
             }
@@ -225,14 +224,14 @@ fn next_markup_item<'a>(source: &'a str, mut pos: usize, v_pre_mode: bool) -> Op
                 let end = source[pos + 4..]
                     .find("-->")
                     .map_or(len, |rel| pos + 4 + rel + 3);
-                return Some(MarkupToken::Comment { start: pos, end });
+                return Some(MarkupToken::Comment { end });
             }
             // CDATA <![CDATA[ ... ]]> in v-pre mode
             if v_pre_mode && source[pos..].starts_with("<![CDATA[") {
                 let end = source[pos + 9..]
                     .find("]]>")
                     .map_or(len, |rel| pos + 9 + rel + 3);
-                return Some(MarkupToken::Cdata { start: pos, end });
+                return Some(MarkupToken::Cdata { end });
             }
             // Tag <(/?)([A-Za-z][^\s/<>]*)(?:=\s*(?:"[^"]*"|'[^']*'|\{[^}]*\})|[^<>])*>?
             let mut j = pos + 1;

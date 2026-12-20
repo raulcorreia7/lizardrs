@@ -69,7 +69,7 @@ fn shell_quote(s: &str) -> String {
 #[cfg(unix)]
 fn run_git_diff(repo_dir: &Path, base_ref: Option<&str>) -> Result<String, String> {
     // Use POSIX popen directly so BLAZE's JIT never hits std::process::Command's PIDFD_SUPPORTED static.
-    extern "C" {
+    unsafe extern "C" {
         fn popen(command: *const c_char, mode: *const c_char) -> *mut c_void;
         fn fread(ptr: *mut c_void, size: usize, nmemb: usize, stream: *mut c_void) -> usize;
         fn pclose(stream: *mut c_void) -> c_int;

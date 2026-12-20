@@ -21,7 +21,6 @@ struct PendingMethod {
     name_index: usize,
     parameters: Vec<String>,
     has_parentheses: bool,
-    start_line: i64,
     endless_equals: Option<usize>,
 }
 
@@ -281,7 +280,7 @@ fn rspec_description_start(token: &Token) -> bool {
         || (token.text.starts_with('%') && token.text.len() > 2)
 }
 
-fn ruby_method(tokens: &[Token], keyword: usize, start_line: i64) -> Option<PendingMethod> {
+fn ruby_method(tokens: &[Token], keyword: usize, _start_line: i64) -> Option<PendingMethod> {
     let name_index = next_code(tokens, keyword + 1)?;
     if !is_code(&tokens[name_index]) {
         return None;
@@ -330,7 +329,6 @@ fn ruby_method(tokens: &[Token], keyword: usize, start_line: i64) -> Option<Pend
         name_index,
         parameters,
         has_parentheses,
-        start_line,
         endless_equals,
     })
 }

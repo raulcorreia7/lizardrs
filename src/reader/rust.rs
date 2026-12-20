@@ -533,7 +533,6 @@ enum State {
     ExpectFuncImpl { br_count: usize },
     FuncImpl,
     MatchSubject { nesting: usize, blocks: usize },
-    SkipBraces { depth: usize },
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -893,18 +892,6 @@ impl RustMachine {
                         self.stack.last_mut().unwrap().state =
                             State::MatchSubject { nesting, blocks };
                     }
-                }
-                State::SkipBraces { mut depth } => {
-                    if tok == "{" {
-                        depth += 1;
-                    } else if tok == "}" {
-                        depth = depth.saturating_sub(1);
-                    }
-                    self.stack.last_mut().unwrap().state = if depth == 0 {
-                        State::Global
-                    } else {
-                        State::SkipBraces { depth }
-                    };
                 }
             }
 

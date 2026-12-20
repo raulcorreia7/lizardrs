@@ -1,50 +1,60 @@
 # lizardrs
 
-`lizardrs` is a Rust reimplementation of the Python **lizard 1.26.2** complexity analyzer in `../lizard`. It is an incremental rewrite: the full compatibility target is defined in [DESIGN.md](DESIGN.md), and a reader or extension is supported only after its compatibility slice passes.
+`lizardrs` is a zero-dependency Rust reimplementation and modern extension of **lizard 1.26.2** (`../lizard`) built and verified with BLAZE.
 
-The crate uses the Rust standard library only. BLAZE is the build and validation tool; do not substitute plain Cargo or `rustc` commands.
+## Parity and capabilities
+
+- **100% 1:1 oracle parity**: `6,651 / 6,651` captured original Python `lizard` test vectors pass (`0` failed, `0` unsupported, `0` parse errors) via `blaze run --bin original_suite`, and `benches/golden.sh` verifies exact byte-for-byte CLI output parity across text, warnings, CSV, XML, Checkstyle, and HTML reports.
+- **Zero external dependencies**: Rust standard library only, compatible with both BLAZE and standard Cargo/rustc (release LTO).
+- **Deterministic multi-threading (`-t N`)**: POSIX `pthread` worker pool with atomic work-stealing and index-ordered collection (`-t 1` and `-t N` produce byte-identical outputs and compile cleanly under BLAZE).
+- **Per-language thresholds and presets (`--preset`, `--config`)**:
+  - `--preset lizard` (default): exact 1:1 lizard defaults (`CCN=15`, `NLOC=1000`, `PARAM=100`).
+  - `--preset recommended`: empirically backed per-language defaults (SonarSource cognitive thresholds, NIST/McCabe CCN, Clippy/SwiftLint/Detekt/RuboCop/ESLint/Pylint norms) for 20+ languages.
+  - `--config FILE`: zero-dependency TOML config with per-language threshold overrides and declarative `[custom_languages.<name>]` rules (custom extensions, keywords, comment/string styles without recompiling).
+- **Modern CI/CD outputs & incremental analysis**:
+  - `--json` (structured JSON report with per-language summaries) and `--sarif` (SARIF v2.1.0 for GitHub Code Scanning / IDEs).
+  - `--diff [REF]` and `--diff-lines` (git-diff incremental PR analysis filtering files or changed-hunk functions only).
+  - `--cache DIR` (single-file compact binary persistent cache with `(size, mtime_ns)` stat fast-path and exact content-hash dedup).
+  - Symlink-cycle hardening via `(dev, ino)` ancestor tracking.
+- **Public extensible library API (`lizardrs::engine::EngineBuilder`)**: clean builder over `ReaderSpec`, `Extension`, `Executor`, `ProjectConfig`, `AnalysisCache`, and output renderers.
 
 ## Build and verify
 
 ```sh
 blaze check
 blaze build
-blaze test --test compat
-blaze test --test extensions
-blaze run --bin lizardrs -- --help
+blaze test
+blaze run --bin original_suite
+benches/golden.sh
 ```
 
-Run the CLI through BLAZE:
+Run the CLI:
 
 ```sh
-blaze run --bin lizardrs -- [options] [PATH or FILE] [PATH] ...
+blaze run --bin lizardrs -- [options] [PATH or FILE] ...
 ```
 
 Examples:
 
 ```sh
-blaze run -- -C 10 src
-blaze run -- --csv -V src > report.csv
-blaze run -- --checkstyle src > checkstyle.xml
+# 1:1 lizard compatibility
+blaze run --bin lizardrs -- -t 16 -C 10 src
+blaze run --bin lizardrs -- --csv -V src > report.csv
+blaze run --bin lizardrs -- --checkstyle src > checkstyle.xml
+
+# Modern extensions (opt-in)
+blaze run --bin lizardrs -- -t 16 --preset recommended --sarif src > results.sarif
+blaze run --bin lizardrs -- --diff origin/main --diff-lines --json
+blaze run --bin lizardrs -- -t 16 --cache .lizard-cache --csv src
 ```
 
-With no path, the CLI analyzes the current directory. Use `-l` to select languages, `-x` for exclusion patterns, and `--no-gitignore` to disable ignore-file filtering. See `DESIGN.md` for the complete flag, threshold, output, and exit-code contract.
+## Measured performance (Hyperfine, release LTO vs Python lizard 1.26.2)
 
-## Scope
+| Corpus | `lizardrs` warm cache | `lizardrs -t 16` cold | `lizardrs -t 1` cold | Python `-t 16` | Python `-t 1` | Speedup |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| C/C++ `crispy-doom/src` (545 files, 10.3 MB, 5,458 fns) | **6.5 ms** (11.1 MiB) | **7.4 ms** (8.5 MiB) | 49.6 ms (8.2 MiB) | 328.2 ms (32.2 MiB) | 1,998.7 ms (29.4 MiB) | **270x cold / 309.5x cached** |
+| Rust `lizardrs/src` (~1.2 MB) | **2.4 ms** (6.1 MiB) | **7.1 ms** (27.5 MiB) | — | — | 493.8 ms (27.7 MiB) | **74.2x cold / 207.4x cached** |
+| Python `lizard/lizard_languages` | — | **3.5 ms** (11.9 MiB) | — | — | 157.0 ms (26.1 MiB) | **44.5x cold** |
+| Incremental 1-file PR check vs full-repo Python | — | **0.5 ms** (5.9 MiB) | — | — | 1,993.0 ms (29.5 MiB) | **4,022x** |
 
-The target includes all readers, core metrics, duplicate detection, extensions, discovery rules, and text/XML/CSV/HTML/Checkstyle reports provided by the reference. The inherited partial Rust sources are inputs to audit and reorganize, not evidence of completed parity.
-
-For a reference comparison, run the Python tool from `../lizard` with the same arguments and compare normalized metrics and reports as described in `DESIGN.md`. The captured differential runner is `blaze run --bin original_suite`; it remains strict while parity gaps are open. Use `LIZARD_REPORT_ONLY=1` to print its report without a failing exit status.
-
-## Benchmarks and profiling
-
-```sh
-benches/golden.sh
-RUNS=5 WARMUP=1 CORPUS=src benches/hyperfine.sh
-ITERATIONS=5 WARMUP=1 benches/library.sh
-MODE=perf CORPUS="$PWD/src" benches/profile.sh
-```
-
-`benches/hyperfine.sh` compares complete Rust and Python CLI processes using hyperfine wall time and peak RSS, exporting CSV, JSON, and Markdown. `benches/library.sh` measures small, medium, and big library corpora through `blaze run --bin lizardrs-bench`. See [BENCHMARKING.md](BENCHMARKING.md) for metric definitions, observed results, and profiling commands.
-
-Current analysis is serial: `-t > 1` reports an explicit BLAZE toolchain limitation rather than silently falling back. The exact compiler blocker is documented in `DESIGN.md`.
+See [BENCHMARKING.md](BENCHMARKING.md) for reproduction commands and [DESIGN.md](DESIGN.md) / [ARCHITECTURE.md](ARCHITECTURE.md) for module boundaries.

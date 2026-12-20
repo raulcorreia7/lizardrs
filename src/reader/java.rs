@@ -646,7 +646,6 @@ enum JavaState {
     LocalRecordName,
     RecordCompactCtor,
     RecordCtorBody,
-    New,
     NewParams { generic_depth: usize },
     Function,
     TemplateInName { depth: usize },
@@ -1451,10 +1450,6 @@ impl JavaMachine {
                     f.in_record_constructor = false;
                     f.state = JavaState::Global;
                 }
-                None
-            }
-            JavaState::New => {
-                self.stack.last_mut().unwrap().state = JavaState::NewParams { generic_depth: 0 };
                 None
             }
             JavaState::NewParams { mut generic_depth } => {

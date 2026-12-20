@@ -201,14 +201,14 @@ fn write_stderr_line(line: &str) {
     #[cfg(unix)]
     {
         unsafe extern "C" {
-            fn write(fd: i32, buf: *const u8, count: usize) -> isize;
+            fn write(fd: i32, buf: *const std::ffi::c_void, count: usize) -> isize;
         }
         let mut msg = String::with_capacity(line.len() + 1);
         msg.push_str(line);
         msg.push('\n');
         let bytes = msg.as_bytes();
         // SAFETY: `bytes` points to valid memory of length `bytes.len()`.
-        let _ = unsafe { write(2, bytes.as_ptr(), bytes.len()) };
+        let _ = unsafe { write(2, bytes.as_ptr().cast::<std::ffi::c_void>(), bytes.len()) };
     }
     #[cfg(not(unix))]
     {

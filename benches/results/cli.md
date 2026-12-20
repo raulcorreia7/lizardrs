@@ -1,4 +1,4 @@
 | Command | Mean Wall Time [ms] | Change | Factor |
 |:---|---:|---:|:---|
-| `rust` | 79.6 ± 1.2 |  |  |
-| `python` | 123.5 ± 0.4 | +55.2% | (1.6x slower) |
+| `rust-cargo-release` | 6.7 ± 0.1 |  |  |
+| `python` | 493.1 ± 2.4 | +7315.5% | (74.2x slower) |

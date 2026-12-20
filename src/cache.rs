@@ -1,11 +1,33 @@
-use std::collections::BTreeMap;
+use std::collections::HashMap;
 use std::fs;
+use std::hash::{BuildHasherDefault, Hasher};
 use std::path::{Path, PathBuf};
 use std::time::UNIX_EPOCH;
 
 use crate::model::{FileInformation, FunctionInfo, MetricValue};
 
 const MAGIC: &[u8; 8] = b"LZRSCCH3";
+
+#[derive(Default)]
+struct FnvHasher(u64);
+
+impl Hasher for FnvHasher {
+    #[inline]
+    fn finish(&self) -> u64 {
+        self.0
+    }
+    #[inline]
+    fn write(&mut self, bytes: &[u8]) {
+        let mut h = if self.0 == 0 { 0xcbf29ce484222325 } else { self.0 };
+        for &b in bytes {
+            h ^= u64::from(b);
+            h = h.wrapping_mul(0x100000001b3);
+        }
+        self.0 = h;
+    }
+}
+
+type FastMap<K, V> = HashMap<K, V, BuildHasherDefault<FnvHasher>>;
 
 #[derive(Clone, Debug)]
 struct CachedRecord {
@@ -22,7 +44,7 @@ struct CachedRecord {
 pub struct AnalysisCache {
     index_path: PathBuf,
     ext_signature: String,
-    entries: BTreeMap<String, CachedRecord>,
+    entries: FastMap<String, CachedRecord>,
 }
 
 impl AnalysisCache {
@@ -56,6 +78,26 @@ impl AnalysisCache {
         let rec = self.entries.get(path)?;
         if rec.size == size && rec.mtime_ns == mtime_ns {
             Some((&rec.file, rec.content_hash))
+        } else {
+            None
+        }
+    }
+
+    /// Move the cached `FileInformation` out without cloning when no flush is needed.
+    #[inline]
+    pub fn take_by_stat(
+        &mut self,
+        path: &str,
+        size: u64,
+        mtime_ns: u128,
+    ) -> Option<(FileInformation, u64)> {
+        let matches = self
+            .entries
+            .get(path)
+            .is_some_and(|rec| rec.size == size && rec.mtime_ns == mtime_ns);
+        if matches {
+            let rec = self.entries.remove(path)?;
+            Some((rec.file, rec.content_hash))
         } else {
             None
         }
@@ -142,7 +184,7 @@ fn put_str(out: &mut Vec<u8>, s: &str) {
     out.extend_from_slice(s.as_bytes());
 }
 
-fn serialize_bin(ext_signature: &str, entries: &BTreeMap<String, CachedRecord>) -> Vec<u8> {
+fn serialize_bin(ext_signature: &str, entries: &FastMap<String, CachedRecord>) -> Vec<u8> {
     let mut out = Vec::with_capacity(entries.len() * 256 + 64);
     out.extend_from_slice(MAGIC);
     put_str(&mut out, ext_signature);
@@ -263,7 +305,7 @@ impl<'a> Reader<'a> {
     }
 }
 
-fn deserialize_bin(bytes: &[u8], expected_ext_sig: &str) -> Option<BTreeMap<String, CachedRecord>> {
+fn deserialize_bin(bytes: &[u8], expected_ext_sig: &str) -> Option<FastMap<String, CachedRecord>> {
     let mut r = Reader::new(bytes);
     if r.take(8)? != MAGIC {
         return None;
@@ -273,7 +315,7 @@ fn deserialize_bin(bytes: &[u8], expected_ext_sig: &str) -> Option<BTreeMap<Stri
         return None;
     }
     let count = r.u32()? as usize;
-    let mut map = BTreeMap::new();
+    let mut map = FastMap::with_capacity_and_hasher(count, BuildHasherDefault::default());
     for _ in 0..count {
         let path = r.string()?;
         let size = r.u64()?;

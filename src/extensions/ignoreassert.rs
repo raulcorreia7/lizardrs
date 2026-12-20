@@ -26,7 +26,7 @@ impl Extension for IgnoreAssert {
             .unwrap_or(0);
         if active == 1 {
             let mut decrement = false;
-            let mut finished = false;
+            let finished;
             {
                 let depth = context
                     .extension_counters

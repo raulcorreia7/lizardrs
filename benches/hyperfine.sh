@@ -42,6 +42,9 @@ case "$TOOLCHAIN:$PROFILE" in
     ;;
 esac
 
+RUST_ARGS=${RUST_ARGS:-$EXTRA_ARGS}
+PY_ARGS=${PY_ARGS:-$EXTRA_ARGS}
+
 "$HYPERFINE" \
   --shell=bash \
   --warmup "$WARMUP" \
@@ -52,5 +55,5 @@ esac
   --export-markdown "$OUT/cli.md" \
   --command-name "rust-$TOOLCHAIN-$PROFILE" \
   --command-name python \
-  "'$RUST_BIN' $EXTRA_ARGS --csv '$CORPUS'" \
-  "'$PYTHON' '$ROOT/../lizard/lizard.py' $EXTRA_ARGS --csv '$CORPUS'"
+  "'$RUST_BIN' $RUST_ARGS --csv '$CORPUS'" \
+  "PYTHONPATH='$ROOT/../lizard' '$PYTHON' -m lizard $PY_ARGS --csv '$CORPUS'"

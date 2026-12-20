@@ -179,18 +179,37 @@ impl Engine {
 
         if can_use_cache {
             if let Some(cache_lock) = &self.cache {
-                let cache = cache_lock.lock().expect("cache lock");
+                let mut cache = cache_lock.lock().expect("cache lock");
+                let mut stat_hits: Vec<(usize, u64, u128)> = Vec::new();
                 for (idx, candidate) in candidates.iter().enumerate() {
                     if let Some((size, mtime_ns)) = file_stat(Path::new(&candidate.path)) {
-                        if let Some((cached, hash)) =
-                            cache.lookup_by_stat(&candidate.path, size, mtime_ns)
-                        {
-                            results[idx] = Some((cached.clone(), Some(hash), candidate.dedup));
+                        if cache.lookup_by_stat(&candidate.path, size, mtime_ns).is_some() {
+                            stat_hits.push((idx, size, mtime_ns));
                             continue;
                         }
                         misses.push((idx, size, mtime_ns));
                     } else {
                         misses.push((idx, 0, 0));
+                    }
+                }
+                if misses.is_empty() {
+                    // Clean warm hit: zero-clone move straight out of cache (no flush needed).
+                    for (idx, size, mtime_ns) in stat_hits {
+                        let candidate = &candidates[idx];
+                        if let Some((file, hash)) =
+                            cache.take_by_stat(&candidate.path, size, mtime_ns)
+                        {
+                            results[idx] = Some((file, Some(hash), candidate.dedup));
+                        }
+                    }
+                } else {
+                    for (idx, size, mtime_ns) in stat_hits {
+                        let candidate = &candidates[idx];
+                        if let Some((cached, hash)) =
+                            cache.lookup_by_stat(&candidate.path, size, mtime_ns)
+                        {
+                            results[idx] = Some((cached.clone(), Some(hash), candidate.dedup));
+                        }
                     }
                 }
             }

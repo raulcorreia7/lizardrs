@@ -22,8 +22,6 @@ struct PendingFunction {
     close: usize,
     colon: usize,
     type_parameters: Option<(usize, usize)>,
-    start_line: i64,
-    indent: usize,
     inline_suite: bool,
     started: bool,
     enclosing: Option<FunctionInfo>,
@@ -308,8 +306,8 @@ fn set_python_nesting(
 fn invalid_python_declaration(
     tokens: &[Token],
     def_index: usize,
-    indent: usize,
-    start_line: i64,
+    _indent: usize,
+    _start_line: i64,
 ) -> Option<PendingFunction> {
     let name_index = next_python_code(tokens, def_index + 1)?;
     if !is_python_identifier(&tokens[name_index].text) {
@@ -321,8 +319,6 @@ fn invalid_python_declaration(
         close: usize::MAX,
         colon: usize::MAX,
         type_parameters: None,
-        start_line,
-        indent,
         inline_suite: false,
         started: false,
         enclosing: None,
@@ -332,8 +328,8 @@ fn invalid_python_declaration(
 fn python_declaration(
     tokens: &[Token],
     def_index: usize,
-    indent: usize,
-    start_line: i64,
+    _indent: usize,
+    _start_line: i64,
 ) -> Option<PendingFunction> {
     let name_index = next_python_code(tokens, def_index + 1)?;
     if !is_python_identifier(&tokens[name_index].text) {
@@ -360,8 +356,6 @@ fn python_declaration(
         close,
         colon,
         type_parameters,
-        start_line,
-        indent,
         inline_suite,
         started: false,
         enclosing: None,

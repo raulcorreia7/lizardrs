@@ -710,10 +710,6 @@ fn tsx_type_argument_allowed(tokens: &[Token]) -> bool {
     )
 }
 
-pub(crate) fn is_packed_type_argument(token: &Token) -> bool {
-    packed_type_argument_text(&token.text)
-}
-
 fn packed_type_argument_text(text: &str) -> bool {
     let Some(inner) = text
         .strip_prefix('<')
@@ -942,59 +938,6 @@ fn is_ruby_keyword(text: &str) -> bool {
     )
 }
 
-fn split_ruby_interpolations(tokens: Vec<Token>) -> Vec<Token> {
-    let mut result = Vec::with_capacity(tokens.len());
-    for token in tokens {
-        if token.kind == TokenKind::Code && token.text.starts_with('"') {
-            if let Some(split) = split_ruby_string(&token) {
-                result.extend(split);
-                continue;
-            }
-        }
-        result.push(token);
-    }
-    result
-}
-
-fn split_ruby_string(token: &Token) -> Option<Vec<Token>> {
-    let text = token.text.as_str();
-    let marker = ruby_interpolation_marker(text, 0)?;
-    let mut result = Vec::new();
-    let mut segment_start = 0;
-    let mut synthetic_quote = false;
-    let mut position = marker;
-    loop {
-        let mut prefix = if synthetic_quote {
-            format!("\"{}", &text[segment_start..position])
-        } else {
-            text[segment_start..position].to_owned()
-        };
-        prefix.push('"');
-        let mut string_token = Token::new(prefix);
-        string_token.space_before = token.space_before && segment_start == 0;
-        result.push(string_token);
-        result.push(Token::new("${"));
-        let expression_start = position + 2;
-        let expression_end = ruby_interpolation_end(text, expression_start)?;
-        result.extend(tokenize_ruby_impl(&text[expression_start..expression_end], true));
-        result.push(Token::new("}"));
-        segment_start = expression_end + 1;
-        synthetic_quote = true;
-        let Some(next) = ruby_interpolation_marker(text, segment_start) else {
-            let suffix = if synthetic_quote {
-                format!("\"{}", &text[segment_start..])
-            } else {
-                text[segment_start..].to_owned()
-            };
-            let mut suffix_token = Token::new(suffix);
-            suffix_token.space_before = false;
-            result.push(suffix_token);
-            return Some(result);
-        };
-        position = next;
-    }
-}
-
 fn ruby_interpolation_marker(source: &str, start: usize) -> Option<usize> {
     let mut backslashes = 0_usize;
     for (relative, character) in source[start..].char_indices() {
@@ -1007,43 +950,6 @@ fn ruby_interpolation_marker(source: &str, start: usize) -> Option<usize> {
         } else {
             backslashes = 0;
         }
-    }
-    None
-}
-
-fn ruby_interpolation_end(source: &str, start: usize) -> Option<usize> {
-    let mut depth = 1_usize;
-    let mut position = start;
-    let mut quote = None;
-    while position < source.len() {
-        let rest = &source[position..];
-        let character = rest.chars().next().expect("nonempty remainder");
-        if character == '\\' {
-            position += character.len_utf8();
-            if let Some(next) = source[position..].chars().next() {
-                position += next.len_utf8();
-            }
-            continue;
-        }
-        if let Some(delimiter) = quote {
-            if character == delimiter {
-                quote = None;
-            }
-            position += character.len_utf8();
-            continue;
-        }
-        match character {
-            '"' | '\'' => quote = Some(character),
-            '{' => depth += 1,
-            '}' => {
-                depth -= 1;
-                if depth == 0 {
-                    return Some(position);
-                }
-            }
-            _ => {}
-        }
-        position += character.len_utf8();
     }
     None
 }

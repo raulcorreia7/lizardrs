@@ -838,7 +838,7 @@ fn split_php_numeric_tokens(tokens: Vec<Token>) -> Vec<Token> {
         let mut start = 0;
         let mut index = 0;
         let mut first = true;
-        let mut push_part = |part: &str, result: &mut Vec<Token>, first: &mut bool| {
+        let push_part = |part: &str, result: &mut Vec<Token>, first: &mut bool| {
             let mut part_token = Token::new(part);
             if *first {
                 part_token.space_before = token.space_before;
