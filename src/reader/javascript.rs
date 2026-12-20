@@ -44,6 +44,7 @@ struct PendingFunction {
     body_open: usize,
     parameters: ParameterList,
     start_line: i64,
+    optimistic_owner: bool,
 }
 
 struct PendingArrow {
@@ -255,6 +256,9 @@ pub fn analyze(
             // Declaration keywords and names remain in global metrics.
             context.current_line = declaration.start_line;
             context.start_function_unqualified(&declaration.name);
+            if declaration.optimistic_owner {
+                context.current_function.defined_in_function = true;
+            }
             context.current_line = actual_line;
             track_formal_end(
                 &mut formal_ends,
@@ -1164,6 +1168,7 @@ fn javascript_method_declaration(
         .filter(|previous| matches!(tokens[*previous].text.as_str(), "get" | "set"))
         .map(|previous| format!("{} {}", tokens[previous].text, tokens[name_index].text))
         .unwrap_or_else(|| tokens[name_index].text.clone());
+    let optimistic_owner = has_optimistic_object_owner(tokens, body_open);
     Some(PendingFunction {
         name,
         open,
@@ -1171,7 +1176,30 @@ fn javascript_method_declaration(
         body_open,
         parameters: javascript_parameter_tokens(&tokens[open + 1..close]),
         start_line,
+        optimistic_owner,
     })
+}
+
+fn has_optimistic_object_owner(tokens: &[Token], body_open: usize) -> bool {
+    let Some(object_open) = enclosing_brace(tokens, body_open) else {
+        return false;
+    };
+    if !is_object_literal_open(tokens, object_open) {
+        return false;
+    }
+    let Some(mut open) = previous_code(tokens, object_open) else {
+        return false;
+    };
+    while tokens[open].text == "(" {
+        let Some(previous) = previous_code(tokens, open) else {
+            return false;
+        };
+        if tokens[previous].text == "=" {
+            return true;
+        }
+        open = previous;
+    }
+    false
 }
 
 fn is_keyword_method_scope(tokens: &[Token], body_open: usize) -> bool {
@@ -1287,6 +1315,7 @@ fn javascript_declaration(
         body_open,
         parameters: javascript_parameter_tokens(&tokens[open + 1..close]),
         start_line,
+        optimistic_owner: false,
     })
 }
 
