@@ -22,12 +22,21 @@ struct PendingMethod {
     start_line: i64,
 }
 
+#[derive(Clone, Copy)]
+enum RSpecState {
+    Idle,
+    AwaitDescription,
+    Example(usize),
+}
+
 pub fn analyze(
     _filename: &str,
     tokens: Vec<Token>,
     context: &mut AnalysisContext,
 ) -> Result<(), String> {
     let mut pending: Option<PendingMethod> = None;
+    let mut rspec_state = RSpecState::Idle;
+    let mut last_code: Option<String> = None;
 
     for index in 0..tokens.len() {
         let token = tokens[index].clone();
@@ -37,7 +46,8 @@ pub fn analyze(
 
         let starts_line = context.newline
             || previous_code(&tokens, index).is_some_and(|previous| tokens[previous].text == ";");
-        let processed = context.process_token(token);
+        let token_starts_line = context.newline;
+        let processed = context.process_token(token.clone());
         let actual_line = context.current_line;
         if pending.as_ref().is_some_and(|method| method.name_index == index) {
             let method = pending.take().expect("pending Ruby method");
@@ -52,24 +62,90 @@ pub fn analyze(
             }
         }
 
-        if let Some(processed) = processed {
-            if processed.member_name {
-                continue;
-            }
-            match processed.text.as_str() {
-                "if" | "unless" | "while" | "until" | "for" | "case" | "begin" => {
-                    if starts_line {
-                        context.add_bare_nesting();
+        let mut skip_structure = false;
+        match rspec_state {
+            RSpecState::AwaitDescription => {
+                if token.is_code() {
+                    if rspec_description_start(&token)
+                        && !(token_starts_line && !token.text.contains('\n'))
+                    {
+                        if matches!(token.text.as_str(), "do" | "{") {
+                            let name = last_code.clone().unwrap_or_else(|| "it".to_owned());
+                            context.start_function_unqualified(&name);
+                            rspec_state = RSpecState::Idle;
+                            skip_structure = true;
+                        } else {
+                            rspec_state = RSpecState::Example(0);
+                        }
+                    } else {
+                        rspec_state = RSpecState::Idle;
                     }
                 }
-                "do" => context.add_bare_nesting(),
-                "end" | "}" => context.pop_nesting(),
-                "{" | "${" => context.add_bare_nesting(),
-                _ => {}
             }
+            RSpecState::Example(braces) => {
+                if matches!(token.text.as_str(), "do" | "{") {
+                    let name = last_code.clone().unwrap_or_else(|| "it".to_owned());
+                    context.start_function_unqualified(&name);
+                    rspec_state = RSpecState::Idle;
+                    skip_structure = true;
+                } else if token.text == "${" {
+                    rspec_state = RSpecState::Example(braces + 1);
+                    skip_structure = true;
+                } else if token.text == "}" {
+                    if braces > 0 {
+                        rspec_state = RSpecState::Example(braces - 1);
+                        skip_structure = true;
+                    } else {
+                        rspec_state = RSpecState::Idle;
+                    }
+                } else {
+                    skip_structure = true;
+                }
+            }
+            RSpecState::Idle => {
+                let block_start = last_code
+                    .as_deref()
+                    .is_some_and(|last| matches!(last, "{" | "do"));
+                if token.text == "it"
+                    && !token.member_name
+                    && (starts_line || last_code.is_none() || block_start)
+                {
+                    rspec_state = RSpecState::AwaitDescription;
+                }
+            }
+        }
+
+        if let Some(processed) = processed {
+            if !processed.member_name && !skip_structure {
+                match processed.text.as_str() {
+                    "if" | "unless" | "while" | "until" | "for" | "case" | "begin" => {
+                        if starts_line {
+                            context.add_bare_nesting();
+                        }
+                    }
+                    "do" => context.add_bare_nesting(),
+                    "end" | "}" => context.pop_nesting(),
+                    "{" | "${" => context.add_bare_nesting(),
+                    _ => {}
+                }
+            }
+        }
+        if token.is_code() && !token.text.trim().is_empty() {
+            last_code = Some(token.text.clone());
         }
     }
     Ok(())
+}
+
+fn rspec_description_start(token: &Token) -> bool {
+    if !token.is_code() {
+        return false;
+    }
+    matches!(token.text.as_str(), "do" | "{" | "(")
+        || token.text.starts_with('"')
+        || token.text.starts_with('\'')
+        || token.text.starts_with(':')
+        || (token.text.starts_with('%') && token.text.len() > 2)
 }
 
 fn ruby_method(tokens: &[Token], keyword: usize, start_line: i64) -> Option<PendingMethod> {
