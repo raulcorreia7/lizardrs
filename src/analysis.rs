@@ -5,6 +5,28 @@ use std::borrow::Cow;
 use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Arc;
 
+fn fold_wrapped_type_argument(token: &str) -> (String, i64) {
+    let lines: Vec<&str> = token
+        .split('\n')
+        .map(str::trim)
+        .filter(|line| !line.is_empty())
+        .collect();
+    if lines.is_empty() {
+        return (token.to_owned(), 0);
+    }
+    let mut out = String::with_capacity(token.len());
+    out.push_str(lines[0]);
+    for pair in lines.windows(2) {
+        let prev = pair[0];
+        let next = pair[1];
+        if !(prev.ends_with('<') || next.starts_with('>')) {
+            out.push(' ');
+        }
+        out.push_str(next);
+    }
+    (out, (lines.len() - 1) as i64)
+}
+
 fn ends_a_number(token: &str) -> bool {
     token
         .chars()
@@ -134,6 +156,11 @@ impl AnalysisContext {
             if self.process_preprocessor(token) {
                 return None;
             }
+            if token.text.contains('\n')
+                && crate::token::is_grouped_type_argument_token(&token.text)
+            {
+                return self.core_token(token.clone()).map(Cow::Owned);
+            }
             return self
                 .core_token_ref(token)
                 .then_some(Cow::Borrowed(token));
@@ -188,7 +215,19 @@ impl AnalysisContext {
         }
     }
 
-    fn core_token(&mut self, token: Token) -> Option<Token> {
+    fn core_token(&mut self, mut token: Token) -> Option<Token> {
+        if token.text.contains('\n')
+            && crate::token::is_grouped_type_argument_token(&token.text)
+        {
+            let newlines = token.newline_count();
+            let (folded, continuation_lines) = fold_wrapped_type_argument(&token.text);
+            token.text = folded;
+            self.current_line += newlines;
+            let count = continuation_lines + i64::from(self.newline);
+            self.add_nloc(count);
+            self.newline = false;
+            return self.finish_code_token(&token).then_some(token);
+        }
         self.core_token_ref(&token).then_some(token)
     }
 
@@ -216,9 +255,18 @@ impl AnalysisContext {
         }
         let newlines = token.newline_count();
         self.current_line += newlines;
-        let count = newlines + i64::from(self.newline);
+        let count = if newlines > 0 && crate::token::is_grouped_type_argument_token(&token.text) {
+            let (_, continuation_lines) = fold_wrapped_type_argument(&token.text);
+            continuation_lines + i64::from(self.newline)
+        } else {
+            newlines + i64::from(self.newline)
+        };
         self.add_nloc(count);
         self.newline = false;
+        self.finish_code_token(token)
+    }
+
+    fn finish_code_token(&mut self, token: &Token) -> bool {
         if self.current_function.name == "(component)" {
             if let Some(lines) = &mut self.component_lines {
                 lines.insert(self.current_line);
@@ -554,6 +602,11 @@ impl AnalysisContext {
             self.forgive = false;
         }
         self.forgive_waiting = None;
+    }
+
+    pub fn add_to_function_name(&mut self, suffix: &str) {
+        self.current_function.name.push_str(suffix);
+        self.current_function.long_name.push_str(suffix);
     }
 
     pub fn add_to_long_name(&mut self, suffix: &str) {

@@ -168,6 +168,7 @@ pub struct TokenizeOptions {
     pub javascript_numbers: bool,
     pub c_family: bool,
     pub cpp_raw_strings: bool,
+    pub wildcard_type_arguments: bool,
     pub ruby_regex: bool,
     pub plsql: bool,
 }
@@ -188,6 +189,7 @@ impl Default for TokenizeOptions {
             javascript_numbers: false,
             c_family: false,
             cpp_raw_strings: false,
+            wildcard_type_arguments: false,
             ruby_regex: false,
             plsql: false,
         }
@@ -203,6 +205,7 @@ pub fn tokenize_c_like(source: &str) -> Vec<Token> {
         source,
         TokenizeOptions {
             cpp_raw_strings: true,
+            wildcard_type_arguments: true,
             ..TokenizeOptions::default()
         },
     )
@@ -214,9 +217,167 @@ pub fn tokenize_c_family(source: &str) -> Vec<Token> {
         TokenizeOptions {
             c_family: true,
             cpp_raw_strings: true,
+            wildcard_type_arguments: true,
             ..TokenizeOptions::default()
         },
     )
+}
+
+pub fn match_wildcard_type_arguments(rest: &str) -> Option<usize> {
+    if !rest.starts_with('<') {
+        return None;
+    }
+    let (end, has_own_q) = parse_type_arguments(rest, 0, 3)?;
+    has_own_q.then_some(end)
+}
+
+pub fn is_grouped_type_argument_token(text: &str) -> bool {
+    text.starts_with('<')
+        && text.ends_with('>')
+        && match_wildcard_type_arguments(text) == Some(text.len())
+}
+
+fn skip_type_ws(s: &str, mut pos: usize) -> usize {
+    while let Some(ch) = s[pos..].chars().next() {
+        if ch.is_whitespace() {
+            pos += ch.len_utf8();
+        } else {
+            break;
+        }
+    }
+    pos
+}
+
+fn is_type_word_char(ch: char) -> bool {
+    ch.is_alphanumeric() || ch == '_' || ch == '.'
+}
+
+fn skip_type_annotations(s: &str, mut pos: usize) -> usize {
+    loop {
+        if !s[pos..].starts_with('@') {
+            break;
+        }
+        let mut end = pos + 1;
+        while let Some(ch) = s[end..].chars().next() {
+            if is_type_word_char(ch) {
+                end += ch.len_utf8();
+            } else {
+                break;
+            }
+        }
+        if end == pos + 1 {
+            break;
+        }
+        pos = skip_type_ws(s, end);
+    }
+    pos
+}
+
+fn parse_type(s: &str, mut pos: usize, nesting: usize) -> Option<(usize, bool)> {
+    pos = skip_type_annotations(s, pos);
+    // Optional variance modifier `(in|out)\s+`
+    for kw in ["in", "out"] {
+        if let Some(after_kw) = s[pos..].strip_prefix(kw) {
+            if let Some(first_ws) = after_kw.chars().next() {
+                if first_ws.is_whitespace() {
+                    let next_pos = skip_type_ws(s, pos + kw.len());
+                    if s[next_pos..].chars().next().is_some_and(is_type_word_char) {
+                        pos = next_pos;
+                        break;
+                    }
+                }
+            }
+        }
+    }
+    let word_start = pos;
+    while let Some(ch) = s[pos..].chars().next() {
+        if is_type_word_char(ch) {
+            pos += ch.len_utf8();
+        } else {
+            break;
+        }
+    }
+    if pos == word_start {
+        return None;
+    }
+    if nesting > 0 {
+        let after_ws = skip_type_ws(s, pos);
+        if s[after_ws..].starts_with('<') {
+            if let Some((arg_end, _)) = parse_type_arguments(s, after_ws, nesting) {
+                pos = arg_end;
+            }
+        }
+    }
+    loop {
+        let after_ws = skip_type_ws(s, pos);
+        if s[after_ws..].starts_with('[') {
+            let inside = skip_type_ws(s, after_ws + 1);
+            if s[inside..].starts_with(']') {
+                pos = inside + 1;
+                continue;
+            }
+        }
+        break;
+    }
+    let nullable = if s[pos..].starts_with('?') {
+        pos += 1;
+        true
+    } else {
+        false
+    };
+    Some((pos, nullable))
+}
+
+fn parse_type_arguments(s: &str, mut pos: usize, nesting: usize) -> Option<(usize, bool)> {
+    if !s[pos..].starts_with('<') {
+        return None;
+    }
+    pos += 1;
+    let mut has_own_q = false;
+    loop {
+        pos = skip_type_ws(s, pos);
+        let ann_end = skip_type_annotations(s, pos);
+        if s[ann_end..].starts_with('?') {
+            pos = ann_end + 1;
+            has_own_q = true;
+        } else {
+            let (end, nullable) = parse_type(s, pos, nesting.saturating_sub(1))?;
+            pos = end;
+            if nullable {
+                has_own_q = true;
+            }
+        }
+        // Optional `\s+(extends|super)\s+type`
+        let before_bound = pos;
+        let ws_end = skip_type_ws(s, pos);
+        if ws_end > before_bound {
+            for kw in ["extends", "super"] {
+                if let Some(after_kw) = s[ws_end..].strip_prefix(kw) {
+                    if let Some(first_ws) = after_kw.chars().next() {
+                        if first_ws.is_whitespace() {
+                            let bound_start = skip_type_ws(s, ws_end + kw.len());
+                            let (bound_end, bound_nullable) =
+                                parse_type(s, bound_start, nesting.saturating_sub(1))?;
+                            pos = bound_end;
+                            if bound_nullable {
+                                has_own_q = true;
+                            }
+                            break;
+                        }
+                    }
+                }
+            }
+        }
+        pos = skip_type_ws(s, pos);
+        if s[pos..].starts_with(',') {
+            pos += 1;
+            continue;
+        }
+        if s[pos..].starts_with('>') {
+            return Some((pos + 1, has_own_q));
+        }
+        return None;
+    }
 }
 
 pub fn tokenize_perl(source: &str) -> Vec<Token> {
@@ -657,6 +818,7 @@ pub fn tokenize_script(source: &str) -> Vec<Token> {
             javascript_numbers: false,
             c_family: false,
             cpp_raw_strings: false,
+            wildcard_type_arguments: false,
             ruby_regex: false,
             plsql: false,
         },
@@ -1733,6 +1895,14 @@ fn tokenize_with_options_impl(
             tokens.push(Token::new(&rest[..end]));
             position += end;
             continue;
+        }
+
+        if options.wildcard_type_arguments && character == '<' {
+            if let Some(end) = match_wildcard_type_arguments(rest) {
+                tokens.push(Token::new(&rest[..end]));
+                position += end;
+                continue;
+            }
         }
 
         if options.c_family {
