@@ -104,6 +104,7 @@ struct ExpressionArrow {
 struct ImpliedState {
     groups: usize,
     object_braces: Vec<bool>,
+    last_closed_object: bool,
     previous: Option<usize>,
     before_previous: Option<usize>,
     line_break: bool,
@@ -150,6 +151,9 @@ impl ImpliedState {
             return false;
         }
         let close = token.text == "}";
+        if close && previous_token.text == "}" && !self.last_closed_object {
+            return false;
+        }
         if !close && (!self.line_break || !starts_statement(token)) {
             return false;
         }
@@ -211,7 +215,7 @@ impl ImpliedState {
                     }
                 }
                 "}" => {
-                    self.object_braces.pop();
+                    self.last_closed_object = self.object_braces.pop().unwrap_or(false);
                 }
                 ";" if self.groups == 0 => {
                     self.head_pending = false;
