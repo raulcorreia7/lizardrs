@@ -41,6 +41,7 @@ pub struct AnalysisContext {
     pub newline: bool,
     pub global_pseudo_function: FunctionInfo,
     pub current_function: FunctionInfo,
+    pub(crate) pending_function: bool,
     pub stacked_functions: Vec<FunctionInfo>,
     pub nesting_stack: Vec<Nesting>,
     pub conditions: BTreeSet<String>,
@@ -69,6 +70,7 @@ impl AnalysisContext {
             newline: true,
             global_pseudo_function: global.clone(),
             current_function: global,
+            pending_function: false,
             stacked_functions: Vec::new(),
             nesting_stack: Vec::new(),
             conditions: conditions.iter().map(|condition| (*condition).to_owned()).collect(),
@@ -356,7 +358,40 @@ impl AnalysisContext {
     }
 
     pub fn add_bare_nesting(&mut self) {
-        self.nesting_stack.push(Nesting::Bare);
+        if self.pending_function {
+            let name = self.current_function.name.clone();
+            self.nesting_stack.push(Nesting::Function(name));
+            self.pending_function = false;
+        } else {
+            self.nesting_stack.push(Nesting::Bare);
+        }
+    }
+
+    pub fn try_new_function(&mut self, name: &str) {
+        if self.current_function.name == "*global*" {
+            self.global_pseudo_function = self.current_function.clone();
+        }
+        let qualified_name = self.with_namespace(name);
+        let top_nesting_level = self.nesting_stack.len() as i64;
+        self.current_function = FunctionInfo::new(
+            qualified_name,
+            self.fileinfo.filename.clone(),
+            self.current_line,
+        );
+        self.current_function.top_nesting_level = top_nesting_level;
+    }
+
+    pub fn confirm_new_function(&mut self) {
+        self.current_function.cyclomatic_complexity = 1;
+        self.pending_function = true;
+    }
+
+    pub fn push_new_function(&mut self, name: &str) {
+        let enclosing = self.current_function.clone();
+        self.stacked_functions.push(enclosing.clone());
+        self.try_new_function(name);
+        self.confirm_new_function();
+        self.current_function.defined_in_function = enclosing.name != "*global*";
     }
 
     pub fn add_namespace(&mut self, name: &str) {
@@ -455,6 +490,7 @@ impl AnalysisContext {
     }
 
     pub fn pop_nesting(&mut self) {
+        self.pending_function = false;
         let Some(nesting) = self.nesting_stack.pop() else {
             return;
         };
@@ -522,6 +558,14 @@ impl AnalysisContext {
     }
 
     pub fn finish(mut self) -> FileInformation {
+        if self.current_function.name == "*global*" {
+            let global = self.current_function.clone();
+            for function in &mut self.fileinfo.function_list {
+                if function.name == "*global*" {
+                    *function = global.clone();
+                }
+            }
+        }
         let function_is_open = self
             .nesting_stack
             .iter()

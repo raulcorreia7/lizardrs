@@ -1,4 +1,3 @@
-use super::common::{is_code, matching_delimiter, next_code};
 use crate::analysis::AnalysisContext;
 use crate::reader::ReaderSpec;
 use crate::token::{tokenize_with_options, Token, TokenizeOptions};
@@ -13,12 +12,306 @@ pub static SPEC: ReaderSpec = ReaderSpec {
     analyze,
 };
 
-struct PendingFunction {
-    name: String,
-    name_index: usize,
-    open: Option<usize>,
-    close: Option<usize>,
-    start_line: i64,
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum PlsqlState {
+    Global,
+    ProcedureName,
+    ProcedureAfterName,
+    ProcedureNameAfterDot,
+    FunctionName,
+    FunctionAfterName,
+    FunctionNameAfterDot,
+    ReturnType,
+    Parameters,
+    AfterParameters,
+    TriggerName,
+    TriggerAfterName,
+    TriggerNameAfterDot,
+    BeforeBegin,
+    Body,
+}
+
+struct PlsqlReader {
+    state: PlsqlState,
+    declaring_nested_function: bool,
+    nested_br_level: Option<i64>,
+    br_count: i64,
+    loop_has_control: bool,
+    param_paren_depth: usize,
+    param_tokens: Vec<String>,
+    seen_trigger_name_token: bool,
+}
+
+impl PlsqlReader {
+    fn new() -> Self {
+        Self {
+            state: PlsqlState::Global,
+            declaring_nested_function: false,
+            nested_br_level: None,
+            br_count: 0,
+            loop_has_control: false,
+            param_paren_depth: 0,
+            param_tokens: Vec::new(),
+            seen_trigger_name_token: false,
+        }
+    }
+
+    fn process(&mut self, token: Token, context: &mut AnalysisContext) {
+        match self.state {
+            PlsqlState::Global => self.global(token),
+            PlsqlState::ProcedureName => self.procedure_name(token, context),
+            PlsqlState::ProcedureAfterName => self.procedure_after_name(token, context),
+            PlsqlState::ProcedureNameAfterDot => {
+                self.procedure_name_after_dot(token, context)
+            }
+            PlsqlState::FunctionName => self.function_name(token, context),
+            PlsqlState::FunctionAfterName => self.function_after_name(token, context),
+            PlsqlState::FunctionNameAfterDot => self.function_name_after_dot(token, context),
+            PlsqlState::ReturnType => self.return_type(token, context),
+            PlsqlState::Parameters => self.parameters(token, context),
+            PlsqlState::AfterParameters => self.after_parameters(token, context),
+            PlsqlState::TriggerName => self.trigger_name(token, context),
+            PlsqlState::TriggerAfterName => self.trigger_after_name(token, context),
+            PlsqlState::TriggerNameAfterDot => self.trigger_name_after_dot(token, context),
+            PlsqlState::BeforeBegin => self.before_begin(token, context),
+            PlsqlState::Body => self.body(token, context),
+        }
+    }
+
+    fn global(&mut self, token: Token) {
+        if keyword(&token, "procedure") {
+            self.state = PlsqlState::ProcedureName;
+        } else if keyword(&token, "function") {
+            self.state = PlsqlState::FunctionName;
+        } else if keyword(&token, "trigger") {
+            self.state = PlsqlState::TriggerName;
+        }
+    }
+
+    fn procedure_name(&mut self, token: Token, context: &mut AnalysisContext) {
+        if plsql_space(&token) {
+            return;
+        }
+        if token.text == "(" {
+            self.start_parameters(context);
+        } else if keyword(&token, "is") || keyword(&token, "as") {
+            context.confirm_new_function();
+            self.state = PlsqlState::BeforeBegin;
+        } else {
+            self.start_named_function(&token.text, context);
+            self.state = PlsqlState::ProcedureAfterName;
+        }
+    }
+
+    fn procedure_after_name(&mut self, token: Token, context: &mut AnalysisContext) {
+        if token.text == "." {
+            self.state = PlsqlState::ProcedureNameAfterDot;
+        } else if token.text == "(" {
+            self.start_parameters(context);
+        } else if keyword(&token, "is") || keyword(&token, "as") {
+            context.confirm_new_function();
+            self.state = PlsqlState::BeforeBegin;
+        }
+    }
+
+    fn procedure_name_after_dot(&mut self, token: Token, context: &mut AnalysisContext) {
+        if plsql_space(&token) {
+            return;
+        }
+        context.current_function.name = token.text;
+        self.state = PlsqlState::ProcedureAfterName;
+    }
+
+    fn function_name(&mut self, token: Token, context: &mut AnalysisContext) {
+        if plsql_space(&token) {
+            return;
+        }
+        if token.text == "(" {
+            self.start_parameters(context);
+        } else if keyword(&token, "return") {
+            self.state = PlsqlState::ReturnType;
+        } else if keyword(&token, "is") || keyword(&token, "as") {
+            context.confirm_new_function();
+            self.state = PlsqlState::BeforeBegin;
+        } else {
+            self.start_named_function(&token.text, context);
+            self.state = PlsqlState::FunctionAfterName;
+        }
+    }
+
+    fn function_after_name(&mut self, token: Token, context: &mut AnalysisContext) {
+        if token.text == "." {
+            self.state = PlsqlState::FunctionNameAfterDot;
+        } else if token.text == "(" {
+            self.start_parameters(context);
+        } else if keyword(&token, "return") {
+            self.state = PlsqlState::ReturnType;
+        } else if keyword(&token, "is") || keyword(&token, "as") {
+            context.confirm_new_function();
+            self.state = PlsqlState::BeforeBegin;
+        }
+    }
+
+    fn function_name_after_dot(&mut self, token: Token, context: &mut AnalysisContext) {
+        if plsql_space(&token) {
+            return;
+        }
+        context.current_function.name = token.text;
+        self.state = PlsqlState::FunctionAfterName;
+    }
+
+    fn return_type(&mut self, token: Token, context: &mut AnalysisContext) {
+        if keyword(&token, "is") || keyword(&token, "as") {
+            context.confirm_new_function();
+            self.state = PlsqlState::BeforeBegin;
+        }
+    }
+
+    fn start_parameters(&mut self, context: &mut AnalysisContext) {
+        self.param_paren_depth = 0;
+        self.param_tokens.clear();
+        context.add_to_long_name("(");
+        self.state = PlsqlState::Parameters;
+    }
+
+    fn parameters(&mut self, token: Token, context: &mut AnalysisContext) {
+        if plsql_space(&token) {
+            return;
+        }
+        match token.text.as_str() {
+            "(" => {
+                self.param_paren_depth += 1;
+                self.param_tokens.push(token.text);
+            }
+            ")" => {
+                if self.param_paren_depth > 0 {
+                    self.param_paren_depth -= 1;
+                    self.param_tokens.push(token.text);
+                } else {
+                    push_parameter(&mut self.param_tokens, context);
+                    context.add_to_long_name(")");
+                    self.state = PlsqlState::AfterParameters;
+                }
+            }
+            "," if self.param_paren_depth == 0 => {
+                push_parameter(&mut self.param_tokens, context);
+            }
+            _ => self.param_tokens.push(token.text),
+        }
+    }
+
+    fn after_parameters(&mut self, token: Token, context: &mut AnalysisContext) {
+        if keyword(&token, "return") {
+            self.state = PlsqlState::ReturnType;
+        } else if keyword(&token, "is") || keyword(&token, "as") {
+            context.confirm_new_function();
+            self.state = PlsqlState::BeforeBegin;
+        }
+    }
+
+    fn trigger_name(&mut self, token: Token, context: &mut AnalysisContext) {
+        if plsql_space(&token) {
+            return;
+        }
+        context.try_new_function(&token.text);
+        self.seen_trigger_name_token = false;
+        self.state = PlsqlState::TriggerAfterName;
+    }
+
+    fn trigger_after_name(&mut self, token: Token, context: &mut AnalysisContext) {
+        if token.text == "." && !self.seen_trigger_name_token {
+            self.state = PlsqlState::TriggerNameAfterDot;
+            return;
+        }
+        if !plsql_space(&token) {
+            self.seen_trigger_name_token = true;
+        }
+        if keyword(&token, "declare") {
+            context.confirm_new_function();
+            self.state = PlsqlState::BeforeBegin;
+        } else if keyword(&token, "begin") {
+            context.confirm_new_function();
+            self.br_count = 1;
+            self.state = PlsqlState::Body;
+        }
+    }
+
+    fn trigger_name_after_dot(&mut self, token: Token, context: &mut AnalysisContext) {
+        if plsql_space(&token) {
+            return;
+        }
+        context.current_function.name = token.text;
+        self.seen_trigger_name_token = false;
+        self.state = PlsqlState::TriggerAfterName;
+    }
+
+    fn before_begin(&mut self, token: Token, context: &mut AnalysisContext) {
+        if keyword(&token, "procedure") {
+            self.declaring_nested_function = true;
+            self.nested_br_level.get_or_insert(0);
+            self.state = PlsqlState::ProcedureName;
+        } else if keyword(&token, "function") {
+            self.declaring_nested_function = true;
+            self.nested_br_level.get_or_insert(0);
+            self.state = PlsqlState::FunctionName;
+        } else if keyword(&token, "begin") {
+            self.br_count = self.nested_br_level.take().map_or(1, |level| level + 1);
+            self.state = PlsqlState::Body;
+        }
+    }
+
+    fn body(&mut self, token: Token, context: &mut AnalysisContext) {
+        if token
+            .text
+            .get(..4)
+            .is_some_and(|prefix| prefix.eq_ignore_ascii_case("end_"))
+        {
+            self.loop_has_control = false;
+            return;
+        }
+        if keyword(&token, "procedure") {
+            self.state = PlsqlState::ProcedureName;
+            return;
+        }
+        if keyword(&token, "function") {
+            self.state = PlsqlState::FunctionName;
+            return;
+        }
+        if keyword(&token, "for") || keyword(&token, "while") {
+            self.loop_has_control = true;
+        } else if keyword(&token, "loop") {
+            if !self.loop_has_control {
+                context.add_condition(1);
+            }
+            self.loop_has_control = false;
+        }
+        if keyword(&token, "begin") {
+            self.br_count += 1;
+            context.add_bare_nesting();
+        } else if keyword(&token, "end") {
+            self.br_count -= 1;
+            if self.br_count == 0 {
+                let has_parent = !context.stacked_functions.is_empty();
+                context.end_of_function();
+                self.state = if has_parent {
+                    PlsqlState::BeforeBegin
+                } else {
+                    PlsqlState::Global
+                };
+            } else {
+                context.pop_nesting();
+            }
+        }
+    }
+
+    fn start_named_function(&mut self, name: &str, context: &mut AnalysisContext) {
+        if self.declaring_nested_function {
+            context.push_new_function(name);
+            self.declaring_nested_function = false;
+        } else {
+            context.try_new_function(name);
+        }
+    }
 }
 
 pub fn analyze(
@@ -26,126 +319,31 @@ pub fn analyze(
     tokens: Vec<Token>,
     context: &mut AnalysisContext,
 ) -> Result<(), String> {
-    let mut pending: Option<PendingFunction> = None;
-    let mut active_parameters: Option<(usize, usize)> = None;
-    let mut begin_depth = 0usize;
-    let mut loop_has_control = false;
-
-    for index in 0..tokens.len() {
-        let token = tokens[index].clone();
-        if token.text.eq_ignore_ascii_case("procedure")
-            || token.text.eq_ignore_ascii_case("function")
-        {
-            pending = plsql_function(&tokens, index, context.current_line);
+    let mut reader = PlsqlReader::new();
+    for token in tokens {
+        if let Some(token) = context.process_token(token) {
+            reader.process(token, context);
         }
-
-        let processed = context.process_token(token);
-        let in_body = begin_depth > 0;
-        if in_body {
-            if let Some(processed_token) = processed.as_ref() {
-                if processed_token.text.eq_ignore_ascii_case("for")
-                    || processed_token.text.eq_ignore_ascii_case("while")
-                {
-                    loop_has_control = true;
-                } else if processed_token.text.eq_ignore_ascii_case("loop") {
-                    if !loop_has_control {
-                        context.add_condition(1);
-                    }
-                    loop_has_control = false;
-                } else if processed_token
-                    .text
-                    .get(..4)
-                    .is_some_and(|prefix| prefix.eq_ignore_ascii_case("end_"))
-                {
-                    loop_has_control = false;
-                }
-            }
-        }
-        let actual_line = context.current_line;
-        if pending.as_ref().is_some_and(|function| function.name_index == index) {
-            let function = pending.take().expect("pending PL/SQL function");
-            context.current_line = function.start_line;
-            context.start_function(&function.name);
-            context.current_line = actual_line;
-            active_parameters = function.open.zip(function.close);
-        }
-
-        if let Some((open, close)) = active_parameters {
-            if index == open {
-                context.add_to_long_name("(");
-                add_parameters(&tokens[open + 1..close], context);
-            } else if index == close {
-                context.add_to_long_name(")");
-                active_parameters = None;
-            }
-        }
-
-        if let Some(processed) = processed {
-            if processed.text.eq_ignore_ascii_case("begin") {
-                if begin_depth > 0 {
-                    context.add_bare_nesting();
-                }
-                begin_depth += 1;
-            } else if processed.text.eq_ignore_ascii_case("end") {
-                if begin_depth > 1 {
-                    begin_depth -= 1;
-                    context.pop_nesting();
-                } else {
-                    begin_depth = 0;
-                    context.pop_nesting();
-                }
+    }
+    context.pending_function = false;
+    if reader.state != PlsqlState::Global {
+        while context.current_function.name != "*global*" {
+            if let Some(enclosing) = context.stacked_functions.pop() {
+                context.current_function = enclosing;
+            } else {
+                context.current_function = context.global_pseudo_function.clone();
             }
         }
     }
     Ok(())
 }
 
-fn plsql_function(
-    tokens: &[Token],
-    keyword: usize,
-    start_line: i64,
-) -> Option<PendingFunction> {
-    let name_index = next_code(tokens, keyword + 1)?;
-    if !is_code(&tokens[name_index]) {
-        return None;
-    }
-    let name = tokens[name_index].text.clone();
-    let after_name = next_code(tokens, name_index + 1);
-    let (open, close) = if after_name.is_some_and(|index| tokens[index].text == "(") {
-        let open = after_name.expect("PL/SQL parameter open");
-        let close = matching_delimiter(tokens, open, "(", ")")?;
-        (Some(open), Some(close))
-    } else {
-        (None, None)
-    };
-    Some(PendingFunction {
-        name,
-        name_index,
-        open,
-        close,
-        start_line,
-    })
+fn keyword(token: &Token, expected: &str) -> bool {
+    token.text.eq_ignore_ascii_case(expected)
 }
 
-fn add_parameters(tokens: &[Token], context: &mut AnalysisContext) {
-    let mut current = Vec::new();
-    let mut depth = 0usize;
-    for token in tokens
-        .iter()
-        .filter(|token| is_code(token) && !token.text.trim().is_empty())
-    {
-        match token.text.as_str() {
-            "(" | "[" | "{" => depth += 1,
-            ")" | "]" | "}" => depth = depth.saturating_sub(1),
-            "," if depth == 0 => {
-                push_parameter(&mut current, context);
-                continue;
-            }
-            _ => {}
-        }
-        current.push(token.text.clone());
-    }
-    push_parameter(&mut current, context);
+fn plsql_space(token: &Token) -> bool {
+    token.is_whitespace() || token.is_newline() || token.text.trim().is_empty()
 }
 
 fn push_parameter(current: &mut Vec<String>, context: &mut AnalysisContext) {
