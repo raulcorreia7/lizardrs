@@ -506,7 +506,20 @@ pub fn analyze(
             && expression_arrow.as_ref().is_some_and(|state| {
                 state.branch && state.arrow_seen && state.depth == 0 && token.text == ";"
             });
-        if finish_before_close || finish_branch_colon || finish_branch_semicolon {
+        let finish_multiline_type_argument = expression_arrow.as_ref().is_some_and(|state| {
+            !state.anonymous
+                && state.arrow_seen
+                && state.depth == 0
+                && state.angles > 0
+                && token.text == ">"
+                && multiline_type_argument_close(&tokens, index)
+                && type_argument_close_before_call(&tokens, index)
+        });
+        if finish_before_close
+            || finish_branch_colon
+            || finish_branch_semicolon
+            || finish_multiline_type_argument
+        {
             finish_expression_arrow(
                 context,
                 &mut expression_arrow,
@@ -1089,6 +1102,28 @@ fn followed_by_type_argument_close(tokens: &[Token], index: usize) -> bool {
     }
     matching_type_argument_open(tokens, close)
         .is_some_and(|open| is_type_argument_open(tokens, open))
+}
+
+fn type_argument_close_before_call(tokens: &[Token], close: usize) -> bool {
+    let Some(next) = next_code(tokens, close + 1) else {
+        return false;
+    };
+    tokens[next].text == "("
+        && !tokens[close + 1..next]
+            .iter()
+            .any(|token| token.newline_count() > 0)
+}
+
+fn multiline_type_argument_close(tokens: &[Token], close: usize) -> bool {
+    if tokens[close].text != ">" {
+        return false;
+    }
+    let Some(open) = matching_type_argument_open(tokens, close) else {
+        return false;
+    };
+    tokens[open..=close]
+        .iter()
+        .any(|token| token.newline_count() > 0)
 }
 
 fn is_type_argument_end(tokens: &[Token], close: usize) -> bool {
