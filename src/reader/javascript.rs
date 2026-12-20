@@ -3688,7 +3688,15 @@ fn append_parameter(tokens: &[Token], output: &mut Vec<String>, full: &mut Vec<S
 
 fn extend_parameter_tokens(tokens: &[Token], output: &mut Vec<String>, full: &mut Vec<String>) {
     for token in tokens.iter().filter(|token| is_code(token)) {
-        let text = token.text.clone();
+        if token.text == "\\" {
+            continue;
+        }
+        let text = token
+            .text
+            .strip_suffix('?')
+            .filter(|name| is_identifier(name))
+            .unwrap_or(&token.text)
+            .to_owned();
         output.push(text.clone());
         full.push(text);
     }
