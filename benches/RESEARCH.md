@@ -15,3 +15,14 @@ Reviewed on 2026-12-19 for this crate's actual needs: end-to-end CLI comparison,
 | Rayon | [parallel iterator documentation](https://docs.rs/rayon/latest/rayon/) | Not added. It would not repair BLAZE's standard-thread compiler failure and would violate the zero-dependency target. |
 
 The selected split is deliberate: hyperfine measures complete CLI processes; the std-only `lizardrs-bench` driver measures library analysis without process startup. Hardware counters belong to `perf stat` or a future supported profiling harness, not to the wall-time CSV.
+
+## Real-world corpus selection
+
+The corpus manifest in `benches/corpora.toml` selects 108 established upstream
+projects across 36 language categories, with at least three distinct projects
+per category. Revisions are pinned in `benches/corpora.lock` (shallow fetch by
+exact commit SHA), and `benches/corpora.py check` enforces coverage and pin
+integrity in CI. No project is copied from a local user checkout; every entry is
+an upstream GitHub open-source repository fetched on demand into the gitignored
+`benches/corpora/` directory. See [docs/CORPORA.md](../docs/CORPORA.md) for the
+catalogue and fetch/benchmark commands.

@@ -1,59 +1,120 @@
-# Benchmarking and profiling
+# Benchmarking and correctness measurement
 
-Build and test validation uses BLAZE; release CLI benchmarks compare the LTO-optimized `lizardrs` binary against Python `lizard 1.26.2` (`../lizard`) using `hyperfine 2.0.0`. `hyperfine`, `perf`, and Valgrind are external tools, not Rust dependencies.
+All performance comparisons are made against the original Python
+[`lizard 1.26.2`](../lizard) implementation. The benchmark scripts use
+`hyperfine 2.0.0` for wall time, CPU/user/system time, and peak RSS; they do
+not add any dependency to the `lizardrs` crate. `perf` and Valgrind are
+optional external profilers.
+
+## Scripts
+
+| Script | Purpose |
+| --- | --- |
+| `benches/bench.sh` | Compare `lizardrs` vs Python lizard on one corpus, optionally sweeping threads. Writes `cli.md`, `cli.csv`, `cli.json`. |
+| `benches/realworld.py` | Compare both tools across the pinned multi-language corpora; supports thread lists, timeout protection, parity gating, and generates organized `summary.md`, `summary.csv`, `summary.json`. |
+| `benches/corpora.py` | Fetch/check the pinned corpus manifest (`fetch`) or validate coverage/pins/checkouts (`check`). |
+| `benches/golden.sh` | Byte-for-byte output comparison against Python lizard for text, CSV, XML, Checkstyle, warnings, warning-msvs, HTML (timestamp-normalized), and extensions. |
+| `benches/profile.sh` | Optional Linux `perf` or Valgrind Callgrind profile of the debug binary. |
+
+`benches/common.sh` holds the shared path/tool discovery used by the shell
+scripts. `benches/bench.sh` and `benches/realworld.py` always invoke the
+original Python lizard alongside `lizardrs`.
 
 ## Reproduce
 
 ```sh
-# Exact CLI output parity across text, warnings, CSV, XML, Checkstyle, HTML
-benches/golden.sh
+# Correctness gates
+just check                  # fmt, clippy, tests, FFI, layers, corpus pins, 6,661 vectors
+just golden                 # golden CLI output parity against Python lizard
 
-# Release LTO CLI benchmark (Rust vs Python)
-TOOLCHAIN=cargo PROFILE=release RUNS=10 WARMUP=3 CORPUS=../crispy-doom/src RUST_ARGS="-t 16" benches/hyperfine.sh
+# Pin/fetch the 108 real-world projects (36 language categories, >=3 each)
+just check-corpora
+just fetch-corpora
+just verify-corpora
 
-# BLAZE debug CLI benchmark
-RUNS=5 WARMUP=1 CORPUS=src benches/hyperfine.sh
+# Single-corpus comparison vs original Python lizard
+CORPUS=benches/corpora/c/redis/src THREADS="1 2 4 8 16" RUNS=5 WARMUP=2 \
+  ./benches/bench.sh
 
-# Library-only microbenchmark (excludes process startup and discovery)
-ITERATIONS=5 WARMUP=1 benches/library.sh
+# Full real-world sweep (or select --langs/--repos/--threads)
+python3 benches/realworld.py --threads 1,2,4,8,16 --runs 5 --warmup 1
+python3 benches/realworld.py --langs "c rust python" --repos "redis ripgrep django" \
+  --threads 1,16 --runs 3 --out /tmp/lizardrs-bench
 
-# Linux perf / callgrind profiles
+# Optional canonical CSV parity gate for selected corpora
+python3 benches/realworld.py --langs go --repos cobra --parity --no-build
+
+# Library-only microbenchmark (no process startup) and profiling
+just bench-library --iterations 5 --warmup 1
 MODE=perf CORPUS="$PWD/src" benches/profile.sh
-MODE=stat CORPUS="$PWD/src" benches/profile.sh
+MODE=callgrind CORPUS="$PWD/src" benches/profile.sh
 ```
 
-The scripts use the sibling checkouts `../lizard` and `../crispy-doom` without adding submodules. Building and execution are separate phases so compiler/launcher overhead is excluded from measured wall time.
+## Verified results
 
-## Verified Hyperfine measurements (2026-12-20, 10 runs, 3 warmup, `--csv`)
+Snapshot (2026-12-20, release LTO build):
 
-### C/C++ large corpus: `../crispy-doom/src` (545 files, 10.3 MB, 5,458 functions)
+- **Full suite:** 108 projects / 36 language categories, threads 1 and 16,
+  213 valid of 216 cases; **21.97x** geometric-mean wall speedup, 22.28x median,
+  7.90x CPU-time geometric mean, and 0.59x mean peak-RSS ratio (`lizardrs` vs
+  Python). Three `python lizard -t 16` F# samples hit the 60 s timeout.
+- **Representative thread sweep:** 10 projects / 10 languages across threads
+  1/2/4/8/16, 3 runs + 1 warmup, 50/50 valid cases, **20.16x** geometric-mean
+  wall speedup; per-language scaling is in `benches/results/realworld-threads/summary.md`.
+- **Single corpus (`c/nginx/src`, 10 runs + 2 warmup):**
+  `-t 1` 28.44 ms / 7.42 MiB vs Python 1,554.30 ms / 28.02 MiB (54.65x);
+  `-t 16` 5.13 ms / 7.72 MiB vs Python 286.56 ms / 30.55 MiB (55.86x).
 
-| Configuration | Mean wall time | Min … Max | Peak RSS | Speedup vs Python `-t 1` |
-| --- | ---: | ---: | ---: | ---: |
-| `lizardrs -t 16 --cache` (warm binary pack) | **6.5 ms ± 0.4 ms** | 6.0 … 7.4 ms | 11.1 MiB | **309.5x** |
-| `lizardrs -t 16` (cold, zero-alloc C/C++ streaming) | **7.4 ms ± 0.4 ms** | 7.0 … 8.3 ms | **8.5 MiB** | **270.1x** (44.4x vs Python `-t 16`) |
-| `lizardrs -t 1` (cold single-thread) | 49.6 ms ± 0.5 ms | 48.5 … 50.2 ms | **8.2 MiB** | **40.3x** |
-| Python `lizard -t 16` | 328.2 ms ± 2.8 ms | 323.2 … 330.8 ms | 32.2 MiB | 6.1x |
-| Python `lizard -t 1` | 1,998.7 ms ± 8.4 ms | 1,986.1 … 2,016.6 ms | 29.4 MiB | 1.0x |
+Generated reports are kept under `benches/results/`:
 
-Byte-for-byte output equivalence between `lizardrs -t 1`, `lizardrs -t 16`, `lizardrs --cache`, and Python `lizard` was verified with `cmp` / sorted row diff across all 5,458 functions.
+- `benches/results/realworld/summary.md` — all 108 pinned projects (threads
+  1 and 16, cold process startup), compared against Python lizard with wall,
+  CPU, RSS, and speedup summaries plus every case row.
+- `benches/results/realworld-threads/summary.md` — representative projects
+  across threads `1,2,4,8,16`.
+- `benches/results/cli.md` — single-corpus hyperfine comparison with warmup.
+- `benches/results/realworld/summary.json` and `summary.csv` — machine-readable
+  per-case measurements; raw hyperfine JSON is retained locally under
+  `raw/` and excluded from git.
 
-### Rust, Python, duplicate detection, and incremental PR workloads
+The exact current numbers are in those reports; keeping them as generated
+artifacts avoids stale hand-copied claims. Key expectations verified by the
+runs:
 
-| Workload | `lizardrs` | Python `lizard` | Speedup |
-| --- | ---: | ---: | ---: |
-| Rust `lizardrs/src` (~1.2 MB) — cold `-t 16` | **7.1 ms** (27.5 MiB) | 493.8 ms (27.7 MiB) | **69.5x** |
-| Rust `lizardrs/src` (~1.2 MB) — warm `--cache` | **2.4 ms** (6.1 MiB) | 493.8 ms (27.7 MiB) | **207.4x** |
-| Python `../lizard/lizard_languages` — cold `-t 16` | **3.5 ms** (11.9 MiB) | 157.0 ms (26.1 MiB) | **44.5x** |
-| Duplicate detection `-Eduplicate` (`crispy-doom/src`, 545 files) | **1.241 s** | 12.541 s | **10.1x** |
-| Single-file incremental PR check (`net_packet.c`) vs full-repo Python | **0.5 ms** (5.9 MiB) | 1,993.0 ms (29.5 MiB) | **4,022x** |
+- The C/C++ direct streaming path and Rust/Ruby `TokenBuf` direct paths avoid
+  per-token heap allocation and beat the Python reference by tens to hundreds
+  of times on cold CLI invocations, with dramatically lower RSS.
+- All 36 corpus language categories have at least three real upstream
+  projects; `benches/corpora.py check --fetched` verifies every pinned HEAD and
+  configured source directory.
+- Python lizard can be pathologically slow on some language/thread
+  combinations (for example F# with 16 processes); `realworld.py` wraps every
+  command with a timeout (default 60 s) and records failed samples separately
+  rather than hanging forever.
 
-## Optimization architecture
+## Optimization summary
 
-- **Parallel execution (`src/executor.rs`)**: zero-dependency POSIX `pthread` work-stealing pool with deterministic index-ordered results (avoids BLAZE's unsupported `std::thread::lifecycle::MIN` static).
-- **Direct zero-allocation C/C++ path (`src/reader/clike.rs`, `src/reader/clike_rvalue.rs`)**: single-pass byte-table lexer streaming `&str` slices straight into `CppMachine` + `BorrowedReferenceClassifier` without materializing a `Vec<Token>`, sustaining ~1.4 GB/s cold on 16 cores.
-- **Static condition dispatch (`src/analysis.rs`)**: 256-bit first-byte bitmask `ConditionSet` + stack-allocated lookup instead of per-token `BTreeSet<String>` probes.
-- **Single-pass parallel I/O & dedup (`src/discovery.rs`, `src/analyzer.rs`)**: `d_type`-aware directory traversal, symlink-cycle detection via `(dev, ino)`, single read + FNV-1a hash per file inside worker threads, and `BuildHasherDefault<FnvHasher>` (BLAZE-safe).
-- **128-bit rolling duplicate hashing (`src/extensions/duplicate.rs`)**: replaces `O(n * 31)` string concatenation with 128-bit rolling hashes + fast hash indexing.
-- **Compact binary cache (`src/cache.rs`)**: single-file `LZRSCCH3` binary index with `(size, mtime_ns)` stat fast-path and zero-clone moves (`take_by_stat`) on clean hits.
-- **Release LTO (`Cargo.toml`)**: `opt-level = 3`, `lto = "fat"`, `codegen-units = 1`.
+- **Parallel execution (`src/runtime/executor.rs`)**: zero-dependency POSIX
+  `pthread` pool with deterministic index-ordered result slots; avoids BLAZE's
+  unsupported `std::thread::lifecycle::MIN` static.
+- **C/C++ direct path (`src/domain/lang/clike/reader.rs`, `clike_rvalue.rs`)**:
+  single-pass byte-table lexer streaming `&str` slices into `CppMachine` and
+  `BorrowedReferenceClassifier` without materializing `Vec<Token>`.
+- **Rust direct path (`src/domain/lang/systems/rust.rs`)**: one shared
+  zero-allocation byte scanner drives both tokenization and direct analysis.
+- **Ruby direct path (`src/lex/ruby_buf.rs`, `script/ruby_machine.rs`)**:
+  16-byte `Copy` `LexToken` arena with zero per-token `String` allocation and
+  faithful heredoc/regex/interpolation/endless-method state handling.
+- **JavaScript/TypeScript (`src/domain/lang/js/`)** moves owned tokens instead
+  of cloning and takes a direct context path when hooks/recording are absent.
+- **Scanner/SourceBuffer (`src/lex/scan.rs`)**: portable 64-bit SWAR byte/line
+  scans, 128-bit folded word hashing, zero-copy UTF-8 borrow path with
+  reusable CRLF normalization buffer.
+- **Condition dispatch (`src/domain/context.rs`)**: 256-bit first-byte masks
+  reject non-condition tokens before comparisons.
+- **Reusable worker scratch (`src/runtime/pipeline.rs`)**: per-worker
+  `SourceBuffer` and `TokenBuf`; no per-token shared mutable state.
+- **Duplicate detection & cache (`src/domain/ext/duplicate.rs`,
+  `src/runtime/cache.rs`)**: rolling hashes plus fast hash indexes; compact
+  binary cache with stat fast path and zero-clone moves.
+- **Release build (`Cargo.toml`)**: LTO fat, `codegen-units = 1`, opt-level 3.

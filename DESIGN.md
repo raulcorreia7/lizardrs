@@ -2,195 +2,181 @@
 
 ## Goal and compatibility boundary
 
-The reference is `../lizard` (Python lizard 1.26.2). The target is full CLI and analysis parity: the same readers, metrics, extensions, discovery controls, reports, thresholds, diagnostics, and exit statuses. The current Rust tree is an incremental, committed prototype; it is not a compatibility claim. Each implementation slice must be checked against the reference before it is called supported.
+`lizardrs` is a zero-dependency Rust reimplementation and extension of
+[lizard 1.26.2](../lizard). It preserves the reference command-line surface,
+language registry, token metrics, function identity, extensions, report
+formats, warnings, and exit statuses while adding deterministic multi-threaded
+execution, incremental caching, JSON/SARIF output, git-diff filtering,
+per-language presets, and a small public library/FFI facade.
 
-There are two compatibility dimensions:
+The compatibility gates are:
 
-- **Semantic parity:** file/function metrics, names and locations, duplicate blocks and rates, extension values, warnings, and exit codes.
-- **Presentation parity:** report structure and escaping. Text, CSV, XML, and Checkstyle are golden-tested byte-for-byte for fixed inputs. HTML is compared after normalizing its injected timestamp; its embedded template and browser assets remain reference-compatible.
+- **Captured vector parity:** `cargo run --release --bin original_suite` currently
+  reports `vectors=6661 passed=6661 failed=0 unsupported=0 parse_errors=0`
+  against the captured upstream Python lizard vectors (including the reference
+  extension fixtures).
+- **Golden output parity:** `benches/golden.sh` compares byte-for-byte text,
+  warnings, MSVS warnings, CSV, XML, Checkstyle, and timestamp-normalized HTML
+  output against the reference Python implementation.
+- **Architectural parity boundary:** `tests/layer_boundaries.rs` enforces the
+  downward-only L0→L4 import graph described in [ARCHITECTURE.md](ARCHITECTURE.md).
 
-Rust deliberately makes analysis and structured-report ordering deterministic. The reference's parallel result order is unspecified, so golden comparisons canonicalize file order only for that case; single-threaded fixtures pin the Rust order.
+`benches/golden.sh` and the captured vectors cover the compatibility contract.
+The multi-language corpora in `benches/corpora.toml` are an additional
+real-world benchmark and regression suite; `python3 benches/realworld.py --parity`
+provides an explicit per-corpus CSV parity gate for auditing parser behavior on
+third-party projects.
 
-## Readers and language registry
-
-The registry is ordered and contains one `ReaderSpec` per reference reader. Filename matching is case-insensitive, as in the reference. Language selection uses the declared aliases, including case-sensitive names such as `GDScript` and `R`. An unknown filename falls back to the C-like reader; an explicitly selected language filters readers by alias.
-
-| Reader | Language aliases | Filename extensions |
-| --- | --- | --- |
-| C/C++ | `cpp`, `c` | `c cpp cc cxx h hh hpp` |
-| Java | `java` | `java` |
-| C# | `csharp` | `cs` |
-| JavaScript | `javascript`, `js` | `js cjs mjs` |
-| Python | `python` | `py` |
-| Objective-C | `objectivec`, `objective-c`, `objc` | `m mm` |
-| TTCN-3 | `ttcn`, `ttcn3` | `ttcn ttcnpp` |
-| Ruby | `ruby` | `rb` |
-| PHP | `php` | `php` |
-| Swift | `swift` | `swift` |
-| Scala | `scala` | `scala` |
-| Groovy | `groovy` | `groovy gvy gy gsh gradle` |
-| GDScript | `GDScript` | `gd` |
-| Go | `go` | `go` |
-| Lua | `lua` | `lua` |
-| Rust | `rust` | `rs` |
-| TypeScript | `typescript`, `ts` | `ts` |
-| Fortran | `fortran` | `f70 f90 f95 f03 f08 f for ftn fpp` |
-| Kotlin | `kotlin` | `kt kts` |
-| Solidity | `solidity` | `sol` |
-| Erlang | `erlang` | `erl hrl es escript` |
-| Zig | `zig` | `zig` |
-| TSX/JSX | `tsx`, `jsx` | `tsx jsx` |
-| Vue | `vue`, `vuejs` | `vue` |
-| Svelte | `svelte` | `svelte` |
-| Perl | `perl` | `pl pm` |
-| Structured Text | `st` | `st` |
-| R | `r`, `R` | `r R` |
-| PL/SQL | `plsql`, `pl/sql` | `sql pks pkb pls plb pck` |
-| COBOL | `cobol` | `cbl cob cobol` |
-| Dart | `dart` | `dart` |
-| OCaml | `ocaml` | `ml` |
-| F# | `fsharp` | `fs fsx` |
-| Gherkin | `gherkin` | `feature` |
-| Twig | `twig` | `twig` |
-
-Readers own language-specific lexical rules and structural state machines. Shared C-like, script, delimiter, and lookahead helpers are reusable, but a reader never inherits another reader's function-recognition rules accidentally. Vue, Svelte, TSX, and JSX compose the JavaScript/TypeScript machinery with their own markup scanners.
-
-`ReaderSpec::tokenize_with_filename` is the optional filename-aware lexical hook, and `conditions_case_insensitive` declares the reader's condition-matching policy. These policies belong to each reader; the analyzer does not dispatch on language aliases.
-
-## Tokens, metrics, and analysis
-
-`Token` preserves source text and carries a kind plus metadata needed by readers and extensions (`member_name`, optional/ignored condition, indentation, spacing, and source line). Tokenization is lazy where practical. File input removes a UTF-8 BOM, uses universal newlines, and ignores invalid UTF-8 bytes like the reference's `auto_read`; malformed input must terminate without a panic or hang.
-
-The analysis pipeline is an ordered processor chain with the reader as its final consumer:
-
-1. Reader-specific tokenization and preprocessing.
-2. Extension preprocessing hooks in explicit `ordering_index` order.
-3. Comment removal, `#lizard` directives, and generated-code cutoff.
-4. Line/NLOC accounting, code-token counting, and CCN condition counting.
-5. Reader structural analysis and the remaining extension hooks.
-6. Per-file defaults, then ordered cross-file extension aggregation.
-
-Core metrics are:
-
-- **NLOC:** nonblank, non-comment lines; file and current-function totals are updated together.
-- **Tokens:** code tokens after comment/whitespace preprocessing; newlines update line state but are not code tokens.
-- **CCN:** starts at 1 for each function; each applicable control-flow keyword, logical operator, case label, or ternary operator adds one, excluding member names and reader-marked optional tokens. Each reader declares its condition categories.
-- **Function identity:** qualified name, long signature, start/end lines, length (`end - start + 1`), parameters, nesting level, and nested-function flag.
-- **Parameters:** explicit reader-provided names take precedence; otherwise formal slots are counted, including empty binding patterns such as `{}`, `[]`, and `()`.
-- **Aggregation:** per-file CCN/NLOC/token totals and averages, plus whole-run function and warning totals. The global pseudo-function is emitted only when the `outside` extension requests it.
-
-`FileInfoBuilder` owns nesting, namespaces, pending declarations, forgiveness state, and function finalization. It has no filesystem, CLI, or output responsibilities.
-
-## Module and replacement contracts
+## Layer and module layout
 
 ```text
 src/
-  main.rs                 process exit only
-  lib.rs                  public library facade
-  cli/                    typed arguments, defaults, validation, exit policy
-  model.rs                FunctionInfo, FileInformation, AllResult, MetricValue
-  token.rs                Token and lexical primitives
-  analysis/               pipeline, FileInfoBuilder, core counters
-  discovery.rs            path walking, filters, decoding, content dedupe
-  reader/                 registry plus one module per language/family
-  extension/              trait, registry, built-in extensions, duplicates
-  output/                 schema and text/XML/CSV/HTML/Checkstyle renderers
+  core/                 L0  model, config, token metadata, errors
+  lex/                  L1  token types, family lexers, SWAR scanners, TokenBuf
+    buf.rs                 16-byte Copy LexToken + reusable TokenBuf
+    scan.rs                SWAR byte search/count, word hash, SourceBuffer
+    token.rs               generic tokenizer and token options
+    clike.rs, script.rs, js.rs, tsx.rs, template.rs, ruby.rs, ruby_buf.rs
+  domain/               L2
+    context.rs              AnalysisContext, ConditionSet, TokenHook
+    ext/                    21 stateless extensions + ExtensionArtifact
+    lang/                   35 ReaderSpec readers + custom TOML rules
+      clike/                C/C++ (direct path), Java, C#, Go, Swift, Kotlin, Dart, Zig…
+      js/                   JavaScript/TypeScript/JSX/TSX/Vue/Svelte state machines
+      script/               Python, PHP, Ruby (TokenBuf direct path), Lua, Perl, Twig, Gherkin…
+      systems/              Rust (direct path), Scala, Groovy
+      legacy/               Fortran, COBOL, Erlang, OCaml, F#, PL/SQL, TTCN-3, ST…
+  runtime/              L3  discovery, pipeline, pthread executor, engine, cache, git diff
+  surface/              L4  CLI, benchmark driver, output renderers, optional C ABI
 ```
 
-The public contracts are small and replaceable:
+Every module only imports from the layers below it. `L2a context` defines the
+narrow `TokenHook` and `Extension` contracts, avoiding a compile cycle between
+extensions and language readers. The public crate facade in `src/lib.rs`
+exposes the useful configuration, model, runtime, and extension traits without
+leaking lexer internals.
 
-- `Reader`: immutable language metadata plus `tokenize` and `analyze` operations over a `TokenStream` and `AnalysisContext`.
-- `Analyzer`: `analyze_source(filename, source, reader, extensions) -> Result<FileInformation, AnalysisError>`; no CLI or output state.
-- `Extension`: `Send + Sync`; token preprocessing/processing, per-file finalization, optional cross-file aggregation, output columns, and optional final report side effects. Extension instances must not share per-file mutable state across workers.
-- `Output`: `render(&AllResult, &ReportOptions, &OutputScheme) -> Result<Report, OutputError>`; rendering is pure and returns bytes/text plus warning information separately from I/O.
-- `Discovery`: returns an ordered file list and typed source-read errors; filtering and ignore matching are separate from analysis.
+## Analysis data flow
 
-The crate has no third-party dependencies. Argument parsing, lexing, glob/gitignore matching, hashing, XML/CSV escaping, and the embedded HTML template are implemented with `std`; this avoids a dependency-driven compatibility fork.
+1. **Discovery (`runtime/discovery.rs`)**
+   - Recursively finds supported files, checking language filters and exclusion
+     patterns before allocation-heavy work.
+   - Applies the first discovered `.gitignore` using the same `*`/`?` matching
+     and negation semantics as the reference.
+   - Tracks symlink cycles by `(dev, ino)` only after a symlink is encountered,
+     avoiding `stat` calls on ordinary directory trees.
+   - Deduplicates content-identical files with `word_hash64`, preserving the
+     first path in deterministic path order.
+2. **Reading and decoding (`lex/scan.rs`)**
+   - `SourceBuffer` is a reusable per-worker buffer. Valid UTF-8 without BOM or
+     CR is borrowed directly as `&str`; BOM, CRLF/bare CR, and invalid UTF-8
+     follow the reference normalization/decoding rules without per-file
+     allocations on the common path.
+   - Oversized buffers are trimmed after unusually large files to bound resident
+     memory across worker threads.
+3. **Tokenization and structural analysis**
+   - `ReaderSpec` owns extensions, language aliases, condition keywords, and
+     tokenizer/analyzer entrypoints.
+   - When no extensions need a materialized token stream, a reader may provide
+     a direct streaming path (`analyze_direct`). C/C++, Rust, and Ruby use
+     dedicated direct paths; other readers also have token-level fast handlers
+     for the common non-extension path.
+   - When extensions are loaded, the reference-compatible token stream path is
+     used, including `preprocess_tokens` hooks and recorded `SourceToken`
+     streams when an extension calls `needs_tokens()`.
+   - The C/C++ direct path streams byte slices straight from the source into
+     the C++ state machine and borrowed-reference classifier. Ruby has a
+     zero-per-token-`String` `TokenBuf` lexer and state machine. Rust uses a
+     single-pass byte scanner shared by its tokenizer and direct analyzer.
+4. **Context accounting (`domain/context.rs`)**
+   - `AnalysisContext` owns line tracking, NLOC, token counts, condition
+     counting, function/nesting stacks, forgiveness directives, and optional
+     recorded tokens.
+   - `ConditionSet` precomputes 256-bit first-byte masks for O(1) rejection of
+     non-condition tokens before comparing static/extension conditions.
+   - Token processing is ordered: reader preconditioning, extension hooks with
+     `ordering_index() < 5`, core accounting, extension hooks >= 5, and final
+     extension hooks (`end_file`, `process_file`).
+5. **Cross-file finalization (`runtime/pipeline.rs`)**
+   - Per-file results are collected in deterministic input index order.
+   - Extensions that need cross-file data run once during an ordered finalize
+     pass. Extensions return typed `ExtensionArtifact` values for duplicate
+     detection, boolean counts, word counts, and comment dumps instead of
+     writing files or printing from workers.
+6. **Rendering (`surface/output/`)**
+   - Renderers are pure functions over `FileInfo`/`ScanReport` and
+     `ReportOptions`: text, CSV, XML, Checkstyle, HTML, JSON, and SARIF.
+   - HTML receives a clock value so tests can fix timestamps; produced markup is
+     deterministic apart from that timestamp.
 
-## CLI, thresholds, outputs, and errors
+## Parallelism and reusable worker state
 
-The parser accepts the reference options and their attached or separate values:
+`runtime/executor.rs` implements a deterministic indexed executor. On Unix it
+uses POSIX `pthread_create`/`pthread_join` with explicit stack sizing; this
+avoids BLAZE 2026-10-27's unsupported `std::thread::lifecycle::MIN` static while
+retaining real parallel workers. Results are written into per-index cells and
+returned in input order, never completion order.
 
-```text
--h --help --version
--l --languages  -V --verbose  -C --CCN  -f --input_file  -o --output_file
--L --length  -a --arguments  -w --warnings_only  --warning-msvs
---warnings-to-stderr  --compact  -i --ignore_warnings  -x --exclude
---no-gitignore  -t --working_threads  -X --xml  --csv  -H --html
--m --modified  --checkstyle  -E --extension  -s --sort  -T --Threshold  -W --whitelist
-```
+`execute_indexed_with_scratch` creates one `WorkerScratch` per worker:
+`SourceBuffer` for file bytes and `TokenBuf` for compact tokens/pooled text.
+Workers reuse these buffers across files; there is no shared mutable analyzer
+state. Threads default to the configured value and are capped at work-item
+count. Single-item workloads stay on the calling thread.
 
-Extension options are registered only when their extension is loaded: `-N/--ND` (default 7), `--NS` (default 3), and `--CogC` (default 15). Core defaults are CCN 15, length 1000, parameters 100, and NLOC 1,000,000. `-T field=value` and `-s field` accept core and extension metric columns; unknown fields are usage errors. `-m` and `--modified` select modified CCN behavior.
+The cache path (`runtime/cache.rs`) uses a compact deterministic binary index
+with a `(size, mtime_ns)` stat fast path and content hashes for collision
+safety. Cache hits return ordered `FileInfo` slots; misses are computed in
+parallel and inserted once.
 
-| Output | Selection | Contract |
-| --- | --- | --- |
-| Text | default | Function table, per-file summary, warnings, totals; `verbose` uses long names |
-| Clang/MSVS warnings | `-w`, `--warning-msvs` | Warning-only diagnostics in the reference formats |
-| XML | `-X`, `--xml`, `.xml` | cppncss function/file measures and averages |
-| CSV | `--csv`, `.csv` | Function rows, optional verbose header, quoted fields, extension columns |
-| HTML | `-H`, `--html`, `.html` | Embedded interactive report with threshold highlighting |
-| Checkstyle | `--checkstyle`, `.checkstyle.xml` | Checkstyle 4.3 XML, one informational error per function |
+## Lexical fast paths and memory model
 
-`-o` infers a format from its suffix when no explicit format was selected; a conflicting explicit format emits the reference warning, while `.checkstyle.xml` always selects Checkstyle. `--warnings-to-stderr` moves text warnings without changing structured output. Text, warning-only, and HTML printers return a warning count; XML, CSV, Checkstyle, and silent-extension output return zero. `-i N` exits 1 only when that returned count is greater than `N`; negative `N` ignores all warnings. Usage, unknown extension/field, and output-open failures exit 2. Source read/decode errors produce a diagnostic and an empty file result; parser failures are contained per file with the filename, never a process panic.
+- `lex/buf.rs` defines `LexToken` as an exact 16-byte `#[repr(C)]` value token
+  referencing either source spans or a synthetic `TokenBuf::pool`, plus nested
+  interpolation ranges. Ruby's direct lexer uses this arena; `TokenBuf` is
+  reusable across files.
+- `lex/scan.rs` uses portable 64-bit SWAR (chunks of 8/16 bytes, no `std::arch`
+  caches) for newline/byte scans, comment terminator scans, and content hashes.
+- C/C++ comment and identifier scans avoid `String` allocation per token.
+- JavaScript/TypeScript ownership conversions move owned tokens into the
+  state machine instead of cloning every token; the extension-free common path
+  calls direct context accounting without constructing temporary `Token`
+  values.
+- Ruby's `ruby_buf.rs`/`ruby_machine.rs` port preserves reference heredoc,
+  regex, interpolation, endless-method, and RSpec semantics while eliminating
+  per-token `String` allocations on the extension-free path.
+- Rust's `rust.rs` has one scanning implementation shared by the tokenizing
+  and direct paths so lexical rules cannot drift between modes.
 
-Discovery preserves explicit input order and sorts directory results by normalized relative path. Exclusion patterns use the reference `*`/`?` semantics. The first `.gitignore` found in the input paths is applied relative to its base directory when enabled, including negation and directory patterns; `--no-gitignore` disables it. Content-identical discovered files are deduplicated by a stable hash, with the first path retained. Explicit file arguments retain reference behavior and are not silently discarded by directory filters.
+These choices keep the hot path cache-friendly and keep the peak RSS near the
+size of the worker buffers plus output structs. The implementation deliberately
+remains zero-dependency: no allocator replacement, regex engine, parser
+generator, or CLI crate is required.
 
-## Extensions and duplicate detection
+## Extensibility contracts
 
-The `-E` registry target includes every reference `lizard_<name>` module; names are case-insensitive and unknown names fail explicitly. Implemented entries are `modified`, `boolcount`, `cognitive`, `complextags`, `cpre`, `dependencycount`, `dumpcomments`, `duplicated_param_list`, `duplicate`, `exitcount`, `gotocount`, `halstead`, `ignoreassert`, `io`, `mccabe`, `nd`, `nonstrict`, `outside`, `ns`, `statementcount`, and `wordcount`; their compatibility remains incremental rather than a parity claim.
+- **Built-in/custom languages:** implement `Language` and attach it through
+  `EngineBuilder::with_language`, or declare a declarative
+  `CustomLanguageRule` in TOML (`extensions`, `language_names`, comments,
+  strings, and conditions). The runtime does not match on language names for
+  extension behavior.
+- **Extensions:** implement `Extension` (`Send + Sync`) with optional
+  `columns`, `preprocess_tokens`, `process_token`, `start_file`, `end_file`,
+  `needs_tokens`, `process_file`, and `cross_file`. Stateless registration plus
+  explicit per-call context makes parallel runs deterministic and prevents
+  forgotten global state.
+- **Output:** `Renderer`/`render_report` consume typed results; adding a format
+  does not alter discovery or analysis.
+- **Execution/cache:** `Executor` and `CacheStore` are traits with standard
+  implementations for serial execution, threaded execution, and binary pack
+  caching.
 
-Text output preserves the reference's streaming cross-file behavior: function rows use the row snapshot at the point a file is yielded, while summaries and warnings use the fully reduced result. Structured outputs consume the fully reduced result.
+## Validation and tooling
 
-| Extension | Purpose / compatibility fields |
-| --- | --- |
-| `boolcount` | Boolean/operator counts and final rate |
-| `cognitive` | `cognitive_complexity`, `--CogC` |
-| `complextags` | Condition keywords and source lines |
-| `cpre` | C preprocessor branch filtering, earliest ordering |
-| `dependencycount` | `dependency_count` |
-| `dumpcomments` | Comment dump; suppresses other normal output |
-| `duplicate` | Cross-file normalized-token duplicate blocks and rates |
-| `duplicated_param_list` | Parameter-list duplicate fields |
-| `exitcount` | `exit_count` |
-| `gotocount` | `goto_count` |
-| `halstead` | Halstead volume/difficulty/effort fields |
-| `ignoreassert` | Suppress conditions inside assertions |
-| `io` | `fan_in`, `fan_out`, `general_fan_out` |
-| `mccabe` | McCabe switch/case complexity behavior |
-| `modified` | Modified switch/case and Python match complexity |
-| `nd` | `max_nesting_depth`, `-N/--ND` |
-| `nonstrict` | Reference logical-operator condition policy |
-| `ns` | `max_nested_structures`, `--NS` |
-| `outside` | Emit the global pseudo-function |
-| `statementcount` | `statement_count` where supported |
-| `wordcount` | Identifier counts and `codecloud.html` finalization |
-
-Duplicate detection ports the reference's scope-aware identifier/constant normalization, 31-token sample window, cross-file sequence matching, merged covered ranges, and duplicate/unique rates. It retains compact per-file token records rather than source copies. Cross-file extensions run only after all per-file results are available, in deterministic input order.
-
-## Performance and determinism
-
-Tokenization and processor chaining use iterators with bounded reader lookahead; source files are read one at a time. Current analysis is serial. `-t 1` is supported, while `-t > 1` returns an explicit error: BLAZE 2026-10-27 cannot compile its `std::thread::{scope,spawn}` implementation because `library/std/src/thread/lifecycle.rs` reaches an unsupported writable `static MIN`. This is a toolchain limitation, not a silent fallback or a compatibility claim. The target parallel contract remains ordered input chunks, ordered joins, one cross-file extension pass, and identical normalized serial/parallel results when a supported toolchain is available. No randomized hash ordering, global mutable extension state, or completion-order output is allowed. Stable hashes and sorted maps make duplicate and extension aggregation repeatable.
-
-HTML rendering receives a clock so tests can fix its timestamp. The word-count browser visualization uses a fixed seed for reproducible layout; its identifier counts remain the compatibility data.
-
-## Benchmarking
-
-Use `benches/hyperfine.sh` for complete CLI wall-time and peak-RSS comparisons with CSV, JSON, and Markdown exports. Use `benches/library.sh` for repeated std-only library analysis on small, medium, and big local corpora. `BENCHMARKING.md` defines the metrics and records the debug-build baseline. `benches/profile.sh` optionally invokes Linux perf or Valgrind Callgrind; these external tools do not add crate dependencies.
-
-## Migration and empirical compatibility
-
-1. Establish the model, token stream, analysis pipeline, and C-like/Rust readers with focused golden fixtures.
-2. Add discovery, CLI parsing, text warnings, thresholds, and exit-code tests.
-3. Port readers by family, reusing shared machinery but checking each language against the Python oracle.
-4. Port extensions in dependency order, then duplicate detection and cross-file aggregation.
-5. Add XML, CSV, HTML, and Checkstyle renderers and output-file inference.
-6. Add parallel execution when the selected toolchain supports it, then finish performance checks and the full language/option matrix.
-
-Compatibility fixtures must be generated or compared against the original Python implementation; focused Rust assertions supplement them rather than replacing the oracle. A shared corpus covers every reader and important lexical edge cases; focused tests cover regressions rather than duplicating the entire Python suite. For each slice, run both tools with identical arguments and compare:
-
-- normalized file/function metrics, names, signatures, locations, parameters, and extension fields;
-- exact text/CSV/XML/Checkstyle output and stderr/exit status for fixed fixtures;
-- duplicate blocks/rates, warning/whitelist/forgiveness behavior, excludes, gitignore, BOM/CRLF/invalid UTF-8, and malformed-input termination;
-- serial versus parallel results and repeated-run determinism; HTML after timestamp normalization.
-
-All validation uses `blaze check`, `blaze build`, `blaze test`, and `blaze run`; the Python reference is invoked only as the compatibility oracle.
+`just check` runs formatting, Clippy (default and `ffi`), all Cargo test
+targets, FFI tests, layer-boundary enforcement, and the captured parity suite.
+`just golden` compares report output with Python lizard. `just check-corpora`
+validates that the benchmark manifest has at least three distinct upstream
+projects for every language category and that every revision is pinned;
+`just verify-corpora` additionally verifies fetched clones. The benchmark
+drivers and corpora are documented in [BENCHMARKING.md](BENCHMARKING.md) and
+[docs/CORPORA.md](docs/CORPORA.md).

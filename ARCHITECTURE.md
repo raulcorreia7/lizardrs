@@ -1,12 +1,12 @@
 # Architecture
 
-`lizardrs` uses a five-layer acyclic architecture (**Refined Architecture 5**: deep-layered hybrid kernel with reusable `TokenBuf`, stateless extensions, portable 64-bit SWAR scanners, deterministic POSIX `pthread` execution, and an optional feature-gated C ABI). The architecture delivers 100% `lizard 1.26.2` parity (`6,651 / 6,651` original vectors plus byte-exact CLI goldens), zero third-party dependencies, dual BLAZE and Cargo compatibility, and low cold resource usage across all 35 supported languages.
+`lizardrs` uses a five-layer acyclic architecture (**Refined Architecture 5**: deep-layered hybrid kernel with reusable `TokenBuf`, stateless extensions, portable 64-bit SWAR scanners, direct streaming paths for C/C++/Rust/Ruby, deterministic POSIX `pthread` execution, and an optional feature-gated C ABI). The architecture delivers 100% `lizard 1.26.2` parity on the captured oracle suite (`6,661 / 6,661` original vectors plus byte-exact CLI goldens), zero third-party dependencies, dual BLAZE and Cargo compatibility, and low cold resource usage across all 35 supported readers.
 
 ## Architectural comparison (five candidate designs)
 
 Five candidate architectures were evaluated against the live codebase, empirical cold profiles across C, C++, Rust, Python, TypeScript, and Ruby corpora, BLAZE 2026-10-27 nightly JIT constraints, and Ousterhout's shallow-interface / deep-module principles.
 
-Weights: cold resource ceiling across all languages (20%), strict modularity and layer boundaries (15%), shallow interfaces with deep implementations (15%), BLAZE + zero-dependency + 6,651-vector parity safety (15%), clean public API/ABI (10%), function and argument cleanliness (10%), extensibility (10%), and testability/benchmarkability (5%).
+Weights: cold resource ceiling across all languages (20%), strict modularity and layer boundaries (15%), shallow interfaces with deep implementations (15%), BLAZE + zero-dependency + 6,661-vector parity safety (15%), clean public API/ABI (10%), function and argument cleanliness (10%), extensibility (10%), and testability/benchmarkability (5%).
 
 | Criterion (weight) | Arch 1: Layered + `Cow` | Arch 2: Tokenless Event Bus | Arch 3: Hexagonal Microkernel | Arch 4: Columnar SoA / ECS | Arch 5: Hybrid Kernel (initial) | **Refined Arch 5 (selected)** |
 | --- | :---: | :---: | :---: | :---: | :---: | :---: |
@@ -16,14 +16,14 @@ Weights: cold resource ceiling across all languages (20%), strict modularity and
 | Function and argument cleanliness (10%) | 7.5 | 6.0 | 7.0 | 5.5 | 8.5 | **9.0** |
 | Extensibility and modifiability (10%) | 7.5 | 5.5 | 9.0 | 5.0 | 8.5 | **9.0** |
 | Cold resource ceiling across all languages (20%) | 5.0 | 9.0 | 3.5 | 8.5 | 9.0 | **9.5** |
-| BLAZE + zero-dep + 6,651 parity safety (15%) | 8.0 | 2.0 | 7.5 | 4.0 | 5.5 | **9.0** |
+| BLAZE + zero-dep + 6,661 parity safety (15%) | 8.0 | 2.0 | 7.5 | 4.0 | 5.5 | **9.0** |
 | Testability and benchmarkability (5%) | 7.5 | 6.0 | 9.0 | 5.5 | 8.5 | **9.0** |
 | **Weighted score (of 10.00)** | **7.00** | **6.35** | **6.90** | **5.88** | **7.95** | **9.18** |
 
 ### Why alternatives were rejected
 
 - **Architecture 1 (Layered + `Cow<'a, str>`):** fails on readers that pre-normalize or flatten source buffers into local `String` values (Rust nested comment flattening, Python line splicing, COBOL area stripping, Groovy), forcing owned clones back into hot paths. `Token<'a>` remains non-`Copy` (~56 B inline) and propagates `'a` lifetimes across every reader and extension while preventing safe cross-file buffer reuse.
-- **Architecture 2 (Tokenless Push/Pull Event Bus):** incompatible with unbounded lookahead and speculative rollback proven necessary by the 6,651-vector parity suite (JSX speculative element rollback, JS/TS arrow parameter lookahead, Ruby heredoc/delimiter lookahead, and 7 extensions requiring materialized per-function or cross-file token slices).
+- **Architecture 2 (Tokenless Push/Pull Event Bus):** incompatible with unbounded lookahead and speculative rollback proven necessary by the 6,661-vector parity suite (JSX speculative element rollback, JS/TS arrow parameter lookahead, Ruby heredoc/delimiter lookahead, and 7 extensions requiring materialized per-function or cross-file token slices).
 - **Architecture 3 (Hexagonal Ports-and-Adapters Microkernel):** introduces pass-through adapter boilerplate without addressing the core cold memory and CPU bottlenecks (per-token heap allocations, multi-clone output paths, and non-`dyn`-compatible generic ports).
 - **Architecture 4 (Columnar SoA / ECS):** packing full corpus source bytes into a contiguous `SourceArena` increases peak RSS on large repositories, complicates owned library ergonomics and synthetic `*global*` rows, and fights dynamic heterogeneous extension metrics.
 - **Refinements applied to Architecture 5:**
@@ -33,6 +33,8 @@ Weights: cold resource ceiling across all languages (20%), strict modularity and
   4. Make all 21 extensions stateless (`Send + Sync`, zero cross-run `Mutex`, zero `println!`, zero `fs::write`), returning typed `ExtensionArtifact` values on `ScanReport`.
   5. Pack `LexToken` into an exact 16-byte `Copy` struct referencing either source spans or a worker-reusable `TokenBuf` sidecar pool, with 1-based interpolation table indices supporting recursive template nesting.
   6. Feature-gate the C ABI (`ffi` feature) using Rust 2024 `#[unsafe(no_mangle)]` and `panic::catch_unwind` over an opaque `LizardEngine` handle.
+  7. Add extension-free direct streaming analyzers for C/C++ (`clike/reader.rs`), Rust (`systems/rust.rs`), and Ruby (`lex/ruby_buf.rs` + `script/ruby_machine.rs`), plus a zero-copy worker `SourceBuffer` and compact SWAR scanners (`lex/scan.rs`).
+  8. Benchmark against 108 pinned upstream projects covering at least three distinct real-world projects for each of the 36 corpus language categories (see `docs/CORPORA.md`).
 
 ## Strict five-layer architecture
 

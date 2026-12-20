@@ -1,0 +1,78 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+concurrency:
+  group: ci-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  CARGO_TERM_COLOR: always
+
+jobs:
+  verify:
+    name: ${{ matrix.os }}
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, macos-latest, windows-latest]
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Install Rust toolchain
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          components: rustfmt, clippy
+
+      - name: Cache Cargo artifacts
+        uses: Swatinem/rust-cache@v2
+
+      - name: Validate benchmark corpus manifest and pins
+        run: python3 benches/corpora.py check
+
+      - name: Enforce zero external crate dependencies
+        shell: bash
+        run: |
+          set -euo pipefail
+          awk '
+            /^\[((dev-|build-)?dependencies)\]/ { in_deps = 1; next }
+            /^\[/ { in_deps = 0 }
+            in_deps {
+              sub(/#.*/, "")
+              gsub(/[[:space:]]/, "")
+              if (length($0) > 0) {
+                print "Unexpected dependency entry in Cargo.toml: " $0 > "/dev/stderr"
+                bad = 1
+              }
+            }
+            END { exit bad }
+          ' Cargo.toml
+
+      - name: Check formatting
+        run: cargo fmt --check
+
+      - name: Run Clippy (default features)
+        run: cargo clippy --all-targets -- -D warnings
+
+      - name: Run Clippy (ffi feature)
+        run: cargo clippy --all-targets --features ffi -- -D warnings
+
+      - name: Run tests (default features)
+        run: cargo test --all-targets
+
+      - name: Run tests (ffi feature)
+        run: cargo test --all-targets --features ffi
+
+      - name: Verify 100% original vector parity
+        run: cargo run --release --bin original_suite
+
+      - name: Check C header syntax
+        if: runner.os != 'Windows'
+        run: cc -std=c11 -Wall -Wextra -Werror -fsyntax-only include/lizardrs.h

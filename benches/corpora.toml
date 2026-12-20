@@ -1,0 +1,799 @@
+# Curated real-world open-source projects for multi-language parity,
+# correctness, and performance benchmarking. Fetched via
+# `python3 benches/corpora.py fetch` into `benches/corpora/<lang>/<name>` using
+# shallow, revision-pinned clones.
+#
+# Every supported reader category has at least three distinct, established
+# upstream projects. Revisions are pinned in `rev` once fetched.
+
+# ── C ──────────────────────────────────────────────────────────────────────
+[[repo]]
+lang = "c"
+name = "redis"
+url = "https://github.com/redis/redis.git"
+subdir = "src"
+description = "In-memory data structure store"
+
+[[repo]]
+lang = "c"
+name = "sqlite"
+url = "https://github.com/sqlite/sqlite.git"
+subdir = "src"
+description = "Embedded SQL database engine"
+
+[[repo]]
+lang = "c"
+name = "nginx"
+url = "https://github.com/nginx/nginx.git"
+subdir = "src"
+description = "High-performance reverse proxy and web server"
+
+# ── C++ ────────────────────────────────────────────────────────────────────
+[[repo]]
+lang = "cpp"
+name = "fmt"
+url = "https://github.com/fmtlib/fmt.git"
+subdir = "."
+description = "Modern C++ formatting library"
+
+[[repo]]
+lang = "cpp"
+name = "nlohmann-json"
+url = "https://github.com/nlohmann/json.git"
+subdir = "include"
+description = "JSON for Modern C++"
+
+[[repo]]
+lang = "cpp"
+name = "googletest"
+url = "https://github.com/google/googletest.git"
+subdir = "."
+description = "Google C++ testing framework"
+
+# ── Java ───────────────────────────────────────────────────────────────────
+[[repo]]
+lang = "java"
+name = "gson"
+url = "https://github.com/google/gson.git"
+subdir = "gson/src/main/java"
+description = "Java JSON serialization library"
+
+[[repo]]
+lang = "java"
+name = "commons-lang"
+url = "https://github.com/apache/commons-lang.git"
+subdir = "src/main/java"
+description = "Apache Commons Lang utilities"
+
+[[repo]]
+lang = "java"
+name = "guava"
+url = "https://github.com/google/guava.git"
+subdir = "guava/src"
+description = "Google core Java libraries"
+
+# ── C# ─────────────────────────────────────────────────────────────────────
+[[repo]]
+lang = "csharp"
+name = "Humanizer"
+url = "https://github.com/Humanizr/Humanizer.git"
+subdir = "src"
+description = "String, enum, date, and number humanization library"
+
+[[repo]]
+lang = "csharp"
+name = "Newtonsoft.Json"
+url = "https://github.com/JamesNK/Newtonsoft.Json.git"
+subdir = "Src/Newtonsoft.Json"
+description = "High-performance JSON framework for .NET"
+
+[[repo]]
+lang = "csharp"
+name = "AutoMapper"
+url = "https://github.com/LuckyPennySoftware/AutoMapper.git"
+subdir = "src/AutoMapper"
+description = "Object-to-object mapping library for .NET"
+
+# ── Go ─────────────────────────────────────────────────────────────────────
+[[repo]]
+lang = "go"
+name = "cobra"
+url = "https://github.com/spf13/cobra.git"
+subdir = "."
+description = "Commander for modern Go CLI interactions"
+
+[[repo]]
+lang = "go"
+name = "gin"
+url = "https://github.com/gin-gonic/gin.git"
+subdir = "."
+description = "HTTP web framework written in Go"
+
+[[repo]]
+lang = "go"
+name = "viper"
+url = "https://github.com/spf13/viper.git"
+subdir = "."
+description = "Go configuration library"
+
+# ── Rust ───────────────────────────────────────────────────────────────────
+[[repo]]
+lang = "rust"
+name = "ripgrep"
+url = "https://github.com/BurntSushi/ripgrep.git"
+subdir = "crates"
+description = "Recursive regex search tool"
+
+[[repo]]
+lang = "rust"
+name = "serde"
+url = "https://github.com/serde-rs/serde.git"
+subdir = "."
+description = "Serialization framework for Rust"
+
+[[repo]]
+lang = "rust"
+name = "tokio"
+url = "https://github.com/tokio-rs/tokio.git"
+subdir = "tokio/src"
+description = "Asynchronous runtime for Rust"
+
+# ── Python ─────────────────────────────────────────────────────────────────
+[[repo]]
+lang = "python"
+name = "django"
+url = "https://github.com/django/django.git"
+subdir = "django"
+description = "High-level Python web framework"
+
+[[repo]]
+lang = "python"
+name = "flask"
+url = "https://github.com/pallets/flask.git"
+subdir = "src"
+description = "Lightweight WSGI web application framework"
+
+[[repo]]
+lang = "python"
+name = "requests"
+url = "https://github.com/psf/requests.git"
+subdir = "src"
+description = "HTTP library for Python"
+
+# ── JavaScript ─────────────────────────────────────────────────────────────
+[[repo]]
+lang = "javascript"
+name = "express"
+url = "https://github.com/expressjs/express.git"
+subdir = "."
+description = "Minimalist web framework for Node.js"
+
+[[repo]]
+lang = "javascript"
+name = "axios"
+url = "https://github.com/axios/axios.git"
+subdir = "lib"
+description = "Promise-based HTTP client for browser and Node.js"
+
+[[repo]]
+lang = "javascript"
+name = "webpack"
+url = "https://github.com/webpack/webpack.git"
+subdir = "lib"
+description = "Module bundler for JavaScript applications"
+
+# ── TypeScript ─────────────────────────────────────────────────────────────
+[[repo]]
+lang = "typescript"
+name = "zod"
+url = "https://github.com/colinhacks/zod.git"
+subdir = "packages/zod/src"
+description = "TypeScript-first schema validation library"
+
+[[repo]]
+lang = "typescript"
+name = "nest"
+url = "https://github.com/nestjs/nest.git"
+subdir = "packages"
+description = "Progressive Node.js framework"
+
+[[repo]]
+lang = "typescript"
+name = "typeorm"
+url = "https://github.com/typeorm/typeorm.git"
+subdir = "packages/typeorm/src"
+description = "ORMs for TypeScript and JavaScript"
+
+# ── TSX / JSX ──────────────────────────────────────────────────────────────
+[[repo]]
+lang = "tsx"
+name = "radix-primitives"
+url = "https://github.com/radix-ui/primitives.git"
+subdir = "packages/react"
+description = "Unstyled accessible React UI primitives"
+
+[[repo]]
+lang = "tsx"
+name = "material-ui"
+url = "https://github.com/mui/material-ui.git"
+subdir = "packages/mui-material/src"
+description = "React UI component library"
+
+[[repo]]
+lang = "tsx"
+name = "chakra-ui"
+url = "https://github.com/chakra-ui/chakra-ui.git"
+subdir = "packages/react/src"
+description = "Accessible React component system"
+
+# ── Swift ──────────────────────────────────────────────────────────────────
+[[repo]]
+lang = "swift"
+name = "swift-algorithms"
+url = "https://github.com/apple/swift-algorithms.git"
+subdir = "Sources"
+description = "Sequence and collection algorithms for Swift"
+
+[[repo]]
+lang = "swift"
+name = "Alamofire"
+url = "https://github.com/Alamofire/Alamofire.git"
+subdir = "Source"
+description = "HTTP networking library for Swift"
+
+[[repo]]
+lang = "swift"
+name = "vapor"
+url = "https://github.com/vapor/vapor.git"
+subdir = "Sources"
+description = "Server-side Swift web framework"
+
+# ── Kotlin ─────────────────────────────────────────────────────────────────
+[[repo]]
+lang = "kotlin"
+name = "kotlinx.coroutines"
+url = "https://github.com/Kotlin/kotlinx.coroutines.git"
+subdir = "kotlinx-coroutines-core"
+description = "Kotlin coroutines library"
+
+[[repo]]
+lang = "kotlin"
+name = "okhttp"
+url = "https://github.com/square/okhttp.git"
+subdir = "okhttp/src"
+description = "HTTP client for JVM and Android"
+
+[[repo]]
+lang = "kotlin"
+name = "kotlinx.serialization"
+url = "https://github.com/Kotlin/kotlinx.serialization.git"
+subdir = "core/commonMain/src"
+description = "Kotlin multiplatform serialization library"
+
+# ── Dart ───────────────────────────────────────────────────────────────────
+[[repo]]
+lang = "dart"
+name = "http"
+url = "https://github.com/dart-lang/http.git"
+subdir = "pkgs"
+description = "Composable HTTP client for Dart"
+
+[[repo]]
+lang = "dart"
+name = "shelf"
+url = "https://github.com/dart-lang/shelf.git"
+subdir = "pkgs"
+description = "Web server middleware framework for Dart"
+
+[[repo]]
+lang = "dart"
+name = "bloc"
+url = "https://github.com/felangel/bloc.git"
+subdir = "."
+description = "State management library for Dart and Flutter"
+
+# ── PHP ────────────────────────────────────────────────────────────────────
+[[repo]]
+lang = "php"
+name = "monolog"
+url = "https://github.com/Seldaek/monolog.git"
+subdir = "src"
+description = "Logging library for PHP"
+
+[[repo]]
+lang = "php"
+name = "laravel-framework"
+url = "https://github.com/laravel/framework.git"
+subdir = "src/Illuminate"
+description = "Laravel PHP application framework"
+
+[[repo]]
+lang = "php"
+name = "guzzle"
+url = "https://github.com/guzzle/guzzle.git"
+subdir = "src"
+description = "Extensible PHP HTTP client"
+
+# ── Ruby ───────────────────────────────────────────────────────────────────
+[[repo]]
+lang = "ruby"
+name = "rack"
+url = "https://github.com/rack/rack.git"
+subdir = "lib"
+description = "Modular Ruby web server interface"
+
+[[repo]]
+lang = "ruby"
+name = "rails"
+url = "https://github.com/rails/rails.git"
+subdir = "activerecord/lib"
+description = "Web application framework for Ruby"
+
+[[repo]]
+lang = "ruby"
+name = "sidekiq"
+url = "https://github.com/sidekiq/sidekiq.git"
+subdir = "lib"
+description = "Background job processing for Ruby"
+
+# ── Lua ────────────────────────────────────────────────────────────────────
+[[repo]]
+lang = "lua"
+name = "lapis"
+url = "https://github.com/leafo/lapis.git"
+subdir = "lapis"
+description = "Web framework for Lua and OpenResty"
+
+[[repo]]
+lang = "lua"
+name = "kong"
+url = "https://github.com/Kong/kong.git"
+subdir = "kong"
+description = "Cloud-native API gateway and service mesh"
+
+[[repo]]
+lang = "lua"
+name = "lua-language-server"
+url = "https://github.com/LuaLS/lua-language-server.git"
+subdir = "script"
+description = "Language server for Lua"
+
+# ── Perl ───────────────────────────────────────────────────────────────────
+[[repo]]
+lang = "perl"
+name = "mojo"
+url = "https://github.com/mojolicious/mojo.git"
+subdir = "lib"
+description = "Real-time web framework for Perl"
+
+[[repo]]
+lang = "perl"
+name = "munin"
+url = "https://github.com/munin-monitoring/munin.git"
+subdir = "lib"
+description = "Network and system monitoring tool"
+
+[[repo]]
+lang = "perl"
+name = "ack3"
+url = "https://github.com/beyondgrep/ack3.git"
+subdir = "lib"
+description = "Code-searching tool for programmers"
+
+# ── Zig ────────────────────────────────────────────────────────────────────
+[[repo]]
+lang = "zig"
+name = "zls"
+url = "https://github.com/zigtools/zls.git"
+subdir = "src"
+description = "Zig language server"
+
+[[repo]]
+lang = "zig"
+name = "zig"
+url = "https://github.com/ziglang/zig.git"
+subdir = "lib/std"
+description = "Zig compiler and standard library"
+
+[[repo]]
+lang = "zig"
+name = "zap"
+url = "https://github.com/zigzap/zap.git"
+subdir = "src"
+description = "Blazingly fast backends in Zig"
+
+# ── Scala ──────────────────────────────────────────────────────────────────
+[[repo]]
+lang = "scala"
+name = "cats"
+url = "https://github.com/typelevel/cats.git"
+subdir = "core/src/main/scala"
+description = "Lightweight functional programming library for Scala"
+
+[[repo]]
+lang = "scala"
+name = "http4s"
+url = "https://github.com/http4s/http4s.git"
+subdir = "."
+description = "Minimal HTTP server and client for Scala"
+
+[[repo]]
+lang = "scala"
+name = "zio"
+url = "https://github.com/zio/zio.git"
+subdir = "core/shared/src/main/scala"
+description = "Type-safe asynchronous programming for Scala"
+
+# ── Groovy ─────────────────────────────────────────────────────────────────
+[[repo]]
+lang = "groovy"
+name = "spock"
+url = "https://github.com/spockframework/spock.git"
+subdir = "."
+description = "Testing and specification framework for Java and Groovy"
+
+[[repo]]
+lang = "groovy"
+name = "groovy"
+url = "https://github.com/apache/groovy.git"
+subdir = "src/main"
+description = "Apache Groovy programming language"
+
+[[repo]]
+lang = "groovy"
+name = "grails-core"
+url = "https://github.com/apache/grails-core.git"
+subdir = "grails-core/src"
+description = "Grails web application framework core"
+
+# ── Solidity ───────────────────────────────────────────────────────────────
+[[repo]]
+lang = "solidity"
+name = "openzeppelin-contracts"
+url = "https://github.com/OpenZeppelin/openzeppelin-contracts.git"
+subdir = "contracts"
+description = "Secure smart contract library for Solidity"
+
+[[repo]]
+lang = "solidity"
+name = "uniswap-v4-core"
+url = "https://github.com/Uniswap/v4-core.git"
+subdir = "src"
+description = "Core smart contracts of Uniswap v4"
+
+[[repo]]
+lang = "solidity"
+name = "solmate"
+url = "https://github.com/transmissions11/solmate.git"
+subdir = "src"
+description = "Gas-optimized Solidity building blocks"
+
+# ── GDScript ───────────────────────────────────────────────────────────────
+[[repo]]
+lang = "gdscript"
+name = "pixelorama"
+url = "https://github.com/Orama-Interactive/Pixelorama.git"
+subdir = "src"
+description = "2D sprite editor made with Godot"
+
+[[repo]]
+lang = "gdscript"
+name = "dialogic"
+url = "https://github.com/dialogic-godot/dialogic.git"
+subdir = "addons/dialogic"
+description = "Dialogue system for Godot"
+
+[[repo]]
+lang = "gdscript"
+name = "lorien"
+url = "https://github.com/mbrlabs/Lorien.git"
+subdir = "."
+description = "Infinite canvas drawing and whiteboarding app made with Godot"
+
+# ── TTCN-3 ─────────────────────────────────────────────────────────────────
+[[repo]]
+lang = "ttcn"
+name = "osmo-ttcn3-hacks"
+url = "https://github.com/osmocom/osmo-ttcn3-hacks.git"
+subdir = "."
+description = "Osmocom TTCN-3 test suites"
+
+[[repo]]
+lang = "ttcn"
+name = "ntt"
+url = "https://github.com/nokia-steward/ntt.git"
+subdir = "."
+description = "Modern tools for TTCN-3"
+
+[[repo]]
+lang = "ttcn"
+name = "net-test-suites"
+url = "https://github.com/intel/net-test-suites.git"
+subdir = "src"
+description = "TCP protocol test suite for TITAN"
+
+# ── Structured Text ────────────────────────────────────────────────────────
+[[repo]]
+lang = "st"
+name = "openplc-v3"
+url = "https://github.com/thiagoralves/OpenPLC_v3.git"
+subdir = "."
+description = "OpenPLC runtime for IEC 61131-3 automation"
+
+[[repo]]
+lang = "st"
+name = "beremiz"
+url = "https://github.com/beremiz/beremiz.git"
+subdir = "."
+description = "Free software for machine automation"
+
+[[repo]]
+lang = "st"
+name = "trust-platform"
+url = "https://github.com/johannesPettersson80/trust-platform.git"
+subdir = "conformance"
+description = "IEC 61131-3 Structured Text tooling suite"
+
+# ── Objective-C ────────────────────────────────────────────────────────────
+[[repo]]
+lang = "objc"
+name = "AFNetworking"
+url = "https://github.com/AFNetworking/AFNetworking.git"
+subdir = "AFNetworking"
+description = "Networking library for iOS and macOS"
+
+[[repo]]
+lang = "objc"
+name = "SDWebImage"
+url = "https://github.com/SDWebImage/SDWebImage.git"
+subdir = "SDWebImage"
+description = "Asynchronous image downloader with cache support"
+
+[[repo]]
+lang = "objc"
+name = "CocoaLumberjack"
+url = "https://github.com/CocoaLumberjack/CocoaLumberjack.git"
+subdir = "Sources"
+description = "Fast and flexible logging framework for macOS and iOS"
+
+# ── Erlang ─────────────────────────────────────────────────────────────────
+[[repo]]
+lang = "erlang"
+name = "otp"
+url = "https://github.com/erlang/otp.git"
+subdir = "lib/stdlib/src"
+description = "Erlang/OTP platform standard library"
+
+[[repo]]
+lang = "erlang"
+name = "cowboy"
+url = "https://github.com/ninenines/cowboy.git"
+subdir = "src"
+description = "Small, fast, modern HTTP server for Erlang/OTP"
+
+[[repo]]
+lang = "erlang"
+name = "rebar3"
+url = "https://github.com/erlang/rebar3.git"
+subdir = "apps/rebar/src"
+description = "Erlang build tool"
+
+# ── Fortran ────────────────────────────────────────────────────────────────
+[[repo]]
+lang = "fortran"
+name = "lapack"
+url = "https://github.com/Reference-LAPACK/lapack.git"
+subdir = "SRC"
+description = "Linear algebra routines for Fortran"
+
+[[repo]]
+lang = "fortran"
+name = "wrf"
+url = "https://github.com/wrf-model/WRF.git"
+subdir = "phys"
+description = "Weather Research and Forecasting model"
+
+[[repo]]
+lang = "fortran"
+name = "stdlib"
+url = "https://github.com/fortran-lang/stdlib.git"
+subdir = "src"
+description = "Fortran standard library"
+
+# ── R ──────────────────────────────────────────────────────────────────────
+[[repo]]
+lang = "r"
+name = "ggplot2"
+url = "https://github.com/tidyverse/ggplot2.git"
+subdir = "R"
+description = "Grammar of graphics plotting system for R"
+
+[[repo]]
+lang = "r"
+name = "dplyr"
+url = "https://github.com/tidyverse/dplyr.git"
+subdir = "R"
+description = "Grammar of data manipulation for R"
+
+[[repo]]
+lang = "r"
+name = "shiny"
+url = "https://github.com/rstudio/shiny.git"
+subdir = "R"
+description = "Interactive web applications with R"
+
+# ── PL/SQL ─────────────────────────────────────────────────────────────────
+[[repo]]
+lang = "plsql"
+name = "utPLSQL"
+url = "https://github.com/utPLSQL/utPLSQL.git"
+subdir = "source"
+description = "Unit testing framework for Oracle PL/SQL"
+
+[[repo]]
+lang = "plsql"
+name = "pljson"
+url = "https://github.com/pljson/pljson.git"
+subdir = "."
+description = "PL/SQL JSON library"
+
+[[repo]]
+lang = "plsql"
+name = "db-sample-schemas"
+url = "https://github.com/oracle-samples/db-sample-schemas.git"
+subdir = "."
+description = "Oracle Database sample schemas"
+
+# ── COBOL ──────────────────────────────────────────────────────────────────
+[[repo]]
+lang = "cobol"
+name = "gnucobol"
+url = "https://github.com/OCamlPro/gnucobol.git"
+subdir = "."
+description = "GnuCOBOL compiler source and COBOL test suites"
+
+[[repo]]
+lang = "cobol"
+name = "carddemo"
+url = "https://github.com/aws-samples/aws-mainframe-modernization-carddemo.git"
+subdir = "."
+description = "Mainframe credit card application in COBOL"
+
+[[repo]]
+lang = "cobol"
+name = "cobol-programming-course"
+url = "https://github.com/openmainframeproject/cobol-programming-course.git"
+subdir = "."
+description = "Open Mainframe Project COBOL programming labs"
+
+# ── OCaml ──────────────────────────────────────────────────────────────────
+[[repo]]
+lang = "ocaml"
+name = "ocaml"
+url = "https://github.com/ocaml/ocaml.git"
+subdir = "stdlib"
+description = "OCaml compiler and standard library"
+
+[[repo]]
+lang = "ocaml"
+name = "dune"
+url = "https://github.com/ocaml/dune.git"
+subdir = "src"
+description = "Composable build system for OCaml"
+
+[[repo]]
+lang = "ocaml"
+name = "ocamlformat"
+url = "https://github.com/ocaml-ppx/ocamlformat.git"
+subdir = "lib"
+description = "Auto-formatter for OCaml code"
+
+# ── F# ─────────────────────────────────────────────────────────────────────
+[[repo]]
+lang = "fsharp"
+name = "fsharp"
+url = "https://github.com/dotnet/fsharp.git"
+subdir = "src"
+description = "F# compiler and core library"
+
+[[repo]]
+lang = "fsharp"
+name = "FSharp.Data"
+url = "https://github.com/fsprojects/FSharp.Data.git"
+subdir = "src"
+description = "Data access library for F#"
+
+[[repo]]
+lang = "fsharp"
+name = "Fantomas"
+url = "https://github.com/fsprojects/Fantomas.git"
+subdir = "src"
+description = "F# source code formatter"
+
+# ── Gherkin ────────────────────────────────────────────────────────────────
+[[repo]]
+lang = "gherkin"
+name = "gherkin"
+url = "https://github.com/cucumber/gherkin.git"
+subdir = "testdata"
+description = "Reference Gherkin parser and test fixtures"
+
+[[repo]]
+lang = "gherkin"
+name = "cucumber-js"
+url = "https://github.com/cucumber/cucumber-js.git"
+subdir = "features"
+description = "Cucumber test runner for JavaScript"
+
+[[repo]]
+lang = "gherkin"
+name = "behave"
+url = "https://github.com/behave/behave.git"
+subdir = "examples"
+description = "BDD framework for Python"
+
+# ── Twig ───────────────────────────────────────────────────────────────────
+[[repo]]
+lang = "twig"
+name = "twig"
+url = "https://github.com/twigphp/Twig.git"
+subdir = "tests"
+description = "Twig PHP template engine"
+
+[[repo]]
+lang = "twig"
+name = "symfony-demo"
+url = "https://github.com/symfony/demo.git"
+subdir = "templates"
+description = "Symfony demo application"
+
+[[repo]]
+lang = "twig"
+name = "bolt"
+url = "https://github.com/bolt/bolt.git"
+subdir = "app/theme_defaults"
+description = "Content management system built on Symfony"
+
+# ── Vue ────────────────────────────────────────────────────────────────────
+[[repo]]
+lang = "vue"
+name = "vue-core"
+url = "https://github.com/vuejs/core.git"
+subdir = "."
+description = "Progressive JavaScript framework"
+
+[[repo]]
+lang = "vue"
+name = "nuxt"
+url = "https://github.com/nuxt/nuxt.git"
+subdir = "packages"
+description = "Vue.js framework for building web applications"
+
+[[repo]]
+lang = "vue"
+name = "element-plus"
+url = "https://github.com/element-plus/element-plus.git"
+subdir = "packages/components"
+description = "Vue 3 component library"
+
+# ── Svelte ─────────────────────────────────────────────────────────────────
+[[repo]]
+lang = "svelte"
+name = "svelte"
+url = "https://github.com/sveltejs/svelte.git"
+subdir = "packages/svelte"
+description = "Cybernetically enhanced web apps"
+
+[[repo]]
+lang = "svelte"
+name = "immich"
+url = "https://github.com/immich-app/immich.git"
+subdir = "web/src"
+description = "Self-hosted photo and video backup solution"
+
+[[repo]]
+lang = "svelte"
+name = "open-webui"
+url = "https://github.com/open-webui/open-webui.git"
+subdir = "src"
+description = "Self-hosted AI user interface"

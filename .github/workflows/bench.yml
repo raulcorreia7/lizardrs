@@ -1,0 +1,90 @@
+name: Benchmark
+
+on:
+  workflow_dispatch:
+    inputs:
+      fetch_langs:
+        description: "Space-separated languages to fetch/benchmark via benches/corpora.py (or 'all')"
+        required: false
+        default: "c cpp rust python javascript typescript tsx go"
+      threads:
+        description: "Comma-separated thread counts to sweep"
+        required: false
+        default: "1,2,4,8,16"
+      runs:
+        description: "Benchmark repetitions per configuration"
+        required: false
+        default: "5"
+  schedule:
+    - cron: "0 6 * * 1"
+
+env:
+  CARGO_TERM_COLOR: always
+
+jobs:
+  benchmark:
+    name: Real-world benchmark
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Install Rust toolchain
+        uses: dtolnay/rust-toolchain@stable
+
+      - name: Cache Cargo artifacts
+        uses: Swatinem/rust-cache@v2
+
+      - name: Setup Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Install hyperfine and Python lizard
+        shell: bash
+        run: |
+          set -euo pipefail
+          sudo apt-get update
+          sudo apt-get install -y hyperfine
+          python3 -m pip install --upgrade pip
+          python3 -m pip install lizard
+
+      - name: Build release binaries
+        run: cargo build --release --bin lizardrs --bin lizardrs-bench
+
+      - name: Fetch upstream open-source corpora
+        shell: bash
+        env:
+          FETCH_LANGS: ${{ inputs.fetch_langs || 'c cpp rust python javascript typescript tsx go' }}
+        run: |
+          set -euo pipefail
+          if [ "${FETCH_LANGS}" = "all" ]; then
+            python3 benches/corpora.py fetch
+          else
+            # Word splitting is intentional for space-separated language arguments.
+            python3 benches/corpora.py fetch ${FETCH_LANGS}
+          fi
+
+      - name: Run real-world benchmarks across thread counts
+        shell: bash
+        env:
+          LANGS: ${{ inputs.fetch_langs || 'c cpp rust python javascript typescript tsx go' }}
+          THREADS: ${{ inputs.threads || '1,2,4,8,16' }}
+          RUNS: ${{ inputs.runs || '5' }}
+          OUT: benches/results/realworld
+          LIZARDRS_BIN: target/release/lizardrs
+          PYTHON: python3
+        run: |
+          set -euo pipefail
+          python3 benches/realworld.py --no-build
+
+      - name: Upload benchmark artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: benchmark-results-${{ github.run_id }}
+          path: |
+            benches/results/**/*.md
+            benches/results/**/*.json
+            benches/results/**/*.csv
+          if-no-files-found: warn
