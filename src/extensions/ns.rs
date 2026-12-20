@@ -31,16 +31,50 @@ fn nested_structures(tokens: &[SourceToken], languages: &[String]) -> i64 {
     let mut piles = vec![0_i64];
     let mut maximum = 0_i64;
     let mut block_ending = false;
-    let reset_after_block = languages.iter().any(|name| name == "groovy");
-    for token in tokens {
+    let mut structure_head = false;
+    let mut head_parens = 0_usize;
+    let parenthesized_heads = !languages
+        .iter()
+        .any(|name| matches!(name.as_str(), "kotlin" | "scala"));
+    let groovy = languages.iter().any(|name| name == "groovy");
+    let reuse_else_if = languages
+        .iter()
+        .any(|name| matches!(name.as_str(), "svelte" | "vue"));
+    for (index, token) in tokens.iter().enumerate() {
         let text = token.text.as_str();
+        if structure_head {
+            match text {
+                "(" => head_parens += 1,
+                ")" => {
+                    head_parens = head_parens.saturating_sub(1);
+                    if head_parens == 0 {
+                        structure_head = false;
+                        if let Some(current) = piles.last_mut() {
+                            *current += 1;
+                        }
+                        maximum = maximum.max(piles.iter().sum());
+                    }
+                }
+                _ => {}
+            }
+            continue;
+        }
         if block_ending {
-            if matches!(text, "else" | "elif" | "catch" | "finally") && !token.member_name {
+            if reuse_else_if
+                && text == "else"
+                && tokens.get(index + 1).is_some_and(|next| next.text == "if")
+            {
                 if let Some(current) = piles.last_mut() {
                     *current -= 1;
                 }
-            } else if let Some(current) = piles.last_mut() {
-                *current = 0;
+            } else if groovy {
+                if matches!(text, "else" | "elif" | "catch" | "finally") && !token.member_name {
+                    if let Some(current) = piles.last_mut() {
+                        *current -= 1;
+                    }
+                } else if let Some(current) = piles.last_mut() {
+                    *current = 0;
+                }
             }
             block_ending = false;
         }
@@ -50,7 +84,7 @@ fn nested_structures(tokens: &[SourceToken], languages: &[String]) -> i64 {
                 if piles.len() > 1 {
                     piles.pop();
                 }
-                block_ending = reset_after_block;
+                block_ending = groovy || reuse_else_if;
             }
             ";" => {
                 if let Some(current) = piles.last_mut() {
@@ -58,10 +92,17 @@ fn nested_structures(tokens: &[SourceToken], languages: &[String]) -> i64 {
                 }
             }
             _ if is_structure(text) && !token.member_name && !token.optional => {
-                if let Some(current) = piles.last_mut() {
-                    *current += 1;
+                if parenthesized_heads
+                    && tokens.get(index + 1).is_some_and(|next| next.text == "(")
+                {
+                    structure_head = true;
+                    head_parens = 0;
+                } else {
+                    if let Some(current) = piles.last_mut() {
+                        *current += 1;
+                    }
+                    maximum = maximum.max(piles.iter().sum());
                 }
-                maximum = maximum.max(piles.iter().sum());
             }
             _ => {}
         }
