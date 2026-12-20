@@ -41,6 +41,29 @@ and a pinned real-world multi-language benchmark suite.
   `just fetch-corpora`; compare against original Python lizard with
   `just bench-realworld` or `just bench-cli`.
 
+## Install
+
+Prebuilt release binaries, the Rust crate, an npm package, and generated
+Homebrew, Scoop, and AUR manifests are produced from the same tagged release.
+Full options and verification details are in [docs/INSTALL.md](docs/INSTALL.md).
+
+```sh
+# npm (Linux x64/arm64, macOS x64/arm64, Windows x64)
+npm install -g lizardrs
+
+# Cargo (Rust 1.88 or newer)
+cargo install --locked --bin lizardrs --bin lizardrs-bench lizardrs
+
+# Unix prebuilt installer
+curl -fsSL https://raw.githubusercontent.com/raulcorreia7/lizardrs/main/scripts/install.sh | sh
+```
+
+Windows PowerShell installer:
+
+```powershell
+irm https://raw.githubusercontent.com/raulcorreia7/lizardrs/main/scripts/install.ps1 | iex
+```
+
 ## Verify and build
 
 ```sh
@@ -132,3 +155,12 @@ language/project catalogue.
 - [docs/CORPORA.md](docs/CORPORA.md): pinned real-world projects per language.
 - [benches/RESEARCH.md](benches/RESEARCH.md): tool selection evidence and
   corpus policy.
+- [docs/INSTALL.md](docs/INSTALL.md): npm, Cargo, prebuilt installers, Homebrew,
+  Scoop, and AUR installation.
+- [docs/RELEASING.md](docs/RELEASING.md): release checklist, workflow outputs,
+  and publish secrets.
+- [CONTRIBUTING.md](CONTRIBUTING.md): development setup, gates, architecture
+  rules, and pull request expectations.
+- [SECURITY.md](SECURITY.md): supported versions and private vulnerability
+  reporting.
+- [CHANGELOG.md](CHANGELOG.md): release history.

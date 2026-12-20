@@ -1,0 +1,48 @@
+name: Feature request
+description: Propose a new capability, language, output format, or extension
+title: "[Feature]: "
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Describe the problem first, then the change you want. Keep the crate dependency-free unless a dependency is essential and discussed in the issue.
+  - type: textarea
+    id: problem
+    attributes:
+      label: Problem
+      description: What workflow or compatibility gap are you hitting?
+    validations:
+      required: true
+  - type: textarea
+    id: proposal
+    attributes:
+      label: Proposed solution
+      description: Describe the CLI, API, configuration, or output behavior you want.
+    validations:
+      required: true
+  - type: textarea
+    id: alternatives
+    attributes:
+      label: Alternatives considered
+      description: Existing flags, presets, extensions, or workarounds you tried.
+  - type: dropdown
+    id: area
+    attributes:
+      label: Area
+      options:
+        - Language support
+        - Metric or extension
+        - Output format
+        - CLI or configuration
+        - Library or FFI API
+        - Packaging or installation
+        - Performance
+        - Documentation or benchmarks
+    validations:
+      required: true
+  - type: checkboxes
+    id: contribution
+    attributes:
+      label: Contribution
+      options:
+        - label: I am willing to submit a focused pull request for this change.

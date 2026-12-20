@@ -1,6 +1,9 @@
 /target
 /.venv/
+/dist/
+/node_modules/
 __pycache__/
 /benches/corpora/
 /benches/results/realworld/raw/
 /benches/results/realworld-threads/raw/
+npm-debug.log*

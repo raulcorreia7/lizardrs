@@ -1,0 +1,44 @@
+{
+  "name": "lizardrs",
+  "version": "0.1.0",
+  "description": "Zero-dependency Rust code complexity analyzer compatible with lizard 1.26.2",
+  "license": "MIT",
+  "author": "Raúl Correia",
+  "homepage": "https://github.com/raulcorreia7/lizardrs#readme",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/raulcorreia7/lizardrs.git"
+  },
+  "bugs": {
+    "url": "https://github.com/raulcorreia7/lizardrs/issues"
+  },
+  "keywords": [
+    "complexity",
+    "cyclomatic",
+    "lizard",
+    "metrics",
+    "static-analysis",
+    "cli"
+  ],
+  "engines": {
+    "node": ">=18"
+  },
+  "bin": {
+    "lizardrs": "bin/lizardrs.js",
+    "lizardrs-bench": "bin/lizardrs-bench.js"
+  },
+  "files": [
+    "bin/",
+    "README.md",
+    "LICENSE",
+    "CHANGELOG.md",
+    "THIRD_PARTY_NOTICES.md"
+  ],
+  "optionalDependencies": {
+    "@lizardrs/linux-x64": "0.1.0",
+    "@lizardrs/linux-arm64": "0.1.0",
+    "@lizardrs/darwin-x64": "0.1.0",
+    "@lizardrs/darwin-arm64": "0.1.0",
+    "@lizardrs/win32-x64": "0.1.0"
+  }
+}

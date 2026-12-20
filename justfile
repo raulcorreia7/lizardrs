@@ -14,7 +14,7 @@ default:
     @just --list
 
 # Run formatting, Clippy, tests, layer boundaries, corpus integrity, and parity.
-check: fmt-check clippy test test-ffi test-layers check-corpora parity
+check: check-release fmt-check clippy test test-ffi test-layers check-corpora parity
 
 # Format all Rust sources in place.
 fmt:
@@ -41,6 +41,10 @@ test-ffi:
 test-layers:
     {{cargo}} test --test layer_boundaries
 
+# Validate Cargo, CHANGELOG, and npm release metadata consistency.
+check-release:
+    python3 scripts/check_release.py
+
 # Run the 6,661-vector upstream parity suite in release mode.
 parity:
     {{cargo}} run --release --bin original_suite
@@ -58,7 +62,7 @@ blaze-all:
 # Build optimized release binaries and the FFI static archive.
 release:
     {{cargo}} build --release --features ffi --bin lizardrs --bin lizardrs-bench
-    {{cargo}} rustc --release --features ffi --lib -- --crate-type staticlib
+    {{cargo}} rustc --release --features ffi --lib --crate-type staticlib
 
 # Compare lizardrs vs original Python lizard on one corpus with hyperfine.
 bench: bench-cli

@@ -7,19 +7,102 @@ on:
   workflow_dispatch:
     inputs:
       tag:
-        description: "Release version label for manual dispatch"
-        required: false
-        default: "dev"
+        description: "Release tag to validate and package, for example v0.1.0 (manual runs do not publish)"
+        required: true
+        default: "v0.1.0"
 
 permissions:
-  contents: write
+  contents: read
+
+concurrency:
+  group: release-${{ github.ref }}
+  cancel-in-progress: false
 
 env:
   CARGO_TERM_COLOR: always
 
 jobs:
+  verify:
+    name: Verify release
+    runs-on: ubuntu-latest
+    outputs:
+      tag: ${{ steps.meta.outputs.tag }}
+      version: ${{ steps.meta.outputs.version }}
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Resolve release metadata
+        id: meta
+        shell: bash
+        env:
+          INPUT_TAG: ${{ inputs.tag }}
+        run: |
+          set -euo pipefail
+          if [ "${GITHUB_EVENT_NAME}" = "workflow_dispatch" ]; then
+            tag="${INPUT_TAG}"
+          else
+            tag="${GITHUB_REF_NAME}"
+          fi
+          if [[ ! "$tag" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
+            echo "error: release tag must look like v0.1.0, got '${tag}'" >&2
+            exit 1
+          fi
+          echo "tag=${tag}" >> "$GITHUB_OUTPUT"
+          echo "version=${tag#v}" >> "$GITHUB_OUTPUT"
+
+      - name: Install Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Install Rust toolchain
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          components: rustfmt, clippy
+
+      - name: Cache Cargo artifacts
+        uses: Swatinem/rust-cache@v2
+
+      - name: Validate release metadata
+        run: python scripts/check_release.py --tag "${{ steps.meta.outputs.tag }}"
+
+      - name: Validate benchmark corpus manifest and pins
+        run: python benches/corpora.py check
+
+      - name: Check formatting
+        run: cargo fmt --check
+
+      - name: Run Clippy (default features)
+        run: cargo clippy --all-targets -- -D warnings
+
+      - name: Run Clippy (ffi feature)
+        run: cargo clippy --all-targets --features ffi -- -D warnings
+
+      - name: Run tests (default features)
+        run: cargo test --all-targets
+
+      - name: Run tests (ffi feature)
+        run: cargo test --all-targets --features ffi
+
+      - name: Verify 100% original vector parity
+        run: cargo run --release --bin original_suite
+
+      - name: Validate packaging scripts
+        env:
+          PYTHONDONTWRITEBYTECODE: "1"
+        run: |
+          set -euo pipefail
+          python -m py_compile scripts/*.py benches/*.py
+          shellcheck -S warning scripts/*.sh benches/*.sh
+          node --check npm/lizardrs/bin/launcher.js
+          node --check npm/lizardrs/bin/lizardrs.js
+          node --check npm/lizardrs/bin/lizardrs-bench.js
+          RUSTDOCFLAGS="-D warnings" cargo doc --locked --no-deps --features ffi
+
   build:
     name: Build ${{ matrix.target }}
+    needs: verify
     runs-on: ${{ matrix.os }}
     strategy:
       fail-fast: false
@@ -27,31 +110,26 @@ jobs:
         include:
           - target: x86_64-unknown-linux-gnu
             os: ubuntu-latest
-            archive: tar.gz
             cross_apt: ""
             linker_env: ""
             linker_val: ""
           - target: aarch64-unknown-linux-gnu
             os: ubuntu-latest
-            archive: tar.gz
             cross_apt: gcc-aarch64-linux-gnu
             linker_env: CARGO_TARGET_AARCH64_UNKNOWN_LINUX_GNU_LINKER
             linker_val: aarch64-linux-gnu-gcc
           - target: x86_64-apple-darwin
             os: macos-latest
-            archive: tar.gz
             cross_apt: ""
             linker_env: ""
             linker_val: ""
           - target: aarch64-apple-darwin
             os: macos-latest
-            archive: tar.gz
             cross_apt: ""
             linker_env: ""
             linker_val: ""
           - target: x86_64-pc-windows-msvc
             os: windows-latest
-            archive: zip
             cross_apt: ""
             linker_env: ""
             linker_val: ""
@@ -78,85 +156,190 @@ jobs:
 
       - name: Build release binaries and C ABI static archive
         shell: bash
+        env:
+          TARGET: ${{ matrix.target }}
+          LINKER_ENV: ${{ matrix.linker_env }}
+          LINKER_VAL: ${{ matrix.linker_val }}
         run: |
           set -euo pipefail
-          if [ -n "${{ matrix.linker_env }}" ]; then
-            export "${{ matrix.linker_env }}=${{ matrix.linker_val }}"
+          if [ -n "${LINKER_ENV}" ]; then
+            export "${LINKER_ENV}=${LINKER_VAL}"
           fi
-          cargo build --release --target "${{ matrix.target }}" --features ffi --bin lizardrs --bin lizardrs-bench
-          cargo rustc --release --target "${{ matrix.target }}" --features ffi --lib -- --crate-type staticlib
-
-      - name: Package release archive
-        shell: bash
-        run: |
-          set -euo pipefail
-          if [[ "${GITHUB_REF}" == refs/tags/* ]]; then
-            VERSION="${GITHUB_REF#refs/tags/}"
-          else
-            VERSION="${{ inputs.tag || 'dev' }}"
-          fi
-
-          TARGET="${{ matrix.target }}"
-          PKG="lizardrs-${VERSION}-${TARGET}"
-          STAGE="dist/${PKG}"
-          OUT_DIR="target/${TARGET}/release"
-
-          mkdir -p "${STAGE}/bin" "${STAGE}/lib" "${STAGE}/include"
-          cp include/lizardrs.h "${STAGE}/include/"
-
+          cargo build --locked --release --target "${TARGET}" --features ffi --bin lizardrs --bin lizardrs-bench
+          cargo rustc --locked --release --target "${TARGET}" --features ffi --lib --crate-type staticlib
+          rm -rf dist/stage
+          mkdir -p dist/stage/bin dist/stage/lib
           if [[ "${TARGET}" == *windows* ]]; then
-            cp "${OUT_DIR}/lizardrs.exe" "${STAGE}/bin/"
-            cp "${OUT_DIR}/lizardrs-bench.exe" "${STAGE}/bin/"
-            cp "${OUT_DIR}/lizardrs.lib" "${STAGE}/lib/"
-            (cd dist && 7z a -tzip "${PKG}.zip" "${PKG}")
-            rm -rf "${STAGE}"
+            cp "target/${TARGET}/release/lizardrs.exe" "target/${TARGET}/release/lizardrs-bench.exe" dist/stage/bin/
+            cp "target/${TARGET}/release/lizardrs.lib" dist/stage/lib/
           else
-            cp "${OUT_DIR}/lizardrs" "${STAGE}/bin/"
-            cp "${OUT_DIR}/lizardrs-bench" "${STAGE}/bin/"
-            cp "${OUT_DIR}/liblizardrs.a" "${STAGE}/lib/"
-            tar -C dist -czf "dist/${PKG}.tar.gz" "${PKG}"
-            rm -rf "${STAGE}"
+            cp "target/${TARGET}/release/lizardrs" "target/${TARGET}/release/lizardrs-bench" dist/stage/bin/
+            cp "target/${TARGET}/release/liblizardrs.a" dist/stage/lib/
           fi
 
-      - name: Upload target artifact
+      - name: Upload staged target binaries
         uses: actions/upload-artifact@v4
         with:
-          name: release-${{ matrix.target }}
-          path: dist/lizardrs-*
+          name: build-${{ matrix.target }}
+          path: dist/stage/
           if-no-files-found: error
 
-  publish:
-    name: Publish release
-    needs: build
+  package:
+    name: Package release assets
+    needs: [verify, build]
     runs-on: ubuntu-latest
-
     steps:
-      - name: Download all release archives
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Install Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Download staged target binaries
         uses: actions/download-artifact@v4
         with:
-          path: release-assets
-          pattern: release-*
-          merge-multiple: true
+          path: dist/artifacts
+          pattern: build-*
 
-      - name: Generate SHA256SUMS.txt
+      - name: Build archives, npm packages, and manifests
         shell: bash
+        env:
+          TAG: ${{ needs.verify.outputs.tag }}
+          VERSION: ${{ needs.verify.outputs.version }}
         run: |
           set -euo pipefail
-          cd release-assets
-          sha256sum lizardrs-* > SHA256SUMS.txt
-          cat SHA256SUMS.txt
+          mkdir -p dist/release
+          shopt -s nullglob
+          staged_dirs=(dist/artifacts/build-*)
+          if [ "${#staged_dirs[@]}" -ne 5 ]; then
+            echo "error: expected 5 target artifacts, found ${#staged_dirs[@]}" >&2
+            exit 1
+          fi
+          for staged in "${staged_dirs[@]}"; do
+            target="${staged##*/build-}"
+            python3 scripts/package_archive.py \
+              --target "$target" \
+              --tag "$TAG" \
+              --staged-dir "$staged" \
+              --out dist/release
+          done
+          (cd dist/release && sha256sum lizardrs-* > SHA256SUMS.txt && cat SHA256SUMS.txt)
+          python3 scripts/package_npm.py \
+            --version "$VERSION" \
+            --tag "$TAG" \
+            --artifacts dist/release \
+            --out dist/npm
+          python3 scripts/generate_manifests.py \
+            --version "$VERSION" \
+            --tag "$TAG" \
+            --artifacts dist/release \
+            --out dist/release/manifests
 
-      - name: Upload checksum manifest artifact
+      - name: Upload release bundle
         uses: actions/upload-artifact@v4
         with:
-          name: release-checksums
-          path: release-assets/SHA256SUMS.txt
+          name: release-bundle
+          path: dist/release/
+          if-no-files-found: error
 
-      - name: Create GitHub Release
-        if: startsWith(github.ref, 'refs/tags/v')
+      - name: Upload npm packages
+        uses: actions/upload-artifact@v4
+        with:
+          name: npm-packages
+          path: dist/npm/
+          if-no-files-found: error
+
+  github-release:
+    name: Publish GitHub release
+    needs: [verify, package]
+    if: startsWith(github.ref, 'refs/tags/v')
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - name: Download release bundle
+        uses: actions/download-artifact@v4
+        with:
+          name: release-bundle
+          path: release-assets
+
+      - name: Create GitHub release
         uses: softprops/action-gh-release@v2
         with:
+          tag_name: ${{ needs.verify.outputs.tag }}
+          name: lizardrs ${{ needs.verify.outputs.version }}
           generate_release_notes: true
+          fail_on_unmatched_files: true
           files: |
             release-assets/lizardrs-*
             release-assets/SHA256SUMS.txt
+            release-assets/manifests/*
+
+  publish-npm:
+    name: Publish npm packages
+    needs: [verify, package, github-release]
+    if: startsWith(github.ref, 'refs/tags/v')
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    steps:
+      - name: Download npm packages
+        uses: actions/download-artifact@v4
+        with:
+          name: npm-packages
+          path: dist/npm
+
+      - name: Install Node.js for npm publishing
+        uses: actions/setup-node@v4
+        with:
+          node-version: "20"
+          registry-url: "https://registry.npmjs.org"
+
+      - name: Publish npm packages
+        env:
+          NODE_AUTH_TOKEN: ${{ secrets.NPM_TOKEN }}
+        run: |
+          set -euo pipefail
+          if [ -z "${NODE_AUTH_TOKEN:-}" ]; then
+            echo "::notice::NPM_TOKEN is not configured; skipping npm publish."
+            exit 0
+          fi
+          while IFS= read -r package_dir; do
+            [ -n "$package_dir" ] || continue
+            echo "Publishing dist/npm/$package_dir"
+            if [[ "$package_dir" == @* ]]; then
+              (cd "dist/npm/$package_dir" && npm publish --access public)
+            else
+              (cd "dist/npm/$package_dir" && npm publish)
+            fi
+          done < dist/npm/packages.txt
+
+  publish-crates:
+    name: Publish to crates.io
+    needs: [verify, package, github-release]
+    if: startsWith(github.ref, 'refs/tags/v')
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Install Rust toolchain
+        uses: dtolnay/rust-toolchain@stable
+
+      - name: Cache Cargo artifacts
+        uses: Swatinem/rust-cache@v2
+
+      - name: Publish crate
+        env:
+          CARGO_REGISTRY_TOKEN: ${{ secrets.CARGO_REGISTRY_TOKEN }}
+        run: |
+          set -euo pipefail
+          if [ -z "${CARGO_REGISTRY_TOKEN:-}" ]; then
+            echo "::notice::CARGO_REGISTRY_TOKEN is not configured; skipping crates.io publish."
+            exit 0
+          fi
+          cargo publish --locked --token "${CARGO_REGISTRY_TOKEN}"

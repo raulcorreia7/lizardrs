@@ -2,8 +2,40 @@
 name = "lizardrs"
 version = "0.1.0"
 edition = "2024"
+rust-version = "1.88"
+description = "Zero-dependency Rust reimplementation and modern extension of lizard 1.26.2"
+authors = ["Raúl Correia"]
+license = "MIT"
+readme = "README.md"
+repository = "https://github.com/raulcorreia7/lizardrs"
+documentation = "https://docs.rs/lizardrs"
+keywords = ["complexity", "lizard", "metrics", "static-analysis", "cli"]
+categories = ["command-line-utilities", "development-tools", "parsing"]
+exclude = [
+    "/.github",
+    "/.venv",
+    "/benches/corpora",
+    "/benches/results",
+    "/codecloud.html",
+    "/dist",
+    "/node_modules",
+    "/tests/original/__pycache__",
+    "/target",
+]
 autobins = false
 autotests = false
+
+[package.metadata.docs.rs]
+all-features = true
+
+[package.metadata.binstall]
+pkg-url = "{ repo }/releases/download/v{ version }/{ name }-v{ version }-{ target }.tar.gz"
+bin-dir = "{ name }-v{ version }-{ target }/bin/{ bin }{ binary-ext }"
+pkg-fmt = "tgz"
+
+[package.metadata.binstall.overrides.x86_64-pc-windows-msvc]
+pkg-url = "{ repo }/releases/download/v{ version }/{ name }-v{ version }-{ target }.zip"
+pkg-fmt = "zip"
 
 [lib]
 test = false

@@ -1,0 +1,73 @@
+name: Bug report
+description: Report a reproducible bug, compatibility mismatch, or crash
+title: "[Bug]: "
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Thanks for reporting a problem. Include a minimal reproduction and the exact commands you ran.
+        Report security issues privately through the security policy instead of opening an issue.
+  - type: input
+    id: version
+    attributes:
+      label: lizardrs version
+      description: Paste the output of `lizardrs --version` and where it was installed from.
+      placeholder: "lizardrs --version output; npm, cargo, or release archive"
+    validations:
+      required: true
+  - type: input
+    id: environment
+    attributes:
+      label: Environment
+      description: Operating system, architecture, Rust/Node version, and install method.
+      placeholder: "Linux x86_64, Rust 1.88, release archive"
+    validations:
+      required: true
+  - type: textarea
+    id: reproduction
+    attributes:
+      label: Reproduction
+      description: Minimal command, input file, or repository needed to reproduce the problem.
+      render: shell
+    validations:
+      required: true
+  - type: textarea
+    id: expected
+    attributes:
+      label: Expected behavior
+      description: What did you expect to happen?
+    validations:
+      required: true
+  - type: textarea
+    id: actual
+    attributes:
+      label: Actual behavior
+      description: Paste the output, panic, or error message. Remove secrets and private source.
+    validations:
+      required: true
+  - type: dropdown
+    id: area
+    attributes:
+      label: Area
+      options:
+        - CLI or output format
+        - Language reader or parsing
+        - Extension or metric
+        - FFI or library API
+        - Packaging or installation
+        - Performance
+        - Documentation or benchmark
+        - Other
+    validations:
+      required: true
+  - type: checkboxes
+    id: checks
+    attributes:
+      label: Checklist
+      options:
+        - label: I reproduced this on the latest release or `main`.
+          required: true
+        - label: I searched existing issues and did not find this report.
+          required: true
+        - label: I removed secrets and private source from the report.
+          required: true

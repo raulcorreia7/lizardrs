@@ -1,0 +1,8 @@
+blank_issues_enabled: false
+contact_links:
+  - name: Security vulnerability
+    url: https://github.com/raulcorreia7/lizardrs/security/advisories/new
+    about: Report security issues privately with GitHub's security advisory workflow.
+  - name: Installation guide
+    url: https://github.com/raulcorreia7/lizardrs/blob/main/docs/INSTALL.md
+    about: Supported install channels, archives, npm, Cargo, and package managers.
