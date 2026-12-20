@@ -72,6 +72,7 @@ struct PendingSingleArrow {
     body_start: usize,
     start_line: i64,
     branch: bool,
+    early: bool,
 }
 
 #[derive(Clone, Copy)]
@@ -220,7 +221,8 @@ pub fn analyze(
             .as_ref()
             .is_some_and(|declaration| {
                 declaration.body_start == index
-                    && (declaration.branch || declaration.name == "(anonymous)")
+                    && (declaration.branch
+                        || (declaration.name == "(anonymous)" && declaration.early))
                     && tokens[index].text != "{"
             })
         {
@@ -1434,35 +1436,49 @@ fn single_arrow(
     if !is_code(&tokens[parameter_index]) || !is_identifier(&tokens[parameter_index].text) {
         return None;
     }
-    let equal = previous_code(tokens, parameter_index)?;
-    let (name, branch) = if tokens[equal].text == ":" {
-        if let Some(name) = object_property_name(tokens, equal) {
-            (name, false)
-        } else if allow_branch && is_ternary_colon(tokens, equal) {
-            ("(anonymous)".to_owned(), true)
-        } else {
-            return None;
+    let prefix = previous_code(tokens, parameter_index);
+    let (name, branch) = match prefix.map(|index| tokens[index].text.as_str()) {
+        Some(":") => {
+            let equal = prefix.expect("colon prefix");
+            if let Some(name) = object_property_name(tokens, equal) {
+                (name, false)
+            } else if allow_branch && is_ternary_colon(tokens, equal) {
+                ("(anonymous)".to_owned(), true)
+            } else {
+                return None;
+            }
         }
-    } else if tokens[equal].text == "?" {
-        if !allow_branch {
-            return None;
+        Some("?") => {
+            if !allow_branch {
+                return None;
+            }
+            (
+                assignment_name_before(tokens, parameter_index)
+                    .unwrap_or_else(|| "(anonymous)".to_owned()),
+                true,
+            )
         }
-        (
-            ternary_assignment_name(tokens, parameter_index)
-                .unwrap_or_else(|| "(anonymous)".to_owned()),
-            true,
-        )
-    } else if tokens[equal].text == "(" {
-        ("(anonymous)".to_owned(), false)
-    } else {
-        if tokens[equal].text != "=" {
-            return None;
+        Some("(") => ("(anonymous)".to_owned(), false),
+        Some("=") => {
+            let equal = prefix.expect("assignment prefix");
+            let name_index = previous_code(tokens, equal)?;
+            if !is_code(&tokens[name_index]) || !is_identifier(&tokens[name_index].text) {
+                return None;
+            }
+            (tokens[name_index].text.clone(), false)
         }
-        let name_index = previous_code(tokens, equal)?;
-        if !is_code(&tokens[name_index]) || !is_identifier(&tokens[name_index].text) {
-            return None;
+        _ => {
+            if root_arrow_before(tokens, parameter_index)
+                || !single_arrow_prefix(tokens, parameter_index)
+            {
+                return None;
+            }
+            (
+                assignment_name_before(tokens, parameter_index)
+                    .unwrap_or_else(|| "(anonymous)".to_owned()),
+                false,
+            )
         }
-        (tokens[name_index].text.clone(), false)
     };
     Some(PendingSingleArrow {
         name,
@@ -1470,31 +1486,103 @@ fn single_arrow(
         body_start: next_code(tokens, arrow + 1)?,
         start_line,
         branch,
+        early: open_group_depth(tokens, parameter_index) > 0,
     })
 }
 
-fn ternary_assignment_name(tokens: &[Token], parameter: usize) -> Option<String> {
-    let mut depth = 0_usize;
+fn single_arrow_prefix(tokens: &[Token], parameter: usize) -> bool {
+    let Some(prefix) = previous_code(tokens, parameter) else {
+        return true;
+    };
+    let text = tokens[prefix].text.as_str();
+    if text == "=>" {
+        return false;
+    }
+    if matches!(text, "return" | "yield" | "await" | "async") {
+        return true;
+    }
+    !can_end_expression(&tokens[prefix]) && !matches!(text, "." | "?." | "new")
+}
+
+fn root_arrow_before(tokens: &[Token], parameter: usize) -> bool {
+    let mut parentheses = 0_usize;
+    let mut brackets = 0_usize;
+    let mut braces = 0_usize;
     for index in (0..parameter).rev() {
         if !is_code(&tokens[index]) {
             continue;
         }
-        match tokens[index].text.as_str() {
-            ")" | "]" | "}" => depth += 1,
-            "(" | "[" | "{" => {
-                if depth == 0 {
+        let text = tokens[index].text.as_str();
+        let at_root = parentheses == 0 && brackets == 0 && braces == 0;
+        if at_root && text == "=>" {
+            return true;
+        }
+        if at_root && matches!(text, ";" | "{" | "}" | "return" | "throw" | "case") {
+            return false;
+        }
+        match text {
+            ")" => parentheses += 1,
+            "(" => parentheses = parentheses.saturating_sub(1),
+            "]" => brackets += 1,
+            "[" => brackets = brackets.saturating_sub(1),
+            "}" => braces += 1,
+            "{" => braces = braces.saturating_sub(1),
+            _ => {}
+        }
+    }
+    false
+}
+
+fn assignment_name_before(tokens: &[Token], parameter: usize) -> Option<String> {
+    let mut parentheses = 0_usize;
+    let mut brackets = 0_usize;
+    let mut braces = 0_usize;
+    for index in (0..parameter).rev() {
+        if !is_code(&tokens[index]) {
+            continue;
+        }
+        let text = tokens[index].text.as_str();
+        let at_root = parentheses == 0 && brackets == 0 && braces == 0;
+        match text {
+            ")" => parentheses += 1,
+            "(" => {
+                if parentheses == 0 {
                     return None;
                 }
-                depth -= 1;
+                parentheses -= 1;
+                if parentheses == 0 && brackets == 0 && braces == 0
+                    && previous_code(tokens, index).is_some_and(|before| {
+                        is_identifier(&tokens[before].text)
+                            || matches!(tokens[before].text.as_str(), ")" | "]" | ">")
+                    })
+                {
+                    return None;
+                }
             }
-            "=" if depth == 0 => {
+            "]" => brackets += 1,
+            "[" => {
+                if brackets == 0 {
+                    return None;
+                }
+                brackets -= 1;
+            }
+            "}" => braces += 1,
+            "{" => {
+                if braces == 0 {
+                    return None;
+                }
+                braces -= 1;
+            }
+            "=" if at_root => {
                 let name_index = previous_code(tokens, index)?;
                 if !is_code(&tokens[name_index]) || !is_identifier(&tokens[name_index].text) {
                     return None;
                 }
                 return Some(tokens[name_index].text.clone());
             }
-            ";" if depth == 0 => return None,
+            "=>" | ";" | "return" | "throw" | "case" | "else" | "do" if at_root => {
+                return None;
+            }
             _ => {}
         }
     }

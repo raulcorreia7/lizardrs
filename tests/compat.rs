@@ -259,6 +259,25 @@ fn main() {
         (1, 1, 5)
     );
 
+    for (source, expected_name, expected_tokens) in [
+        ("x=>x;\n", "(anonymous)", 2),
+        ("x=>x\n", "(anonymous)", 1),
+        ("const f=async x=>x;\n", "f", 2),
+        ("const f=foo && x=>x;\n", "f", 2),
+        ("const f=foo(x) && x=>x;\n", "(anonymous)", 2),
+        ("const f=x=>y=>y;\n", "f", 4),
+        ("foo(x=>x);\n", "(anonymous)", 2),
+    ] {
+        let file = analyze_source_code("arrow.ts", source)
+            .expect("single-parameter arrow analysis should succeed");
+        assert_eq!(file.function_list.len(), 1, "source: {source}");
+        let function = &file.function_list[0];
+        assert_eq!(function.name, expected_name, "source: {source}");
+        assert_eq!(function.token_count, expected_tokens, "source: {source}");
+        assert_eq!(function.full_parameters.len(), 1, "source: {source}");
+        assert_eq!(function.full_parameters[0], "x", "source: {source}");
+    }
+
     for (filename, source, add_tokens) in [
         (
             "sample.swift",
