@@ -1,5 +1,6 @@
 """Capture original analyzer calls without changing their results."""
 
+from collections.abc import Iterator
 import json
 import os
 import struct
@@ -120,7 +121,11 @@ def _extension_names(processors):
 
 
 def _wrapped(self, filename, code):
-    names = _extension_names(self.processors)
+    processors = self.processors
+    if isinstance(processors, Iterator):
+        processors = list(processors)
+        self.processors = processors
+    names = _extension_names(processors)
     key = (filename, code, tuple(names))
     record = _CASES.setdefault(key, {
         "filename": filename,
