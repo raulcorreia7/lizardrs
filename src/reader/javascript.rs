@@ -277,6 +277,7 @@ pub fn analyze(
     let mut brace_dispositions = Vec::new();
     let mut function_keyword_line = 1_i64;
     let mut binding_defaults_handled = BTreeSet::new();
+    let mut type_annotation_indices = BTreeSet::new();
 
     let implied_semicolons = context
         .record_tokens
@@ -294,6 +295,7 @@ pub fn analyze(
         }
         if return_type_conditions.is_none() {
             if let Some(range) = return_type_condition_range(&tokens, index) {
+                type_annotation_indices.extend(range.0..=range.1);
                 return_type_conditions = Some(range);
             }
         }
@@ -375,8 +377,19 @@ pub fn analyze(
         if token.text == "function" {
             function_keyword_line = context.current_line;
             pending_function = javascript_declaration(&tokens, index, context.current_line);
+            if let Some(declaration) = &pending_function {
+                record_parameter_type_annotations(
+                    &tokens,
+                    declaration.open,
+                    declaration.parameters_end,
+                    &mut type_annotation_indices,
+                );
+            }
         }
-        if token.text == "(" && pending_arrow.is_none() {
+        if token.text == "("
+            && pending_arrow.is_none()
+            && !type_annotation_indices.contains(&index)
+        {
             pending_arrow = parenthesized_arrow(&tokens, index, context.current_line);
             if pending_arrow.is_none() && pending_function.is_none() {
                 if matches!(
@@ -408,8 +421,27 @@ pub fn analyze(
                         anonymous_arrow_declaration(&tokens, index, context.current_line);
                 }
             }
+            if let Some(declaration) = &pending_function {
+                record_parameter_type_annotations(
+                    &tokens,
+                    declaration.open,
+                    declaration.parameters_end,
+                    &mut type_annotation_indices,
+                );
+            }
+            if let Some(declaration) = &pending_arrow {
+                record_parameter_type_annotations(
+                    &tokens,
+                    declaration.open,
+                    declaration.parameters_end,
+                    &mut type_annotation_indices,
+                );
+            }
         }
-        if token.text == "=>" && pending_arrow.is_none() {
+        if token.text == "=>"
+            && pending_arrow.is_none()
+            && !type_annotation_indices.contains(&index)
+        {
             pending_single =
                 single_arrow(&tokens, index, context.current_line, expression_arrow.is_none());
         }
@@ -1232,6 +1264,62 @@ fn return_type_condition_range(tokens: &[Token], colon: usize) -> Option<(usize,
     let arrow = arrow_after_parameters(tokens, close)?;
     let end = previous_code(tokens, arrow)?;
     (end > colon).then_some((colon + 1, end))
+}
+
+fn record_parameter_type_annotations(
+    tokens: &[Token],
+    open: usize,
+    close: usize,
+    indices: &mut BTreeSet<usize>,
+) {
+    let mut depth = 0_usize;
+    let mut initializing = false;
+    for index in open + 1..close {
+        if !is_code(&tokens[index]) {
+            continue;
+        }
+        let text = tokens[index].text.as_str();
+        if depth == 0 && text == "=" {
+            initializing = true;
+            continue;
+        }
+        if depth == 0 && text == "," {
+            initializing = false;
+            continue;
+        }
+        if depth == 0 && text == ":" && !initializing {
+            if let Some(end) = parameter_type_end(tokens, index, close) {
+                if end > index {
+                    indices.extend(index + 1..=end);
+                }
+            }
+            continue;
+        }
+        match text {
+            "(" | "[" | "{" | "<" | "${" => depth += 1,
+            ")" | "]" | "}" | ">" => depth = depth.saturating_sub(1),
+            _ => {}
+        }
+    }
+}
+
+fn parameter_type_end(tokens: &[Token], colon: usize, close: usize) -> Option<usize> {
+    let mut depth = 0_usize;
+    for index in colon + 1..close {
+        if !is_code(&tokens[index]) {
+            continue;
+        }
+        let text = tokens[index].text.as_str();
+        if depth == 0 && matches!(text, "," | "=") {
+            return previous_code(tokens, index);
+        }
+        match text {
+            "(" | "[" | "{" | "<" | "${" => depth += 1,
+            ")" | "]" | "}" | ">" => depth = depth.saturating_sub(1),
+            _ => {}
+        }
+    }
+    previous_code(tokens, close)
 }
 
 fn type_only_region(tokens: &[Token], index: usize) -> Option<usize> {
