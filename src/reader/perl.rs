@@ -29,6 +29,7 @@ pub fn analyze(
     let mut awaiting_body: Option<usize> = None;
     let mut package_name: Option<String> = None;
     let mut package_pending = false;
+    let mut paren_depth = 0_usize;
 
     for index in 0..tokens.len() {
         let token = tokens[index].clone();
@@ -73,6 +74,13 @@ pub fn analyze(
                             context.current_line = actual_line;
                             context.pop_nesting();
                         }
+                    }
+                }
+                "(" => paren_depth += 1,
+                ")" => paren_depth = paren_depth.saturating_sub(1),
+                "?" | ":" => {
+                    if context.current_function.name != "*global*" && paren_depth == 0 {
+                        context.add_condition(1);
                     }
                 }
                 _ => {}
