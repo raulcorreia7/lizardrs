@@ -691,6 +691,12 @@ fn mark_python_keywords(tokens: &mut [Token]) {
             continue;
         }
         if tokens[index].is_whitespace() {
+            if delimiter_depth == 0
+                && !tokens[index].in_string
+                && (tokens[index].text.contains('\n') || tokens[index].text.contains('\r'))
+            {
+                at_line_start = true;
+            }
             index += 1;
             continue;
         }
@@ -821,6 +827,7 @@ fn lex_python(source: &str) -> Vec<Token> {
         let character = rest.chars().next().expect("nonempty remainder");
         if character == '\r' && !rest.starts_with("\r\n") {
             flush_code(source, segment_start, position, &mut result, TokenRole::Code);
+            result.push(Token::with_kind("\r", TokenKind::Whitespace));
             position += 1;
             segment_start = position;
             continue;

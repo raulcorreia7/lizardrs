@@ -45,7 +45,14 @@ pub fn get_extensions(names: &[String]) -> Result<Vec<Arc<dyn Extension>>, Strin
             "ignoreassert" => Arc::new(ignoreassert::IgnoreAssert),
             "io" => Arc::new(io::FanInOut),
             "mccabe" => Arc::new(mccabe::McCabe),
-            "nd" => Arc::new(nd::NestingDepth),
+            "nd" => {
+                let modified = names.iter().position(|name| name.eq_ignore_ascii_case("modified"));
+                let nd = names.iter().position(|name| name.eq_ignore_ascii_case("nd"));
+                Arc::new(nd::NestingDepth::new(
+                    modified.is_some(),
+                    matches!((modified, nd), (Some(modified), Some(nd)) if modified < nd),
+                ))
+            }
             "nonstrict" => Arc::new(nonstrict::NonStrict),
             "outside" => Arc::new(outside::Outside),
             "ns" => Arc::new(ns::NestedStructures),

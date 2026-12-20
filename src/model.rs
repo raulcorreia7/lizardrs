@@ -62,6 +62,7 @@ pub struct SourceToken {
     pub text: String,
     pub line: i64,
     pub member_name: bool,
+    pub soft_keyword: crate::token::SoftKeyword,
     pub optional: bool,
     pub ignored_condition: bool,
     pub indent: usize,
