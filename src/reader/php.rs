@@ -1,5 +1,6 @@
 use super::brace::function_body_open;
 use super::common::{is_code, matching_delimiter, next_code, previous_code};
+use super::let_item::fold_into_enclosing_function;
 use crate::analysis::AnalysisContext;
 use crate::reader::ReaderSpec;
 use crate::token::{tokenize_with_options, Token, TokenizeOptions};
@@ -38,6 +39,7 @@ struct PhpAnalyzer<'a> {
     attribute_depth: usize,
     attribute_forgive: Option<bool>,
     attribute_open_pending: bool,
+    attribute_function: bool,
 }
 
 impl<'a> PhpAnalyzer<'a> {
@@ -54,6 +56,7 @@ impl<'a> PhpAnalyzer<'a> {
             attribute_depth: 0,
             attribute_forgive: None,
             attribute_open_pending: false,
+            attribute_function: false,
         }
     }
 
@@ -92,6 +95,13 @@ impl<'a> PhpAnalyzer<'a> {
             self.attribute_forgive = Some(self.context.forgive);
             self.attribute_depth = 1;
             self.attribute_open_pending = true;
+            if self.awaiting_body.is_some() {
+                self.context.push_new_function("");
+                self.context.pending_function = false;
+                self.context.current_function.nloc = 0;
+                self.context.current_function.token_count = 0;
+                self.attribute_function = true;
+            }
         }
     }
 
@@ -138,6 +148,10 @@ impl<'a> PhpAnalyzer<'a> {
         self.attribute_depth = self.attribute_depth.saturating_sub(1);
         if self.attribute_depth != 0 {
             return;
+        }
+        if self.attribute_function {
+            fold_into_enclosing_function(self.context);
+            self.attribute_function = false;
         }
         if let Some(forgive) = self.attribute_forgive.take() {
             self.context.forgive = forgive;
