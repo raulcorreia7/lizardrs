@@ -1,4 +1,4 @@
-use super::common::{is_code, matching_delimiter, next_code};
+use super::common::{is_code, matching_delimiter, next_code, previous_code};
 use crate::analysis::AnalysisContext;
 use crate::reader::ReaderSpec;
 use crate::token::{tokenize_ruby, Token};
@@ -35,7 +35,8 @@ pub fn analyze(
             pending = ruby_method(&tokens, index, context.current_line);
         }
 
-        let starts_line = context.newline;
+        let starts_line = context.newline
+            || previous_code(&tokens, index).is_some_and(|previous| tokens[previous].text == ";");
         let processed = context.process_token(token);
         let actual_line = context.current_line;
         if pending.as_ref().is_some_and(|method| method.name_index == index) {
