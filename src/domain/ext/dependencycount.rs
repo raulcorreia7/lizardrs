@@ -1,6 +1,6 @@
+use crate::core::model::MetricValue;
 use crate::domain::context::AnalysisContext;
 use crate::domain::ext::{Column, Extension};
-use crate::core::model::MetricValue;
 use crate::lex::Token;
 
 pub struct DependencyCount;
@@ -73,10 +73,9 @@ impl Extension for DependencyCount {
         context
             .extension_counters
             .insert("dependency.expect".to_owned(), expect);
-        context.extension_counters.insert(
-            "dependency.import_as_counter".to_owned(),
-            import_as_counter,
-        );
+        context
+            .extension_counters
+            .insert("dependency.import_as_counter".to_owned(), import_as_counter);
         context
             .extension_lists
             .insert("dependency.imports".to_owned(), imports);
@@ -87,9 +86,11 @@ impl Extension for DependencyCount {
     }
 
     fn columns(&self) -> Vec<Column> {
-        vec![Column::new("dependency_count")
-            .caption(" dep cnt ")
-            .default(MetricValue::Integer(0))]
+        vec![
+            Column::new("dependency_count")
+                .caption(" dep cnt ")
+                .default(MetricValue::Integer(0)),
+        ]
     }
 }
 

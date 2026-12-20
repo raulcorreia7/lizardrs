@@ -6,11 +6,7 @@ pub fn csv(files: &[FileInfo], verbose: bool) -> String {
     csv_with_scheme(files, verbose, &OutputScheme::new())
 }
 
-pub fn csv_with_scheme(
-    files: &[FileInfo],
-    verbose: bool,
-    scheme: &OutputScheme,
-) -> String {
+pub fn csv_with_scheme(files: &[FileInfo], verbose: bool, scheme: &OutputScheme) -> String {
     let extension_items = scheme.extension_items();
     let mut total_functions = 0_usize;
     for file in files {
@@ -19,9 +15,9 @@ pub fn csv_with_scheme(
     let mut output = String::with_capacity(total_functions * 140 + 128);
     if verbose {
         output.push_str("NLOC,CCN,token,PARAM,length,location,file,function,long_name,start,end");
-        for idx in 0..extension_items.len() {
+        for item in extension_items {
             output.push(',');
-            match &extension_items[idx].caption {
+            match &item.caption {
                 Some(caption) => output.push_str(caption),
                 None => output.push_str("No_caption"),
             }
@@ -52,9 +48,9 @@ pub fn csv_with_scheme(
             push_csv_escaped(&mut output, &function.long_name);
             write!(output, "\",{},{}", function.start_line, function.end_line)
                 .expect("string write");
-            for idx in 0..extension_items.len() {
+            for item in extension_items {
                 output.push(',');
-                match function.metric(&extension_items[idx].value) {
+                match function.metric(&item.value) {
                     Some(value) => write!(output, "{value}").expect("string write"),
                     None => output.push_str("None"),
                 }
@@ -181,7 +177,10 @@ pub fn xml(files: &[FileInfo], verbose: bool) -> String {
 fn minidom_indent(xml: String) -> String {
     let mut output = String::new();
     for line in xml.lines() {
-        let spaces = line.chars().take_while(|character| *character == ' ').count();
+        let spaces = line
+            .chars()
+            .take_while(|character| *character == ' ')
+            .count();
         for _ in 0..spaces / 2 {
             output.push('\t');
         }
@@ -202,8 +201,7 @@ fn xml_average(output: &mut String, label: &str, value: f64) {
 }
 
 fn xml_sum(output: &mut String, label: &str, value: i64) {
-    writeln!(output, "    <sum label=\"{label}\" value=\"{value}\"/>")
-        .expect("string write");
+    writeln!(output, "    <sum label=\"{label}\" value=\"{value}\"/>").expect("string write");
 }
 
 fn python_float(value: f64) -> String {
@@ -217,8 +215,7 @@ fn python_float(value: f64) -> String {
 pub fn checkstyle(files: &[FileInfo]) -> String {
     let mut output = String::from("<?xml version=\"1.0\" ?>\n<checkstyle version=\"4.3\">\n");
     for file in files {
-        writeln!(output, "  <file name=\"{}\">", xml_escape(&file.filename))
-            .expect("string write");
+        writeln!(output, "  <file name=\"{}\">", xml_escape(&file.filename)).expect("string write");
         for function in &file.function_list {
             let message = format!(
                 "{} has {} NLOC, {} CCN, {} token, {} PARAM, {} length",

@@ -1,5 +1,5 @@
 use lizardrs::{
-    available_parallelism, execute_indexed, EngineBuilder, FileInfo, FunctionInfo, MetricValue,
+    EngineBuilder, FileInfo, FunctionInfo, MetricValue, available_parallelism, execute_indexed,
 };
 use std::collections::{BTreeMap, BTreeSet};
 use std::env;
@@ -35,10 +35,11 @@ fn evaluate_line(line: &str, filter: Option<&str>) -> CaseOutcome {
         Ok(case) => case,
         Err(error) => return CaseOutcome::ParseError(format!("parse error: {error}")),
     };
-    if let Some(needle) = filter {
-        if !case.filename.contains(needle) && !case.tests.contains(needle) {
-            return CaseOutcome::Skipped;
-        }
+    if let Some(needle) = filter
+        && !case.filename.contains(needle)
+        && !case.tests.contains(needle)
+    {
+        return CaseOutcome::Skipped;
     }
     let mut builder = EngineBuilder::new();
     for ext in &case.extensions {
@@ -79,8 +80,8 @@ fn evaluate_line(line: &str, filter: Option<&str>) -> CaseOutcome {
 }
 
 fn main() {
-    let path = env::var("LIZARD_VECTORS")
-        .unwrap_or_else(|_| "tests/original/vectors.tsv".to_owned());
+    let path =
+        env::var("LIZARD_VECTORS").unwrap_or_else(|_| "tests/original/vectors.tsv".to_owned());
     let input = fs::read_to_string(&path).expect("read original vectors");
     let report_only = env::var_os("LIZARD_REPORT_ONLY").is_some();
     let filter = env::var("LIZARD_FILTER").ok();
@@ -165,7 +166,8 @@ fn main() {
         parse_errors
     );
     let mut extension_summary: Vec<(String, usize)> = failed_extensions.into_iter().collect();
-    extension_summary.sort_by(|left, right| right.1.cmp(&left.1).then_with(|| left.0.cmp(&right.0)));
+    extension_summary
+        .sort_by(|left, right| right.1.cmp(&left.1).then_with(|| left.0.cmp(&right.0)));
     for (name, count) in extension_summary.into_iter().take(20) {
         println!("failed_extension {count} {name}");
     }
@@ -188,10 +190,7 @@ fn parse_case(line: &str) -> Result<Case, String> {
     let extensions = if extension_text.is_empty() {
         Vec::new()
     } else {
-        extension_text
-            .split(',')
-            .map(str::to_owned)
-            .collect()
+        extension_text.split(',').map(str::to_owned).collect()
     };
     Ok(Case {
         filename: decode_hex(fields[0])?,
@@ -235,11 +234,7 @@ fn function_metric_names(extensions: &[String]) -> BTreeSet<String> {
             ],
             "exitcount" => &["exit_count"],
             "gotocount" => &["goto_count"],
-            "halstead" => &[
-                "halstead_difficulty",
-                "halstead_effort",
-                "halstead_volume",
-            ],
+            "halstead" => &["halstead_difficulty", "halstead_effort", "halstead_volume"],
             "io" => &["fan_in", "fan_out", "general_fan_out"],
             "ns" => &["max_nested_structures"],
             "statementcount" => &["statement_count"],
@@ -393,7 +388,7 @@ fn encode_hex(text: &str) -> String {
 }
 
 fn decode_hex(text: &str) -> Result<String, String> {
-    if text.len() % 2 != 0 {
+    if !text.len().is_multiple_of(2) {
         return Err("odd hexadecimal length".to_owned());
     }
     let mut bytes = Vec::with_capacity(text.len() / 2);

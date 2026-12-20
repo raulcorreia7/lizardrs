@@ -4,8 +4,8 @@ use std::path::Path;
 
 use lizardrs::output::modern::{json_report, sarif_report};
 use lizardrs::{
-    file_stat, parse_unified_diff, AnalysisCache, CustomBlockStyle, CustomLanguageRule,
-    EngineBuilder, ProjectConfig, ThresholdPreset,
+    AnalysisCache, CustomBlockStyle, CustomLanguageRule, EngineBuilder, ProjectConfig,
+    ThresholdPreset, file_stat, parse_unified_diff,
 };
 
 fn check_per_language_presets() {
@@ -62,10 +62,7 @@ hash_comments = true
     let config = ProjectConfig::parse_toml(toml).expect("valid TOML config");
     assert_eq!(config.preset, ThresholdPreset::Recommended);
     assert_eq!(config.exclude_patterns, vec!["*/generated/*".to_owned()]);
-    assert_eq!(
-        config.thresholds_for_languages(&["rust".to_owned()]).ccn,
-        9
-    );
+    assert_eq!(config.thresholds_for_languages(&["rust".to_owned()]).ccn, 9);
     assert_eq!(
         config.thresholds_for_languages(&["rust".to_owned()]).params,
         5
@@ -80,7 +77,8 @@ hash_comments = true
         .build()
         .expect("build engine");
 
-    let mini_code = "func compute(a, b) {\n    if (a and b) {\n        while (a) { a = a - 1; }\n    }\n}\n";
+    let mini_code =
+        "func compute(a, b) {\n    if (a and b) {\n        while (a) { a = a - 1; }\n    }\n}\n";
     let mini_res = engine
         .analyze_source("sample.mini", mini_code)
         .expect("analyze custom brace language");
@@ -116,7 +114,9 @@ fn check_json_and_sarif_outputs() {
     assert!(json.contains("\"preset\": \"recommended\""));
     assert!(json.contains("\"name\": \"hot\""));
     assert!(json.contains("\"cognitive_complexity\":"));
-    assert!(json.contains("\"warnings\": [{\"metric\": \"parameter_count\", \"actual\": 7, \"limit\": 6}]"));
+    assert!(json.contains(
+        "\"warnings\": [{\"metric\": \"parameter_count\", \"actual\": 7, \"limit\": 6}]"
+    ));
 
     let sarif = sarif_report(&files, engine.config(), &cli_overrides);
     assert!(sarif.contains("\"version\": \"2.1.0\""));
@@ -178,7 +178,10 @@ fn check_persistent_analysis_cache() {
     assert_eq!(cached_hit.function_list[0].cyclomatic_complexity, 2);
 
     let second = engine.analyze_paths(&paths);
-    assert_eq!(second[0].function_list[0].name, first[0].function_list[0].name);
+    assert_eq!(
+        second[0].function_list[0].name,
+        first[0].function_list[0].name
+    );
     assert_eq!(second[0].nloc, first[0].nloc);
 
     let _ = fs::remove_dir_all(&tmp);

@@ -1,6 +1,6 @@
-use crate::domain::lang::let_item::{fold_into_enclosing_function, ArmTracker};
 use crate::domain::context::AnalysisContext;
 use crate::domain::lang::ReaderSpec;
+use crate::domain::lang::let_item::{ArmTracker, fold_into_enclosing_function};
 use crate::lex::{Token, TokenKind};
 
 pub static SPEC: ReaderSpec = ReaderSpec {
@@ -171,7 +171,12 @@ fn tokenize(source: &str) -> Vec<Token> {
 
         // Char literal 'a' or '\n' vs generic tick 'a
         if b == b'\'' {
-            if i + 2 < len && bytes[i + 1] != b'\\' && bytes[i + 1] != b'\'' && bytes[i + 1] != b'\n' && bytes[i + 2] == b'\'' {
+            if i + 2 < len
+                && bytes[i + 1] != b'\\'
+                && bytes[i + 1] != b'\''
+                && bytes[i + 1] != b'\n'
+                && bytes[i + 2] == b'\''
+            {
                 raw.push(Token::new(&source[i..i + 3]));
                 i += 3;
                 continue;
@@ -199,7 +204,10 @@ fn tokenize(source: &str) -> Vec<Token> {
         }
 
         // Single non-operator brackets / comma / semicolon / hash
-        if matches!(b, b'(' | b')' | b'[' | b']' | b'{' | b'}' | b',' | b';' | b'#') {
+        if matches!(
+            b,
+            b'(' | b')' | b'[' | b']' | b'{' | b'}' | b',' | b';' | b'#'
+        ) {
             raw.push(Token::new(&source[i..i + 1]));
             i += 1;
             continue;
@@ -272,9 +280,7 @@ fn tokenize(source: &str) -> Vec<Token> {
             out.push(token);
         } else if in_directive {
             continue;
-        } else if token.is_whitespace() {
-            out.push(token);
-        } else if token.is_comment() {
+        } else if token.is_whitespace() || token.is_comment() {
             out.push(token);
         } else {
             if at_line_start && token.text == "#" {
@@ -452,10 +458,7 @@ impl FSharpMachine {
         if self.depth != 0 {
             return false;
         }
-        if self.attribute_item
-            && self.last_token.as_deref() == Some(">]")
-            && is_heading(token)
-        {
+        if self.attribute_item && self.last_token.as_deref() == Some(">]") && is_heading(token) {
             self.items.reheaded(token);
             return true;
         }

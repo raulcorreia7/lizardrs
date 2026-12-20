@@ -43,7 +43,10 @@ impl Extension for CPre {
                 for _ in 0..token.text.matches('\n').count() {
                     result.push(Token::newline());
                 }
-            } else if !(if_stack.last().is_some_and(|last| last.starts_with("#elif"))) {
+            } else if !(if_stack
+                .last()
+                .is_some_and(|last| last.starts_with("#elif")))
+            {
                 result.push(token);
             }
         }

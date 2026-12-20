@@ -1,7 +1,7 @@
 use lizardrs::output::ReportOptions;
 use lizardrs::{
-    detect_duplicates, detect_duplicates_with_threshold, get_all_source_files, Engine,
-    EngineBuilder, FileInfo, LizardError, ScanRequest,
+    Engine, EngineBuilder, FileInfo, LizardError, ScanRequest, detect_duplicates,
+    detect_duplicates_with_threshold, get_all_source_files,
 };
 use std::collections::BTreeMap;
 
@@ -104,7 +104,10 @@ fn main() {
         .iter()
         .find(|function| function.name == "main")
         .expect("Python main function");
-    assert_eq!((main.nloc, main.token_count, main.start_line, main.end_line), (2, 11, 6, 7));
+    assert_eq!(
+        (main.nloc, main.token_count, main.start_line, main.end_line),
+        (2, 11, 6, 7)
+    );
     assert_eq!(main.long_name, "main( )");
 
     for (filename, source, add_tokens, main_tokens) in [
@@ -236,7 +239,12 @@ fn main() {
             .find(|function| function.name == "main")
             .expect("arrow main function");
         assert_eq!(
-            (main.nloc, main.cyclomatic_complexity, main.token_count, main.parameter_count()),
+            (
+                main.nloc,
+                main.cyclomatic_complexity,
+                main.token_count,
+                main.parameter_count()
+            ),
             (1, 1, 10, 0)
         );
         assert_eq!(main.long_name, "main ( )");
@@ -247,7 +255,12 @@ fn main() {
                 .find(|function| function.name == "inc")
                 .expect("single-parameter arrow");
             assert_eq!(
-                (inc.nloc, inc.cyclomatic_complexity, inc.token_count, inc.parameter_count()),
+                (
+                    inc.nloc,
+                    inc.cyclomatic_complexity,
+                    inc.token_count,
+                    inc.parameter_count()
+                ),
                 (1, 1, 4, 1)
             );
             assert_eq!(inc.long_name, "inc");
@@ -262,7 +275,11 @@ fn main() {
         .find(|function| function.name == "(anonymous)")
         .expect("anonymous arrow function");
     assert_eq!(
-        (callback.nloc, callback.cyclomatic_complexity, callback.token_count),
+        (
+            callback.nloc,
+            callback.cyclomatic_complexity,
+            callback.token_count
+        ),
         (1, 1, 5)
     );
 
@@ -317,7 +334,8 @@ fn main() {
             31,
         ),
     ] {
-        let file = analyze_source_code(filename, source).expect("Swift/Kotlin analysis should succeed");
+        let file =
+            analyze_source_code(filename, source).expect("Swift/Kotlin analysis should succeed");
         assert_eq!(file.function_list.len(), 2);
         let add = file
             .function_list
@@ -341,7 +359,12 @@ fn main() {
             .find(|function| function.name == "main")
             .expect("Swift/Kotlin main function");
         assert_eq!(
-            (main.nloc, main.cyclomatic_complexity, main.token_count, main.parameter_count()),
+            (
+                main.nloc,
+                main.cyclomatic_complexity,
+                main.token_count,
+                main.parameter_count()
+            ),
             (3, 1, 14, 0)
         );
         assert_eq!((main.start_line, main.end_line), (7, 9));
@@ -444,7 +467,12 @@ fn main() {
             .find(|function| function.name == "main")
             .expect("Dart/PHP main function");
         assert_eq!(
-            (main.nloc, main.cyclomatic_complexity, main.token_count, main.parameter_count()),
+            (
+                main.nloc,
+                main.cyclomatic_complexity,
+                main.token_count,
+                main.parameter_count()
+            ),
             (1, 1, 12, 0)
         );
         assert_eq!((main.start_line, main.end_line), (main_line, main_line));
@@ -490,7 +518,12 @@ fn main() {
         .find(|function| function.name == "main")
         .expect("Ruby main function");
     assert_eq!(
-        (main.nloc, main.cyclomatic_complexity, main.token_count, main.parameter_count()),
+        (
+            main.nloc,
+            main.cyclomatic_complexity,
+            main.token_count,
+            main.parameter_count()
+        ),
         (3, 1, 9, 0)
     );
     assert_eq!((main.start_line, main.end_line), (8, 10));
@@ -501,7 +534,11 @@ fn main() {
     assert_eq!(empty_ruby.function_list.len(), 1);
     let empty_main = &empty_ruby.function_list[0];
     assert_eq!(
-        (empty_main.nloc, empty_main.token_count, empty_main.parameter_count()),
+        (
+            empty_main.nloc,
+            empty_main.token_count,
+            empty_main.parameter_count()
+        ),
         (2, 4, 0)
     );
     assert_eq!(empty_main.long_name, "main )");
@@ -526,13 +563,19 @@ fn main() {
         .find(|function| function.name == "choose")
         .expect("modifier Ruby function");
     assert_eq!(
-        (choose.nloc, choose.cyclomatic_complexity, choose.token_count),
+        (
+            choose.nloc,
+            choose.cyclomatic_complexity,
+            choose.token_count
+        ),
         (3, 2, 9)
     );
-    assert!(modifier_ruby
-        .function_list
-        .iter()
-        .any(|function| function.name == "main"));
+    assert!(
+        modifier_ruby
+            .function_list
+            .iter()
+            .any(|function| function.name == "main")
+    );
 
     let lua = analyze_source_code(
         "sample.lua",
@@ -573,7 +616,12 @@ fn main() {
         .find(|function| function.name == "main")
         .expect("Lua main function");
     assert_eq!(
-        (main.nloc, main.cyclomatic_complexity, main.token_count, main.parameter_count()),
+        (
+            main.nloc,
+            main.cyclomatic_complexity,
+            main.token_count,
+            main.parameter_count()
+        ),
         (3, 1, 11, 0)
     );
     assert_eq!((main.start_line, main.end_line), (8, 10));
@@ -617,7 +665,12 @@ fn main() {
         .find(|function| function.name == "main")
         .expect("Perl main function");
     assert_eq!(
-        (main.nloc, main.cyclomatic_complexity, main.token_count, main.parameter_count()),
+        (
+            main.nloc,
+            main.cyclomatic_complexity,
+            main.token_count,
+            main.parameter_count()
+        ),
         (3, 1, 10, 0)
     );
     assert_eq!((main.start_line, main.end_line), (7, 9));
@@ -663,7 +716,8 @@ fn main() {
             4,
         ),
     ] {
-        let file = analyze_source_code(filename, source).expect("Zig/Scala analysis should succeed");
+        let file =
+            analyze_source_code(filename, source).expect("Zig/Scala analysis should succeed");
         assert_eq!(file.function_list.len(), 2);
         let add = file
             .function_list
@@ -725,7 +779,12 @@ fn main() {
         .find(|function| function.name == "main")
         .expect("Groovy main function");
     assert_eq!(
-        (main.nloc, main.cyclomatic_complexity, main.token_count, main.parameter_count()),
+        (
+            main.nloc,
+            main.cyclomatic_complexity,
+            main.token_count,
+            main.parameter_count()
+        ),
         (1, 1, 11, 0)
     );
     assert_eq!((main.start_line, main.end_line), (5, 5));
@@ -767,7 +826,8 @@ fn main() {
             (6, 7),
         ),
     ] {
-        let file = analyze_source_code(filename, source).expect("Solidity/GDScript analysis should succeed");
+        let file = analyze_source_code(filename, source)
+            .expect("Solidity/GDScript analysis should succeed");
         assert_eq!(file.function_list.len(), 2);
         let add = file
             .function_list
@@ -882,11 +942,7 @@ fn main() {
     assert_eq!((method.start_line, method.end_line), (7, 10));
 
     for (filename, source, main_tokens) in [
-        (
-            "literal.erl",
-            "add(A, B) -> 1.\nmain() -> 2.\n",
-            7,
-        ),
+        ("literal.erl", "add(A, B) -> 1.\nmain() -> 2.\n", 7),
         (
             "sample.erl",
             "add(A, B) -> A + B.\nmain() -> add(1, 2).\n",
@@ -917,7 +973,12 @@ fn main() {
             .find(|function| function.name == "main")
             .expect("Erlang main function");
         assert_eq!(
-            (main.nloc, main.cyclomatic_complexity, main.token_count, main.parameter_count()),
+            (
+                main.nloc,
+                main.cyclomatic_complexity,
+                main.token_count,
+                main.parameter_count()
+            ),
             (1, 1, main_tokens, 0)
         );
         assert_eq!(main.long_name, "main( )");
@@ -961,7 +1022,12 @@ fn main() {
         .find(|function| function.name == "main")
         .expect("Fortran main function");
     assert_eq!(
-        (main.nloc, main.cyclomatic_complexity, main.token_count, main.parameter_count()),
+        (
+            main.nloc,
+            main.cyclomatic_complexity,
+            main.token_count,
+            main.parameter_count()
+        ),
         (3, 1, 6, 0)
     );
     assert_eq!((main.start_line, main.end_line), (7, 9));
@@ -1004,7 +1070,12 @@ fn main() {
         .find(|function| function.name == "Main")
         .expect("Structured Text Main function");
     assert_eq!(
-        (main.nloc, main.cyclomatic_complexity, main.token_count, main.parameter_count()),
+        (
+            main.nloc,
+            main.cyclomatic_complexity,
+            main.token_count,
+            main.parameter_count()
+        ),
         (3, 1, 4, 0)
     );
     assert_eq!((main.start_line, main.end_line), (6, 8));
@@ -1048,7 +1119,12 @@ fn main() {
         .find(|function| function.name == "main")
         .expect("R main function");
     assert_eq!(
-        (main.nloc, main.cyclomatic_complexity, main.token_count, main.parameter_count()),
+        (
+            main.nloc,
+            main.cyclomatic_complexity,
+            main.token_count,
+            main.parameter_count()
+        ),
         (3, 1, 17, 0)
     );
     assert_eq!((main.start_line, main.end_line), (7, 9));
@@ -1118,8 +1194,16 @@ fn main() {
     assert_eq!((main.start_line, main.end_line), (4, 6));
 
     for (filename, source, main_parameters) in [
-        ("sample.ml", "let add a b = a + b\nlet main () = add 1 2\n", 1),
-        ("sample.fs", "let add a b = a + b\nlet main () = add 1 2\n", 0),
+        (
+            "sample.ml",
+            "let add a b = a + b\nlet main () = add 1 2\n",
+            1,
+        ),
+        (
+            "sample.fs",
+            "let add a b = a + b\nlet main () = add 1 2\n",
+            0,
+        ),
     ] {
         let file = analyze_source_code(filename, source).expect("OCaml/F# analysis should succeed");
         assert_eq!(file.function_list.len(), 2);
@@ -1145,7 +1229,12 @@ fn main() {
             .find(|function| function.name == "main")
             .expect("OCaml/F# main function");
         assert_eq!(
-            (main.nloc, main.cyclomatic_complexity, main.token_count, main.parameter_count()),
+            (
+                main.nloc,
+                main.cyclomatic_complexity,
+                main.token_count,
+                main.parameter_count()
+            ),
             (1, 1, 7, main_parameters)
         );
         assert_eq!(main.long_name, "main ()");
@@ -1240,7 +1329,12 @@ fn main() {
         .find(|function| function.name == "add")
         .expect("Svelte add function");
     assert_eq!(
-        (add.nloc, add.cyclomatic_complexity, add.token_count, add.parameter_count()),
+        (
+            add.nloc,
+            add.cyclomatic_complexity,
+            add.token_count,
+            add.parameter_count()
+        ),
         (3, 1, 12, 2)
     );
     assert_eq!((add.start_line, add.end_line), (2, 4));
@@ -1274,8 +1368,8 @@ fn main() {
         "}\n",
     );
     for filename in ["sample.java", "sample.cs"] {
-        let file = analyze_source_code(filename, c_like_source)
-            .expect("C-like analysis should succeed");
+        let file =
+            analyze_source_code(filename, c_like_source).expect("C-like analysis should succeed");
         let add = file
             .function_list
             .iter()
@@ -1386,7 +1480,7 @@ fn main() {
     let duplicate_file = dup_engine
         .analyze_source("f3.cpp", &duplicate_source)
         .expect("duplicate analysis should succeed");
-    let duplicate_report = detect_duplicates(&[duplicate_file.clone()]);
+    let duplicate_report = detect_duplicates(std::slice::from_ref(&duplicate_file));
     assert_eq!(duplicate_report.blocks.len(), 1);
     assert_eq!(duplicate_report.blocks[0].len(), 4);
     let duplicate_lines: Vec<(i64, i64)> = duplicate_report.blocks[0]
@@ -1394,8 +1488,14 @@ fn main() {
         .map(|snippet| (snippet.start_line, snippet.end_line))
         .collect();
     assert_eq!(duplicate_lines, vec![(1, 6), (7, 12), (13, 18), (19, 24)]);
-    assert_eq!(format!("{:.2}%", duplicate_report.duplicate_rate * 100.0), "98.67%");
-    assert_eq!(format!("{:.2}%", duplicate_report.unique_rate * 100.0), "31.40%");
+    assert_eq!(
+        format!("{:.2}%", duplicate_report.duplicate_rate * 100.0),
+        "98.67%"
+    );
+    assert_eq!(
+        format!("{:.2}%", duplicate_report.unique_rate * 100.0),
+        "31.40%"
+    );
     let threshold_file = dup_engine
         .analyze_source("f3.cpp", &duplicate_function.repeat(3))
         .expect("threshold duplicate analysis should succeed");
@@ -1403,7 +1503,10 @@ fn main() {
     assert_eq!(threshold_report.blocks.len(), 1);
     assert_eq!(threshold_report.blocks[0].len(), 3);
     assert_eq!(
-        (threshold_report.blocks[0][0].start_line, threshold_report.blocks[0][0].end_line),
+        (
+            threshold_report.blocks[0][0].start_line,
+            threshold_report.blocks[0][0].end_line
+        ),
         (1, 6)
     );
 
@@ -1430,10 +1533,9 @@ fn main() {
         .expect("write duplicate fixture");
     std::fs::write(root.join("skip.c"), "int skipped() { return 0; }\n")
         .expect("write ignored fixture");
-    std::fs::write(root.join("nested/b.rs"), "fn b() -> i32 { 1 }\n")
-        .expect("write Rust fixture");
+    std::fs::write(root.join("nested/b.rs"), "fn b() -> i32 { 1 }\n").expect("write Rust fixture");
     let root_arg = root.to_string_lossy().into_owned();
-    let discovered = get_all_source_files(&[root_arg.clone()], &[], &[], true);
+    let discovered = get_all_source_files(std::slice::from_ref(&root_arg), &[], &[], true);
     assert_eq!(
         discovered,
         vec![
@@ -1442,9 +1544,7 @@ fn main() {
         ]
     );
     let without_ignore = get_all_source_files(&[root_arg], &[], &[], false);
-    assert!(without_ignore
-        .iter()
-        .any(|path| path.ends_with("skip.c")));
+    assert!(without_ignore.iter().any(|path| path.ends_with("skip.c")));
     std::fs::remove_dir_all(root).expect("remove discovery fixture");
 
     let cpp = analyze_source_code("a.cpp", "struct A { void foo() const && {} };\n")
@@ -1466,11 +1566,9 @@ fn main() {
     assert_eq!(twig.function_list.len(), 1);
     assert_eq!(twig.function_list[0].name, "(template)");
 
-    let twig_block = analyze_source_code(
-        "page.twig",
-        "{% block b %}{{ a ? b : c }}{% endblock %}\n",
-    )
-    .expect("Twig block analysis should succeed");
+    let twig_block =
+        analyze_source_code("page.twig", "{% block b %}{{ a ? b : c }}{% endblock %}\n")
+            .expect("Twig block analysis should succeed");
     assert_eq!(twig_block.function_list.len(), 1);
     assert_eq!(twig_block.function_list[0].name, "b");
     assert_eq!(twig_block.function_list[0].cyclomatic_complexity, 2);
@@ -1501,10 +1599,8 @@ fn main() {
     #[cfg(unix)]
     {
         use std::os::unix::fs::symlink;
-        let cycle_root = std::env::temp_dir().join(format!(
-            "lizardrs-cycle-{}",
-            std::process::id()
-        ));
+        let cycle_root =
+            std::env::temp_dir().join(format!("lizardrs-cycle-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&cycle_root);
         let sub = cycle_root.join("sub");
         std::fs::create_dir_all(&sub).expect("create symlink cycle dir");

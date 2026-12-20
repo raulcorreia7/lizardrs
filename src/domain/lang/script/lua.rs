@@ -5,7 +5,9 @@ use crate::lex::{Token, TokenKind};
 pub static SPEC: ReaderSpec = ReaderSpec {
     extensions: &["lua"],
     language_names: &["lua"],
-    conditions: &["if", "elseif", "until", "for", "while", "and", "or", "||", "&&", "?"],
+    conditions: &[
+        "if", "elseif", "until", "for", "while", "and", "or", "||", "&&", "?",
+    ],
     tokenize,
     tokenize_with_filename: None,
     conditions_case_insensitive: false,
@@ -75,12 +77,12 @@ fn tokenize(source: &str) -> Vec<Token> {
         }
 
         // Lua long bracket string [=[...]=]
-        if b == b'[' {
-            if let Some(end) = match_long_bracket(bytes, i) {
-                result.push(Token::new(&source[i..end]));
-                i = end;
-                continue;
-            }
+        if b == b'['
+            && let Some(end) = match_long_bracket(bytes, i)
+        {
+            result.push(Token::new(&source[i..end]));
+            i = end;
+            continue;
         }
 
         // Lua integer division `//` (not a comment in Lua!)
@@ -187,7 +189,10 @@ fn tokenize(source: &str) -> Vec<Token> {
             }
             result.push(Token::new(&source[start..i]));
         } else if ch.is_whitespace() {
-            result.push(Token::with_kind(&source[i..i + ch_len], TokenKind::Whitespace));
+            result.push(Token::with_kind(
+                &source[i..i + ch_len],
+                TokenKind::Whitespace,
+            ));
             i += ch_len;
         } else {
             result.push(Token::new(&source[i..i + ch_len]));
@@ -217,8 +222,8 @@ fn match_combined_symbol(rest: &[u8]) -> Option<usize> {
 
 fn ends_value(token: &str) -> bool {
     const EXPR_KEYWORDS: &[&str] = &[
-        "and", "or", "not", "then", "else", "elsif", "do", "begin", "ensure", "case", "when",
-        "in", "if", "unless", "while", "until", "for",
+        "and", "or", "not", "then", "else", "elsif", "do", "begin", "ensure", "case", "when", "in",
+        "if", "unless", "while", "until", "for",
     ];
     if EXPR_KEYWORDS.contains(&token) {
         return false;
@@ -325,12 +330,7 @@ fn pop_frame(stack: &mut Vec<Frame>, context: &mut AnalysisContext) {
     }
 }
 
-fn step(
-    stack: &mut Vec<Frame>,
-    token: &str,
-    was_newline: bool,
-    context: &mut AnalysisContext,
-) {
+fn step(stack: &mut Vec<Frame>, token: &str, was_newline: bool, context: &mut AnalysisContext) {
     loop {
         let state = stack
             .last()
@@ -417,8 +417,8 @@ fn step(
                 return;
             }
             State::IfModifier { mut br_count } => {
-                let is_nl = was_newline
-                    || stack.last().and_then(|f| f.last_token.as_deref()) == Some(";");
+                let is_nl =
+                    was_newline || stack.last().and_then(|f| f.last_token.as_deref()) == Some(";");
                 if is_nl || (token == "}" && br_count == 0) {
                     stack.last_mut().expect("frame").state = State::Global;
                     continue;
@@ -469,8 +469,8 @@ fn step(
                     return;
                 }
                 // Enter body and re-dispatch current token!
-                let parent_is_loop_header = stack.len() >= 2
-                    && matches!(stack[stack.len() - 2].state, State::ForWhile);
+                let parent_is_loop_header =
+                    stack.len() >= 2 && matches!(stack[stack.len() - 2].state, State::ForWhile);
                 let kind = if parent_is_loop_header {
                     FrameKind::LoopHeaderFunction
                 } else {
@@ -491,8 +491,8 @@ fn step(
                     return;
                 }
                 context.add_to_long_name(" )");
-                let parent_is_loop_header = stack.len() >= 2
-                    && matches!(stack[stack.len() - 2].state, State::ForWhile);
+                let parent_is_loop_header =
+                    stack.len() >= 2 && matches!(stack[stack.len() - 2].state, State::ForWhile);
                 let kind = if parent_is_loop_header {
                     FrameKind::LoopHeaderFunction
                 } else {

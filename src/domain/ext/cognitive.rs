@@ -1,6 +1,6 @@
 use super::cognitive_profile::CognitiveProfile;
-use crate::domain::ext::{Column, Extension};
 use crate::core::model::{FileInfo, FunctionInfo, MetricValue, SourceToken};
+use crate::domain::ext::{Column, Extension};
 
 pub struct Cognitive;
 
@@ -22,7 +22,13 @@ impl Extension for Cognitive {
         let gated = file.language_names.iter().any(|name| {
             matches!(
                 name.as_str(),
-                "cpp" | "java" | "csharp" | "objectivec" | "objective-c" | "objc" | "ttcn"
+                "cpp"
+                    | "java"
+                    | "csharp"
+                    | "objectivec"
+                    | "objective-c"
+                    | "objc"
+                    | "ttcn"
                     | "swift"
             )
         });
@@ -57,10 +63,12 @@ impl Extension for Cognitive {
     }
 
     fn columns(&self) -> Vec<Column> {
-        vec![Column::new("cognitive_complexity")
-            .caption(" CogC ")
-            .average_caption(" Avg.CogC ")
-            .default(MetricValue::Integer(0))]
+        vec![
+            Column::new("cognitive_complexity")
+                .caption(" CogC ")
+                .average_caption(" Avg.CogC ")
+                .default(MetricValue::Integer(0)),
+        ]
     }
 }
 
@@ -150,6 +158,7 @@ struct CognitiveCounter<'a> {
 }
 
 impl<'a> CognitiveCounter<'a> {
+    #[allow(clippy::too_many_arguments)]
     fn new(
         function_name: &'a str,
         filename: &str,
@@ -233,17 +242,21 @@ impl<'a> CognitiveCounter<'a> {
                     && self.paren_depth == 0
                     && self.bracket_depth == 0
                     && self.previous.as_deref() != Some(",")
+                    && let Some(top) = self.frames.last()
+                    && !top.closing
+                    && top.phase == Phase::Body
+                    && !top.braced
                 {
-                    if let Some(top) = self.frames.last() {
-                        if !top.closing && top.phase == Phase::Body && !top.braced {
-                            let ternary_in_brace_head = top.kind == FrameKind::Ternary
-                                && !self.profile.paren_heads()
-                                && self.frames.iter().rev().find(|f| f.kind != FrameKind::Ternary)
-                                    .is_some_and(|f| f.phase == Phase::Head);
-                            if !ternary_in_brace_head {
-                                self.newline_statement_end();
-                            }
-                        }
+                    let ternary_in_brace_head = top.kind == FrameKind::Ternary
+                        && !self.profile.paren_heads()
+                        && self
+                            .frames
+                            .iter()
+                            .rev()
+                            .find(|f| f.kind != FrameKind::Ternary)
+                            .is_some_and(|f| f.phase == Phase::Head);
+                    if !ternary_in_brace_head {
+                        self.newline_statement_end();
                     }
                 }
             }
@@ -252,20 +265,18 @@ impl<'a> CognitiveCounter<'a> {
                 continue;
             }
             self.resolve_closing_for(token);
-            if !self.indented_language && text != "{" {
-                if let Some(top_idx) = self
+            if !self.indented_language
+                && text != "{"
+                && let Some(top_idx) = self
                     .frames
                     .iter()
                     .rposition(|frame| frame.kind != FrameKind::Ternary)
-                {
-                    if self.frames[top_idx].phase == Phase::BodyPending
-                        && !(text == "if" && self.pending_else_if)
-                    {
-                        self.frames[top_idx].phase = Phase::Body;
-                        self.frames[top_idx].braced = false;
-                        self.frames[top_idx].brace_depth = self.brace_depth;
-                    }
-                }
+                && self.frames[top_idx].phase == Phase::BodyPending
+                && !(text == "if" && self.pending_else_if)
+            {
+                self.frames[top_idx].phase = Phase::Body;
+                self.frames[top_idx].braced = false;
+                self.frames[top_idx].brace_depth = self.brace_depth;
             }
             let statement_start = if self.indented_language {
                 self.track_indentation(token)
@@ -275,70 +286,72 @@ impl<'a> CognitiveCounter<'a> {
             if self.indented_language {
                 self.process_indented_token(tokens, index, token, statement_start);
             } else {
-            let recursion = self.is_recursion(tokens, index, token);
-            let recursive_member_call = recursion
-                && matches!(self.previous.as_deref(), Some("." | "->" | "::" | "?."));
-            if self.pending_else_if && text != "if" && !else_if_prefix_token(text) {
-                self.pending_else_if = false;
-            }
-            if text == "while" && self.do_tail {
-                self.do_tail = false;
-            } else if text == "else" && !token.member_name {
-                let in_switch_body = self.profile.is_switch("when")
-                    && next_code(tokens, index + 1).is_some_and(|next| next.text == "->");
-                let in_guard_head = self
-                    .frames
-                    .last()
-                    .is_some_and(|frame| frame.guard && frame.phase == Phase::Head);
-                if !in_switch_body && !in_guard_head {
+                let recursion = self.is_recursion(tokens, index, token);
+                let recursive_member_call =
+                    recursion && matches!(self.previous.as_deref(), Some("." | "->" | "::" | "?."));
+                if self.pending_else_if && text != "if" && !else_if_prefix_token(text) {
+                    self.pending_else_if = false;
+                }
+                if text == "while" && self.do_tail {
+                    self.do_tail = false;
+                } else if text == "else" && !token.member_name {
+                    let in_switch_body = self.profile.is_switch("when")
+                        && next_code(tokens, index + 1).is_some_and(|next| next.text == "->");
+                    let in_guard_head = self
+                        .frames
+                        .last()
+                        .is_some_and(|frame| frame.guard && frame.phase == Phase::Head);
+                    if !in_switch_body && !in_guard_head {
+                        self.hybrid();
+                        self.pending_else_if = true;
+                    }
+                } else if text == "if" && self.pending_else_if {
+                    self.pending_else_if = false;
+                    if let Some(top) = self
+                        .frames
+                        .iter_mut()
+                        .rev()
+                        .find(|frame| frame.kind != FrameKind::Ternary)
+                    {
+                        top.phase = Phase::Head;
+                        top.paren_depth = self.paren_depth;
+                    }
+                } else if self.profile.is_else_if(text) && !token.member_name {
                     self.hybrid();
-                    self.pending_else_if = true;
-                }
-            } else if text == "if" && self.pending_else_if {
-                self.pending_else_if = false;
-                if let Some(top) = self
-                    .frames
-                    .iter_mut()
-                    .rev()
-                    .find(|frame| frame.kind != FrameKind::Ternary)
+                } else if self.profile.is_structure(text)
+                    && !token.member_name
+                    && !token.optional
+                    && !recursive_member_call
                 {
-                    top.phase = Phase::Head;
-                    top.paren_depth = self.paren_depth;
-                }
-            } else if self.profile.is_else_if(text) && !token.member_name {
-                self.hybrid();
-            } else if self.profile.is_structure(text)
-                && !token.member_name
-                && !token.optional
-                && !recursive_member_call
-            {
-                self.structural(if self.profile.is_do_like(text) {
-                    FrameKind::Do
-                } else {
-                    FrameKind::Control
-                });
-                if recursion {
+                    self.structural(if self.profile.is_do_like(text) {
+                        FrameKind::Do
+                    } else {
+                        FrameKind::Control
+                    });
+                    if recursion {
+                        self.recursed = true;
+                        self.complexity += 1;
+                    }
+                    if text == "guard"
+                        && let Some(frame) = self.frames.last_mut()
+                    {
+                        frame.guard = true;
+                    }
+                } else if text == "?"
+                    && self.profile.ternary()
+                    && self.is_ternary(tokens, index, token)
+                {
+                    self.structural(FrameKind::Ternary);
+                } else if (self.profile.is_goto(text) && !token.member_name)
+                    || (self.profile.is_jump(text)
+                        && !token.member_name
+                        && labeled_jump(tokens, index, token.line))
+                {
+                    self.complexity += 1;
+                } else if recursion {
                     self.recursed = true;
                     self.complexity += 1;
                 }
-                if text == "guard" {
-                    if let Some(frame) = self.frames.last_mut() {
-                        frame.guard = true;
-                    }
-                }
-            } else if text == "?" && self.profile.ternary() && self.is_ternary(tokens, index, token) {
-                self.structural(FrameKind::Ternary);
-            } else if self.profile.is_goto(text) && !token.member_name {
-                self.complexity += 1;
-            } else if self.profile.is_jump(text)
-                && !token.member_name
-                && labeled_jump(tokens, index, token.line)
-            {
-                self.complexity += 1;
-            } else if recursion {
-                self.recursed = true;
-                self.complexity += 1;
-            }
             }
 
             match text {
@@ -358,20 +371,18 @@ impl<'a> CognitiveCounter<'a> {
                     self.paren_depth += 1;
                 }
                 "(" => {
-                    if !self.indented_language && self.profile.paren_heads() {
-                        if let Some(top) = self
+                    if !self.indented_language
+                        && self.profile.paren_heads()
+                        && let Some(top) = self
                             .frames
                             .iter_mut()
                             .rev()
                             .find(|frame| frame.kind != FrameKind::Ternary)
-                        {
-                            if top.phase == Phase::Head
-                                && top.brace_depth == self.brace_depth
-                                && top.paren_depth == self.paren_depth
-                            {
-                                top.phase = Phase::ParenHead;
-                            }
-                        }
+                        && top.phase == Phase::Head
+                        && top.brace_depth == self.brace_depth
+                        && top.paren_depth == self.paren_depth
+                    {
+                        top.phase = Phase::ParenHead;
                     }
                     self.paren_depth += 1;
                     self.clear_logical(self.logical_depth());
@@ -411,9 +422,14 @@ impl<'a> CognitiveCounter<'a> {
                             self.close_brace();
                         }
                     } else {
-                        let in_header = self.frames.iter().rev().find(|frame| {
-                            frame.kind != FrameKind::Ternary
-                        }).is_some_and(|frame| matches!(frame.phase, Phase::Head | Phase::ParenHead));
+                        let in_header = self
+                            .frames
+                            .iter()
+                            .rev()
+                            .find(|frame| frame.kind != FrameKind::Ternary)
+                            .is_some_and(|frame| {
+                                matches!(frame.phase, Phase::Head | Phase::ParenHead)
+                            });
                         if !in_header {
                             self.pop_ternaries(false);
                             self.clear_logical(self.logical_depth());
@@ -442,10 +458,7 @@ impl<'a> CognitiveCounter<'a> {
                 }
                 _ => {}
             }
-            if is_logical(text)
-                && !token.member_name
-                && !token.optional
-                && !token.ignored_condition
+            if is_logical(text) && !token.member_name && !token.optional && !token.ignored_condition
             {
                 if self.c_family && text == "&&" {
                     self.consume_c_family_and(tokens, index);
@@ -589,13 +602,14 @@ impl<'a> CognitiveCounter<'a> {
             });
             return;
         }
-        if (self.profile.is_loop(text) || self.profile.is_catch(text) || self.profile.is_switch(text))
+        if (self.profile.is_loop(text)
+            || self.profile.is_catch(text)
+            || self.profile.is_switch(text))
             && statement_start
         {
             if self.profile.is_switch(text)
-                && next_code(tokens, index + 1).is_some_and(|next| {
-                    matches!(next.text.as_str(), "=" | "(" | "." | "[")
-                })
+                && next_code(tokens, index + 1)
+                    .is_some_and(|next| matches!(next.text.as_str(), "=" | "(" | "." | "["))
             {
                 return;
             }
@@ -606,11 +620,10 @@ impl<'a> CognitiveCounter<'a> {
             self.hybrid();
             return;
         }
-        if self.profile.is_goto(text) && !token.member_name {
-            self.complexity += 1;
-        } else if self.profile.is_jump(text)
-            && !token.member_name
-            && labeled_jump(tokens, index, token.line)
+        if (self.profile.is_goto(text) && !token.member_name)
+            || (self.profile.is_jump(text)
+                && !token.member_name
+                && labeled_jump(tokens, index, token.line))
         {
             self.complexity += 1;
         } else if self.is_recursion(tokens, index, token) {
@@ -622,13 +635,15 @@ impl<'a> CognitiveCounter<'a> {
     fn structural(&mut self, kind: FrameKind) {
         if self.brace_language || self.indented_language {
             let header_ternary = kind == FrameKind::Ternary
-                && self.frames.iter().rev().find(|frame| {
-                    frame.kind != FrameKind::Ternary
-                }).is_some_and(|frame| {
-                    matches!(frame.phase, Phase::Head | Phase::ParenHead)
-                        && (self.paren_depth > frame.paren_depth
-                            || !self.profile.paren_heads())
-                });
+                && self
+                    .frames
+                    .iter()
+                    .rev()
+                    .find(|frame| frame.kind != FrameKind::Ternary)
+                    .is_some_and(|frame| {
+                        matches!(frame.phase, Phase::Head | Phase::ParenHead)
+                            && (self.paren_depth > frame.paren_depth || !self.profile.paren_heads())
+                    });
             if header_ternary {
                 self.complexity += self.frames.len() as i64;
             } else {
@@ -644,7 +659,11 @@ impl<'a> CognitiveCounter<'a> {
         self.complexity += 1;
         if self.brace_language || self.indented_language {
             let mut frame = Frame::new(FrameKind::Control, self);
-            if !self.indented_language && !self.profile.is_else_if(self.previous.as_deref().unwrap_or("")) {
+            if !self.indented_language
+                && !self
+                    .profile
+                    .is_else_if(self.previous.as_deref().unwrap_or(""))
+            {
                 frame.phase = Phase::BodyPending;
             }
             self.frames.push(frame);
@@ -657,20 +676,19 @@ impl<'a> CognitiveCounter<'a> {
         }
         let next_index = next_code_index(tokens, index + 1);
         let next = next_index.map(|index| &tokens[index]);
-        if self.profile.nullable_types() {
-            if let Some(next_index) = next_index {
-                let next = &tokens[next_index];
-                if is_word(&next.text) && next.line == token.line {
-                    let nullable_end = next_code_index(tokens, next_index + 1)
-                        .is_none_or(|after| {
-                            matches!(
-                                tokens[after].text.as_str(),
-                                "=" | ";" | "," | ")" | "{" | "}" | "in" | "=>" | ">" | ":"
-                            )
-                        });
-                    if nullable_end {
-                        return false;
-                    }
+        if self.profile.nullable_types()
+            && let Some(next_index) = next_index
+        {
+            let next = &tokens[next_index];
+            if is_word(&next.text) && next.line == token.line {
+                let nullable_end = next_code_index(tokens, next_index + 1).is_none_or(|after| {
+                    matches!(
+                        tokens[after].text.as_str(),
+                        "=" | ";" | "," | ")" | "{" | "}" | "in" | "=>" | ">" | ":"
+                    )
+                });
+                if nullable_end {
+                    return false;
                 }
             }
         }
@@ -684,8 +702,19 @@ impl<'a> CognitiveCounter<'a> {
             let text = next.text.as_str();
             matches!(
                 text,
-                "?" | "." | ":" | ")" | "]" | ":>" | "}" | "," | ";" | "="                     | ">" | "<"
-                    | "||" | "extends"
+                "?" | "."
+                    | ":"
+                    | ")"
+                    | "]"
+                    | ":>"
+                    | "}"
+                    | ","
+                    | ";"
+                    | "="
+                    | ">"
+                    | "<"
+                    | "||"
+                    | "extends"
             ) || (text == "&&" && !self.c_family)
                 || (text == "super" && !self.super_ternary)
         })
@@ -704,8 +733,7 @@ impl<'a> CognitiveCounter<'a> {
         let previous2 = self.previous2.as_deref();
         let reserved_structure = self.profile.is_structure(&token.text) || token.text == "new";
         if matches!(previous, Some("." | "->" | "::")) {
-            return previous != Some("::")
-                && matches!(previous2, Some("this" | "self" | "cls"));
+            return previous != Some("::") && matches!(previous2, Some("this" | "self" | "cls"));
         }
         if previous == Some("?.")
             && self.profile.optional_chaining()
@@ -762,12 +790,11 @@ impl<'a> CognitiveCounter<'a> {
                     && frame.paren_depth == self.paren_depth
                     && frame.bracket_depth == self.bracket_depth)
         });
-        if closes_frame {
-            if let Some(frame) = self.frames.pop() {
-                if frame.kind == FrameKind::Do {
-                    self.do_tail = true;
-                }
-            }
+        if closes_frame
+            && let Some(frame) = self.frames.pop()
+            && frame.kind == FrameKind::Do
+        {
+            self.do_tail = true;
         }
         self.brace_depth = (self.brace_depth - 1).max(0);
         self.mark_closing_frames();
@@ -846,10 +873,10 @@ impl<'a> CognitiveCounter<'a> {
                 && frame.paren_depth == self.paren_depth
                 && frame.bracket_depth == self.bracket_depth
         }) {
-            if let Some(frame) = self.frames.pop() {
-                if frame.kind == FrameKind::Do {
-                    self.do_tail = true;
-                }
+            if let Some(frame) = self.frames.pop()
+                && frame.kind == FrameKind::Do
+            {
+                self.do_tail = true;
             }
         }
         self.clear_logical(self.logical_depth());
@@ -857,17 +884,16 @@ impl<'a> CognitiveCounter<'a> {
 
     fn close_paren(&mut self) {
         self.paren_depth = (self.paren_depth - 1).max(0);
-        if !self.indented_language {
-            if let Some(top) = self
+        if !self.indented_language
+            && let Some(top) = self
                 .frames
                 .iter_mut()
                 .rev()
                 .find(|frame| frame.kind != FrameKind::Ternary)
-            {
-                if top.phase == Phase::ParenHead && top.paren_depth == self.paren_depth {
-                    top.phase = Phase::BodyPending;
-                }
-            }
+            && top.phase == Phase::ParenHead
+            && top.paren_depth == self.paren_depth
+        {
+            top.phase = Phase::BodyPending;
         }
         self.pop_ternaries(true);
         self.retain_logical(self.logical_depth());
@@ -887,15 +913,16 @@ impl<'a> CognitiveCounter<'a> {
             return true;
         }
         self.header_operator_comma_followers
-            && next_code(tokens, index + 1).is_some_and(|next| {
-                matches!(next.text.as_str(), "?" | "==" | "!=")
-            })
+            && next_code(tokens, index + 1)
+                .is_some_and(|next| matches!(next.text.as_str(), "?" | "==" | "!="))
     }
 
     fn pop_ternaries(&mut self, closing_bracket: bool) {
-        while self.frames.last().is_some_and(|frame| {
-            frame.kind == FrameKind::Ternary
-        }) {
+        while self
+            .frames
+            .last()
+            .is_some_and(|frame| frame.kind == FrameKind::Ternary)
+        {
             let frame = self.frames.last().expect("checked above");
             let frame_depth = frame.paren_depth + frame.bracket_depth;
             let current_depth = self.paren_depth + self.bracket_depth;
@@ -979,7 +1006,10 @@ fn route_function_tokens(file: &FileInfo) -> Vec<Vec<SourceToken>> {
                 index += 1;
             }
         }
-        for token_index in unmatched_closing_delimiters(&routed[inner]).into_iter().rev() {
+        for token_index in unmatched_closing_delimiters(&routed[inner])
+            .into_iter()
+            .rev()
+        {
             move_routed_token(&mut routed, inner, parent, token_index);
         }
         let attribute_ends: Vec<usize> = routed[inner]
@@ -993,14 +1023,18 @@ fn route_function_tokens(file: &FileInfo) -> Vec<Vec<SourceToken>> {
         }
         route_arrow_colons(&mut routed, inner, parent, &functions[inner]);
     }
-    let discard_arrows = file.language_names.iter().any(|name| {
-        matches!(
-            name.as_str(),
-            "javascript" | "js" | "jsx"
-        )
-    });
+    let discard_arrows = file
+        .language_names
+        .iter()
+        .any(|name| matches!(name.as_str(), "javascript" | "js" | "jsx"));
     for (index, function) in functions.iter().enumerate() {
-        strip_discarded_declarations(function, functions, index, discard_arrows, &mut routed[index]);
+        strip_discarded_declarations(
+            function,
+            functions,
+            index,
+            discard_arrows,
+            &mut routed[index],
+        );
         strip_overload_signatures(&mut routed[index]);
     }
     routed
@@ -1025,7 +1059,9 @@ fn strip_overload_signatures(tokens: &mut Vec<RoutedToken>) {
             continue;
         };
         if !valid_declaration_prefix(tokens, start)
-            || !tokens[..start].iter().any(|(token, _)| token.text == "class")
+            || !tokens[..start]
+                .iter()
+                .any(|(token, _)| token.text == "class")
         {
             continue;
         }
@@ -1036,7 +1072,10 @@ fn strip_overload_signatures(tokens: &mut Vec<RoutedToken>) {
     }
     let mut filtered = Vec::with_capacity(tokens.len());
     for (index, token) in tokens.drain(..).enumerate() {
-        if !ranges.iter().any(|(start, end)| index >= *start && index < *end) {
+        if !ranges
+            .iter()
+            .any(|(start, end)| index >= *start && index < *end)
+        {
             filtered.push(token);
         }
     }
@@ -1086,22 +1125,57 @@ fn method_start_before_paren(tokens: &[RoutedToken], open: usize) -> Option<usiz
     } else {
         name_end
     };
-    if !matches!(tokens[start].0.text.as_str(), "[" | "static" | "async" | "public" | "private" | "protected" | "readonly" | "get" | "set" | "override" | "abstract" | "declare")
-        && matches!(
-            tokens[start].0.text.as_str(),
-            "if" | "for" | "while" | "switch" | "catch" | "function" | "return" | "new" | "else" | "do" | "try" | "finally" | "with"
-        )
-    {
+    if !matches!(
+        tokens[start].0.text.as_str(),
+        "[" | "static"
+            | "async"
+            | "public"
+            | "private"
+            | "protected"
+            | "readonly"
+            | "get"
+            | "set"
+            | "override"
+            | "abstract"
+            | "declare"
+    ) && matches!(
+        tokens[start].0.text.as_str(),
+        "if" | "for"
+            | "while"
+            | "switch"
+            | "catch"
+            | "function"
+            | "return"
+            | "new"
+            | "else"
+            | "do"
+            | "try"
+            | "finally"
+            | "with"
+    ) {
         return None;
     }
     Some(start)
 }
 
 fn valid_declaration_prefix(tokens: &[RoutedToken], start: usize) -> bool {
-    start == 0 || matches!(
-        tokens[start - 1].0.text.as_str(),
-        "{" | "}" | ";" | "static" | "async" | "public" | "private" | "protected" | "readonly" | "get" | "set" | "override" | "abstract" | "declare"
-    )
+    start == 0
+        || matches!(
+            tokens[start - 1].0.text.as_str(),
+            "{" | "}"
+                | ";"
+                | "static"
+                | "async"
+                | "public"
+                | "private"
+                | "protected"
+                | "readonly"
+                | "get"
+                | "set"
+                | "override"
+                | "abstract"
+                | "declare"
+        )
 }
 
 fn matching_paren_back(tokens: &[RoutedToken], close: usize) -> Option<usize> {
@@ -1135,12 +1209,12 @@ fn route_arrow_colons(
         .iter()
         .enumerate()
         .filter(|(_, (token, _))| {
-            token.text == "=>"
-                && token.line >= child.start_line
-                && token.line <= child.end_line
+            token.text == "=>" && token.line >= child.start_line && token.line <= child.end_line
         })
         .filter(|(index, _)| {
-            routed[parent].get(index + 1).is_some_and(|(token, _)| token.text != "{")
+            routed[parent]
+                .get(index + 1)
+                .is_some_and(|(token, _)| token.text != "{")
         })
         .map(|(_, (_, order))| *order)
         .max();
@@ -1179,9 +1253,8 @@ fn strip_discarded_declarations(
         let token = &tokens[index].0;
         if !token.jsx_markup {
             match token.text.as_str() {
-                "(" => parentheses.push(
-                    index > 0 && is_control_header_keyword(&tokens[index - 1].0.text),
-                ),
+                "(" => parentheses
+                    .push(index > 0 && is_control_header_keyword(&tokens[index - 1].0.text)),
                 ")" => {
                     parentheses.pop();
                 }
@@ -1192,23 +1265,23 @@ fn strip_discarded_declarations(
             && !token.member_name
             && token.line > function.start_line
             && !parentheses.iter().any(|control| *control)
+            && let Some(end) = function_declaration_end(tokens, index)
         {
-            if let Some(end) = function_declaration_end(tokens, index) {
-                index = end;
-                continue;
-            }
+            index = end;
+            continue;
         }
         if discard_arrows
             && token.text == "=>"
             && !functions.iter().enumerate().any(|(index, candidate)| {
-                index != current && token.line >= candidate.start_line && token.line <= candidate.end_line
+                index != current
+                    && token.line >= candidate.start_line
+                    && token.line <= candidate.end_line
             })
             && !parentheses.iter().any(|control| *control)
+            && let Some(end) = arrow_declaration_end(tokens, index)
         {
-            if let Some(end) = arrow_declaration_end(tokens, index) {
-                index = end;
-                continue;
-            }
+            index = end;
+            continue;
         }
         filtered.push(tokens[index].clone());
         index += 1;
@@ -1217,14 +1290,16 @@ fn strip_discarded_declarations(
 }
 
 fn arrow_declaration_end(tokens: &[RoutedToken], start: usize) -> Option<usize> {
-    if tokens.get(start + 1).is_some_and(|(token, _)| token.text == "{") {
+    if tokens
+        .get(start + 1)
+        .is_some_and(|(token, _)| token.text == "{")
+    {
         return matching_brace(tokens, start + 1).map(|close| close + 1);
     }
     let mut parens = 0_usize;
     let mut brackets = 0_usize;
     let mut braces = 0_usize;
-    for index in start + 1..tokens.len() {
-        let token = &tokens[index].0;
+    for (index, (token, _)) in tokens.iter().enumerate().skip(start + 1) {
         if token.jsx_markup {
             continue;
         }
@@ -1252,8 +1327,7 @@ fn function_declaration_end(tokens: &[RoutedToken], start: usize) -> Option<usiz
     let mut parens = 0_usize;
     let mut brackets = 0_usize;
     let mut braces = 0_usize;
-    for index in start + 1..tokens.len() {
-        let token = &tokens[index].0;
+    for (index, (token, _)) in tokens.iter().enumerate().skip(start + 1) {
         if token.jsx_markup {
             continue;
         }
@@ -1276,8 +1350,7 @@ fn function_declaration_end(tokens: &[RoutedToken], start: usize) -> Option<usiz
 
 fn matching_brace(tokens: &[RoutedToken], open: usize) -> Option<usize> {
     let mut depth = 0_usize;
-    for index in open..tokens.len() {
-        let token = &tokens[index].0;
+    for (index, (token, _)) in tokens.iter().enumerate().skip(open) {
         if token.jsx_markup {
             continue;
         }
@@ -1300,9 +1373,7 @@ fn align_tokens(global: &[SourceToken], tokens: &[SourceToken]) -> Vec<RoutedTok
     tokens
         .iter()
         .map(|token| {
-            let position = (cursor..global.len()).find(|index| {
-                same_token(&global[*index], token)
-            });
+            let position = (cursor..global.len()).find(|index| same_token(&global[*index], token));
             if let Some(position) = position {
                 cursor = position + 1;
                 (token.clone(), position)
@@ -1369,12 +1440,7 @@ fn unmatched_closing_delimiters(tokens: &[RoutedToken]) -> Vec<usize> {
     unmatched
 }
 
-fn move_routed_token(
-    routed: &mut [Vec<RoutedToken>],
-    from: usize,
-    to: usize,
-    token_index: usize,
-) {
+fn move_routed_token(routed: &mut [Vec<RoutedToken>], from: usize, to: usize, token_index: usize) {
     let (token, order) = routed[from].remove(token_index);
     let insertion = routed[to]
         .iter()
@@ -1383,17 +1449,10 @@ fn move_routed_token(
     routed[to].insert(insertion, (token, order));
 }
 
-fn copy_routed_token(
-    routed: &mut [Vec<RoutedToken>],
-    from: usize,
-    to: usize,
-    token_index: usize,
-) {
+fn copy_routed_token(routed: &mut [Vec<RoutedToken>], from: usize, to: usize, token_index: usize) {
     let (token, order) = routed[from][token_index].clone();
     if routed[to].iter().any(|(candidate, candidate_order)| {
-        *candidate_order == order
-            && candidate.text == token.text
-            && candidate.jsx_attribute_end
+        *candidate_order == order && candidate.text == token.text && candidate.jsx_attribute_end
     }) {
         return;
     }
@@ -1407,20 +1466,44 @@ fn copy_routed_token(
 fn go_inserts_semicolon(previous: &str, previous2: Option<&str>) -> bool {
     if matches!(
         previous,
-        "case" | "chan" | "const" | "default" | "defer" | "else" | "for" | "func"
-            | "go" | "goto" | "if" | "import" | "interface" | "map" | "package" | "range"
-            | "select" | "struct" | "switch" | "type" | "var"
+        "case"
+            | "chan"
+            | "const"
+            | "default"
+            | "defer"
+            | "else"
+            | "for"
+            | "func"
+            | "go"
+            | "goto"
+            | "if"
+            | "import"
+            | "interface"
+            | "map"
+            | "package"
+            | "range"
+            | "select"
+            | "struct"
+            | "switch"
+            | "type"
+            | "var"
     ) {
         return false;
     }
     if previous == "." {
         return previous2.is_some_and(|token| {
-            token.chars().next().is_some_and(|character| character.is_ascii_digit())
+            token
+                .chars()
+                .next()
+                .is_some_and(|character| character.is_ascii_digit())
         });
     }
     previous.chars().next().is_some_and(|character| {
         character.is_alphanumeric() || matches!(character, '_' | '\'' | '"' | '`')
-    }) || matches!(previous, "break" | "continue" | "fallthrough" | "return" | "++" | "--" | ")" | "]" | "}")
+    }) || matches!(
+        previous,
+        "break" | "continue" | "fallthrough" | "return" | "++" | "--" | ")" | "]" | "}"
+    )
 }
 
 fn next_code_index(tokens: &[SourceToken], mut index: usize) -> Option<usize> {
@@ -1573,15 +1656,14 @@ fn else_if_prefix_token(text: &str) -> bool {
     is_word(text)
         && !matches!(
             text,
-            "else" | "if" | "for" | "while" | "switch" | "catch" | "return" | "break"
-                | "continue"
+            "else" | "if" | "for" | "while" | "switch" | "catch" | "return" | "break" | "continue"
         )
 }
 
 fn is_word(text: &str) -> bool {
-    text.chars().next().is_some_and(|character| {
-        character.is_alphabetic() || character == '_'
-    })
+    text.chars()
+        .next()
+        .is_some_and(|character| character.is_alphabetic() || character == '_')
 }
 
 fn labeled_jump(tokens: &[SourceToken], index: usize, line: i64) -> bool {
@@ -1592,8 +1674,21 @@ fn labeled_jump(tokens: &[SourceToken], index: usize, line: i64) -> bool {
 fn is_type_name(text: &str) -> bool {
     matches!(
         text,
-        "int" | "char" | "bool" | "boolean" | "string" | "float" | "double" | "long"
-            | "short" | "byte" | "void" | "auto" | "const" | "unsigned" | "signed"
+        "int"
+            | "char"
+            | "bool"
+            | "boolean"
+            | "string"
+            | "float"
+            | "double"
+            | "long"
+            | "short"
+            | "byte"
+            | "void"
+            | "auto"
+            | "const"
+            | "unsigned"
+            | "signed"
     ) || text.chars().next().is_some_and(char::is_uppercase)
 }
 
@@ -1605,10 +1700,33 @@ fn is_brace_language(languages: &[String]) -> bool {
     languages.iter().any(|language| {
         matches!(
             language.as_str(),
-            "c" | "cpp" | "java" | "csharp" | "objectivec" | "javascript" | "js"
-                | "typescript" | "ts" | "tsx" | "jsx" | "vue" | "svelte" | "go" | "rust"
-                | "kotlin" | "swift" | "scala" | "php" | "perl" | "r" | "R" | "solidity"
-                | "zig" | "ttcn" | "twig" | "groovy" | "dart"
+            "c" | "cpp"
+                | "java"
+                | "csharp"
+                | "objectivec"
+                | "javascript"
+                | "js"
+                | "typescript"
+                | "ts"
+                | "tsx"
+                | "jsx"
+                | "vue"
+                | "svelte"
+                | "go"
+                | "rust"
+                | "kotlin"
+                | "swift"
+                | "scala"
+                | "php"
+                | "perl"
+                | "r"
+                | "R"
+                | "solidity"
+                | "zig"
+                | "ttcn"
+                | "twig"
+                | "groovy"
+                | "dart"
         )
     })
 }

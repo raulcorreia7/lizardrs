@@ -1,14 +1,14 @@
 use crate::core::config::{CustomLanguageRule, ProjectConfig, ThresholdPreset};
 use crate::core::error::LizardError;
 use crate::core::model::FileInfo;
-use crate::domain::ext::{get_extensions, Extension, ExtensionArtifact};
+use crate::domain::ext::{Extension, ExtensionArtifact, get_extensions};
 use crate::domain::lang::Language;
-use crate::runtime::cache::{file_stat, AnalysisCache};
-use crate::runtime::discovery::{discover_candidate_paths, CandidateFile};
+use crate::runtime::cache::{AnalysisCache, file_stat};
+use crate::runtime::discovery::{CandidateFile, discover_candidate_paths};
 use crate::runtime::executor;
-use crate::runtime::git_diff::{collect_git_diff, GitDiffSelection};
+use crate::runtime::git_diff::{GitDiffSelection, collect_git_diff};
 use crate::runtime::pipeline::{
-    analyze_candidates, analyze_source_full, finalize_cross_file, FastU64Set, WorkerScratch,
+    FastU64Set, WorkerScratch, analyze_candidates, analyze_source_full, finalize_cross_file,
 };
 use std::hash::BuildHasherDefault;
 use std::path::{Path, PathBuf};
@@ -289,10 +289,7 @@ impl Engine {
                 let pb = Path::new(p);
                 let matches_custom = self.config.custom_language_for(p).is_some()
                     || self.custom_languages.iter().any(|l| l.matches(p));
-                if pb.is_file()
-                    && matches_custom
-                    && !candidates.iter().any(|c| c.path == *p)
-                {
+                if pb.is_file() && matches_custom && !candidates.iter().any(|c| c.path == *p) {
                     candidates.push(CandidateFile {
                         path: p.clone(),
                         dedup: false,
@@ -429,14 +426,20 @@ impl Engine {
                     FileInfo::new(candidate.path.as_str(), 0),
                     hash,
                     candidate.dedup,
-                    Some(format!("Error: Fail to parse file '{}': {err}", candidate.path)),
+                    Some(format!(
+                        "Error: Fail to parse file '{}': {err}",
+                        candidate.path
+                    )),
                 ),
             },
             Err(_) => (
                 FileInfo::new(candidate.path.as_str(), 0),
                 None,
                 false,
-                Some(format!("Error: Fail to read source file '{}'", candidate.path)),
+                Some(format!(
+                    "Error: Fail to read source file '{}'",
+                    candidate.path
+                )),
             ),
         }
     }
@@ -460,7 +463,10 @@ fn lookup_cached_hits(
             misses.push((idx, 0, 0));
             continue;
         };
-        if cache.lookup_by_stat(&candidate.path, size, mtime_ns).is_some() {
+        if cache
+            .lookup_by_stat(&candidate.path, size, mtime_ns)
+            .is_some()
+        {
             stat_hits.push((idx, size, mtime_ns));
         } else {
             misses.push((idx, size, mtime_ns));

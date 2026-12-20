@@ -1,6 +1,6 @@
 use super::bindings::bracket_closer;
 use super::expression::{
-    ends_expression, is_python_identifier_or_dollar, starts_statement, JsToken,
+    JsToken, ends_expression, is_python_identifier_or_dollar, starts_statement,
 };
 use super::type_annotation::TypeAnnotationState;
 
@@ -49,8 +49,7 @@ pub fn constructor_has_function_type(tokens: &[JsToken]) -> bool {
     let mut has_arrow = false;
     let mut direct_arrow = false;
     while let Some(tok) = next_sig_token(tokens, &mut cursor) {
-        if tok.text == "("
-            && ends_expression(annotation.last_token.as_deref().unwrap_or(""), false)
+        if tok.text == "(" && ends_expression(annotation.last_token.as_deref().unwrap_or(""), false)
         {
             return false;
         }
@@ -66,10 +65,7 @@ pub fn constructor_has_function_type(tokens: &[JsToken]) -> bool {
                 return tok.text == ">"
                     && has_arrow
                     && (direct_arrow
-                        || matches!(
-                            follower,
-                            Some("(" | ";" | "," | ")" | "]" | "}") | None
-                        ));
+                        || matches!(follower, Some("(" | ";" | "," | ")" | "]" | "}") | None));
             }
         }
     }
@@ -148,26 +144,20 @@ pub fn arrow_type_parameter_bounds(
     let mut has_type_syntax = false;
     let close_offset;
     loop {
-        let Some((mut offset, mut tok)) = next_type_tok(&mut cursor) else {
-            return None;
-        };
+        let (mut offset, mut tok) = next_type_tok(&mut cursor)?;
         if tok.text == ">" {
             close_offset = offset;
             break;
         }
         if tok.text == "const" {
-            let Some((next_off, next_tok)) = next_type_tok(&mut cursor) else {
-                return None;
-            };
+            let (next_off, next_tok) = next_type_tok(&mut cursor)?;
             offset = next_off;
             tok = next_tok;
         }
         if !is_python_identifier_or_dollar(&tok.text) {
             return None;
         }
-        let Some((mut off2, mut tok2)) = next_type_tok(&mut cursor) else {
-            return None;
-        };
+        let (mut off2, mut tok2) = next_type_tok(&mut cursor)?;
         has_type_syntax |= matches!(tok2.text.as_str(), "," | "extends" | "=");
         if tok2.text == "extends" {
             let (o, t) = type_parameter_annotation_end(tokens, &mut cursor)?;
@@ -256,7 +246,8 @@ fn has_branch_separators(tokens: &[JsToken], mut required: usize) -> bool {
         }
         let text = tok.text.as_str();
         if stack.is_empty() {
-            if line_start && ends_expression(previous, prev_type_arg_end) && starts_statement(text) {
+            if line_start && ends_expression(previous, prev_type_arg_end) && starts_statement(text)
+            {
                 return false;
             }
             if matches!(text, ";" | "," | ")" | "]" | "}") {

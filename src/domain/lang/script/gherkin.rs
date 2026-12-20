@@ -71,13 +71,13 @@ impl GherkinMachine {
             return;
         }
 
-        if self.in_function {
-            if let Some(delim) = doc_delimiter(stripped) {
-                self.doc = DocState::InDoc(delim);
-                self.flush_for_content(context);
-                let _ = context.process_token(token);
-                return;
-            }
+        if self.in_function
+            && let Some(delim) = doc_delimiter(stripped)
+        {
+            self.doc = DocState::InDoc(delim);
+            self.flush_for_content(context);
+            let _ = context.process_token(token);
+            return;
         }
 
         if is_tag_line(stripped) {

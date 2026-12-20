@@ -1,5 +1,5 @@
 use crate::lex::token::tokenize_with_options_into;
-use crate::lex::types::{regex_end, Token, TokenizeOptions};
+use crate::lex::types::{Token, TokenizeOptions, regex_end};
 
 pub(crate) fn tokenize_atomic(
     source: &str,
@@ -15,7 +15,8 @@ pub(crate) fn tokenize_atomic(
         if let Some(expressions) = expressions {
             let mut interpolation_tokens = Vec::new();
             for (expression_start, expression_end) in expressions {
-                interpolation_tokens.extend(tokenize_expr(&source[expression_start..expression_end]));
+                interpolation_tokens
+                    .extend(tokenize_expr(&source[expression_start..expression_end]));
             }
             token.interpolation_tokens = interpolation_tokens;
         }
@@ -37,7 +38,13 @@ pub(crate) fn tokenize_javascript(
         tokenize_with_options_into(&source[position..start], options, &mut result);
         let (end, expressions) = template_end(source, start);
         if let Some(expressions) = expressions {
-            result.extend(split_template(source, start, end, &expressions, tokenize_expr));
+            result.extend(split_template(
+                source,
+                start,
+                end,
+                &expressions,
+                tokenize_expr,
+            ));
         } else {
             result.push(Token::new(&source[start..end]));
         }
@@ -72,12 +79,13 @@ fn find_template_start(source: &str, mut position: usize) -> Option<usize> {
             can_regex = false;
             continue;
         }
-        if character == '/' && can_regex {
-            if let Some(end) = regex_end(rest) {
-                position += end;
-                can_regex = false;
-                continue;
-            }
+        if character == '/'
+            && can_regex
+            && let Some(end) = regex_end(rest)
+        {
+            position += end;
+            can_regex = false;
+            continue;
         }
         if is_identifier_start(character) {
             let end = identifier_end(source, position);
@@ -149,19 +157,18 @@ fn expression_end(source: &str, start: usize) -> Option<(usize, usize)> {
         }
         if character == '`' {
             let (end, expressions) = template_end(source, position);
-            if expressions.is_none() {
-                return None;
-            }
+            expressions.as_ref()?;
             position = end;
             can_regex = false;
             continue;
         }
-        if character == '/' && can_regex {
-            if let Some(end) = regex_end(rest) {
-                position += end;
-                can_regex = false;
-                continue;
-            }
+        if character == '/'
+            && can_regex
+            && let Some(end) = regex_end(rest)
+        {
+            position += end;
+            can_regex = false;
+            continue;
         }
         if character == '{' {
             depth += 1;
@@ -189,10 +196,7 @@ fn expression_end(source: &str, start: usize) -> Option<(usize, usize)> {
             can_regex = false;
             continue;
         }
-        can_regex = match character {
-            ')' | ']' | '.' => false,
-            _ => true,
-        };
+        can_regex = !matches!(character, ')' | ']' | '.');
         position += character.len_utf8();
     }
     None
@@ -231,7 +235,10 @@ fn quoted_end(source: &str, start: usize) -> usize {
     let quote = source[start..].chars().next().expect("quote");
     let mut position = start + quote.len_utf8();
     while position < source.len() {
-        let character = source[position..].chars().next().expect("nonempty remainder");
+        let character = source[position..]
+            .chars()
+            .next()
+            .expect("nonempty remainder");
         if character == '\\' {
             position = escaped_end(source, position);
             continue;

@@ -1,21 +1,18 @@
-use crate::lex::types::{
-    is_identifier_continue, is_identifier_start, previous_code_index, Token,
-};
+use crate::lex::types::{Token, is_identifier_continue, is_identifier_start, previous_code_index};
 
 pub(crate) fn pack_tsx_type_arguments(tokens: Vec<Token>) -> Vec<Token> {
     let mut result = Vec::with_capacity(tokens.len());
     let mut index = 0;
     while index < tokens.len() {
-        if tokens[index].text == "<" {
-            if let Some((end, text)) = packed_tsx_type_argument(&tokens, index) {
-                if tsx_type_argument_allowed(&result) {
-                    let mut packed = Token::new(text);
-                    packed.space_before = tokens[index].space_before;
-                    result.push(packed);
-                    index = end + 1;
-                    continue;
-                }
-            }
+        if tokens[index].text == "<"
+            && let Some((end, text)) = packed_tsx_type_argument(&tokens, index)
+            && tsx_type_argument_allowed(&result)
+        {
+            let mut packed = Token::new(text);
+            packed.space_before = tokens[index].space_before;
+            result.push(packed);
+            index = end + 1;
+            continue;
         }
         result.push(tokens[index].clone());
         index += 1;
@@ -62,8 +59,24 @@ fn tsx_type_argument_allowed(tokens: &[Token]) -> bool {
     };
     !matches!(
         previous.text.as_str(),
-        "(" | "[" | "{" | "}" | ">" | "," | "=" | "=>" | "return" | "?" | ":"
-            | "&&" | "||" | "??" | "!" | "yield" | "default" | "case" | ";"
+        "(" | "["
+            | "{"
+            | "}"
+            | ">"
+            | ","
+            | "="
+            | "=>"
+            | "return"
+            | "?"
+            | ":"
+            | "&&"
+            | "||"
+            | "??"
+            | "!"
+            | "yield"
+            | "default"
+            | "case"
+            | ";"
     )
 }
 
@@ -167,18 +180,15 @@ fn combine_javascript_optional_names(tokens: Vec<Token>) -> Vec<Token> {
     let mut tokens = tokens.into_iter().peekable();
     let mut result: Vec<Token> = Vec::with_capacity(capacity);
     while let Some(token) = tokens.next() {
-        let adjacent_name = token.text == "?"
-            && !token.space_before
-            && !result.is_empty()
-            && {
-                let previous = result.last_mut().expect("nonempty result");
-                let name = !previous.text.is_empty()
-                    && previous
-                        .text
-                        .chars()
-                        .all(|character| character.is_alphanumeric() || character == '_');
-                name || previous.text.starts_with('"') || previous.text.starts_with('\'')
-            };
+        let adjacent_name = token.text == "?" && !token.space_before && !result.is_empty() && {
+            let previous = result.last_mut().expect("nonempty result");
+            let name = !previous.text.is_empty()
+                && previous
+                    .text
+                    .chars()
+                    .all(|character| character.is_alphanumeric() || character == '_');
+            name || previous.text.starts_with('"') || previous.text.starts_with('\'')
+        };
         if adjacent_name {
             let mut pending = Vec::new();
             while tokens
@@ -223,8 +233,7 @@ fn mark_spaced_javascript_optional_tokens(tokens: &mut [Token]) {
             .find(|next| tokens[*next].is_code() && !tokens[*next].text.trim().is_empty());
         let mapped_modifier = matches!(tokens[previous].text.as_str(), "]" | "+" | "-")
             && next.is_some_and(|next| tokens[next].text == ":");
-        let nullable_type =
-            (name || quoted) && next.is_some_and(|next| tokens[next].text == ">");
+        let nullable_type = (name || quoted) && next.is_some_and(|next| tokens[next].text == ">");
         if mapped_modifier
             || nullable_type
             || ((name || quoted)

@@ -6,4 +6,5 @@ pub(crate) mod php;
 pub(crate) mod python;
 pub(crate) mod r;
 pub(crate) mod ruby;
+pub(crate) mod ruby_machine;
 pub(crate) mod twig;

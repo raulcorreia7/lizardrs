@@ -1,7 +1,7 @@
-use lizardrs::output::{html, structured, OutputScheme, ReportOptions};
+use lizardrs::output::{OutputScheme, ReportOptions, html, structured};
 use lizardrs::{
-    get_all_source_files, get_extensions, read_source, reader_for_filename, validate_cli_args,
-    EngineBuilder, Extension, FileInfo, FunctionInfo, MetricValue,
+    EngineBuilder, Extension, FileInfo, FunctionInfo, MetricValue, get_all_source_files,
+    get_extensions, read_source, reader_for_filename, validate_cli_args,
 };
 use std::fs;
 use std::sync::Arc;
@@ -127,7 +127,8 @@ fn check_outputs() {
     let io_csv = structured::csv_with_scheme(&[io_file], true, &io_scheme);
     let io_lines: Vec<&str> = io_csv.lines().collect();
     assert!(
-        io_lines[0].contains("NLOC,CCN,token,PARAM,length,location,file,function,long_name,start,end")
+        io_lines[0]
+            .contains("NLOC,CCN,token,PARAM,length,location,file,function,long_name,start,end")
             && io_lines[0].contains("fan_in")
             && io_lines[0].contains("fan_out")
             && io_lines[0].contains("general_fan_out"),
@@ -181,12 +182,21 @@ fn check_discovery_and_decoding() {
     let explicit_log = root.join("notes.log").to_string_lossy().into_owned();
 
     // Explicit unsupported filename is preserved.
-    let explicit = get_all_source_files(&[explicit_log.clone()], &[], &[], true);
+    let explicit = get_all_source_files(std::slice::from_ref(&explicit_log), &[], &[], true);
     assert_eq!(explicit, vec![explicit_log]);
 
     // Gitignore with Windows backslash pattern + duplicate dropping.
-    let discovered = get_all_source_files(&[root_s.clone()], &["*ut/*".to_owned()], &[], true);
-    assert!(discovered.iter().any(|p| p.ends_with("useful.cpp") || p.ends_with("dup.cpp")));
+    let discovered = get_all_source_files(
+        std::slice::from_ref(&root_s),
+        &["*ut/*".to_owned()],
+        &[],
+        true,
+    );
+    assert!(
+        discovered
+            .iter()
+            .any(|p| p.ends_with("useful.cpp") || p.ends_with("dup.cpp"))
+    );
     assert_eq!(
         discovered
             .iter()
@@ -202,7 +212,7 @@ fn check_discovery_and_decoding() {
 
     // Language filter.
     let cpp_java = get_all_source_files(
-        &[root_s.clone()],
+        std::slice::from_ref(&root_s),
         &[],
         &["cpp".to_owned(), "java".to_owned()],
         true,

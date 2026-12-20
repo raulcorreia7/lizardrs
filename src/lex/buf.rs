@@ -15,6 +15,7 @@ pub const FLAG_IGNORED_CONDITION: u16 = 1 << 2;
 pub const FLAG_IN_STRING: u16 = 1 << 3;
 pub const FLAG_SPACE_BEFORE: u16 = 1 << 4;
 pub const FLAG_INTERP_DELIM: u16 = 1 << 5;
+pub const FLAG_ADJACENT: u16 = 1 << 6;
 
 /// Compact 16-byte `Copy` lexical token referencing either `source` or `TokenBuf::pool`.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

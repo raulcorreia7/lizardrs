@@ -3,7 +3,7 @@ use std::borrow::Cow;
 use super::clike_rvalue;
 use crate::domain::context::AnalysisContext;
 use crate::domain::lang::ReaderSpec;
-use crate::lex::{tokenize_c_family, Token, TokenKind};
+use crate::lex::{Token, TokenKind, tokenize_c_family};
 
 pub static SPEC: ReaderSpec = ReaderSpec {
     extensions: &["c", "cpp", "cc", "cxx", "h", "hh", "hpp"],
@@ -132,32 +132,59 @@ enum CppState {
     Global,
     Function,
     InitializerStart,
-    Initializer { depth: usize },
-    TemplateInName { depth: usize },
-    TemplateStart { depth: usize },
-    ShiftOrDigraph { depth: usize },
+    Initializer {
+        depth: usize,
+    },
+    TemplateInName {
+        depth: usize,
+    },
+    TemplateStart {
+        depth: usize,
+    },
+    ShiftOrDigraph {
+        depth: usize,
+    },
     Operator,
     OperatorNext,
     NameWithSpace,
-    Dec { paren_depth: usize, bracket_stack: Vec<char> },
+    Dec {
+        paren_depth: usize,
+        bracket_stack: Vec<char>,
+    },
     DecToImp,
-    Throw { depth: usize },
+    Throw {
+        depth: usize,
+    },
     Throws,
     Noexcept,
     TrailingReturn,
-    OldCParams { saved: Vec<String> },
+    OldCParams {
+        saved: Vec<String>,
+    },
     InitList,
     OneInit,
-    InitValParen { depth: usize },
-    InitValBrace { depth: usize },
-    Imp { depth: usize },
-    Attribute { depth: usize },
+    InitValParen {
+        depth: usize,
+    },
+    InitValBrace {
+        depth: usize,
+    },
+    Imp {
+        depth: usize,
+    },
+    Attribute {
+        depth: usize,
+    },
     LambdaCheck,
     LambdaCapture,
     LambdaParams,
-    LambdaParamList { bracket_stack: Vec<char> },
+    LambdaParamList {
+        bracket_stack: Vec<char>,
+    },
     LambdaBody,
-    LambdaBodySkip { bracket_stack: Vec<char> },
+    LambdaBodySkip {
+        bracket_stack: Vec<char>,
+    },
 }
 
 struct CppMachine {
@@ -185,7 +212,7 @@ impl CppMachine {
         };
     }
 
-    fn step<'a>(&mut self, token: &'a str, context: &mut AnalysisContext) {
+    fn step(&mut self, token: &str, context: &mut AnalysisContext) {
         let mut current = Cow::Borrowed(token);
         let mut queue: Vec<String> = Vec::new();
         loop {
@@ -567,9 +594,10 @@ impl CppMachine {
                         }
                     } else if matches!(tok, "<" | "[") {
                         bracket_stack.push(tok.chars().next().unwrap());
-                    } else if tok == ">" && bracket_stack.last() == Some(&'<') {
-                        bracket_stack.pop();
-                    } else if tok == "]" && bracket_stack.last() == Some(&'[') {
+                    } else if matches!(
+                        (tok, bracket_stack.last().copied()),
+                        (">", Some('<')) | ("]", Some('['))
+                    ) {
                         bracket_stack.pop();
                     }
                     self.state = CppState::LambdaParamList { bracket_stack };
@@ -860,6 +888,36 @@ fn feed_direct_code<'a>(
     machine: &mut CppMachine,
     nesting: &mut CLikeNesting,
 ) {
+    // Ultra-fast body bypass: inside a C/C++ function body (`CppState::Imp`) with global nesting,
+    // 95% of tokens need zero state-machine transitions even when `rvalue` is active.
+    if !may_have_nl
+        && !context.generated_code
+        && matches!(machine.state, CppState::Imp { .. })
+        && matches!(nesting.state, NestingState::Global)
+    {
+        let first = tok.as_bytes()[0];
+        let needs_state = matches!(first, b'{' | b'}' | b'.')
+            || (matches!(first, b't' | b's' | b'c' | b'n' | b'u')
+                && matches!(tok, "template" | "struct" | "class" | "namespace" | "union"));
+        if !needs_state {
+            let rv_ok = match rvalue.as_mut() {
+                None => true,
+                Some(rv) => rv.fast_pass(tok),
+            };
+            if rv_ok {
+                if context.newline {
+                    context.add_nloc(1);
+                    context.newline = false;
+                }
+                context.fileinfo.token_count += 1;
+                context.current_function.token_count += 1;
+                if context.conditions.contains(tok) {
+                    context.add_condition(1);
+                }
+                return;
+            }
+        }
+    }
     let Some(processed) = context.process_code_direct(tok, may_have_nl) else {
         return;
     };
@@ -934,30 +992,30 @@ pub fn analyze_direct(
 
         // Fast-path ASCII identifiers (and C++ raw strings R"..."/u8R"..."/uR"..."/UR"..."/LR"...")
         if b.is_ascii_alphabetic() || b == b'_' {
-            if matches!(b, b'R' | b'u' | b'U' | b'L') {
-                if let Some(end) = match_cpp_raw_string_bytes(bytes, i) {
-                    let tok = &source[i..end];
-                    i = end;
-                    if tilde {
-                        tilde = false;
-                        tilde_buf.clear();
-                        tilde_buf.push('~');
-                        tilde_buf.push_str(tok);
-                        if context.process_code_direct(&tilde_buf, true).is_some() {
-                            if let Some(rv) = rvalue.as_mut() {
-                                let adj = rv.process_str("~raw");
-                                if adj != 0 {
-                                    context.add_condition(adj);
-                                }
+            if matches!(b, b'R' | b'u' | b'U' | b'L')
+                && let Some(end) = match_cpp_raw_string_bytes(bytes, i)
+            {
+                let tok = &source[i..end];
+                i = end;
+                if tilde {
+                    tilde = false;
+                    tilde_buf.clear();
+                    tilde_buf.push('~');
+                    tilde_buf.push_str(tok);
+                    if context.process_code_direct(&tilde_buf, true).is_some() {
+                        if let Some(rv) = rvalue.as_mut() {
+                            let adj = rv.process_str("~raw");
+                            if adj != 0 {
+                                context.add_condition(adj);
                             }
-                            machine.step(&tilde_buf, context);
-                            nesting.feed(&tilde_buf, context);
                         }
-                    } else {
-                        feed_direct_code(tok, true, context, &mut rvalue, &mut machine, &mut nesting);
+                        machine.step(&tilde_buf, context);
+                        nesting.feed(&tilde_buf, context);
                     }
-                    continue;
+                } else {
+                    feed_direct_code(tok, true, context, &mut rvalue, &mut machine, &mut nesting);
                 }
+                continue;
             }
             let start = i;
             i += 1;
@@ -996,21 +1054,24 @@ pub fn analyze_direct(
             continue;
         }
 
-        // Comments // (with C backslash continuation) and /* ... */
+        // Comments // (with C backslash continuation) and /* ... */ via 64-bit SWAR scans
         if b == b'/' && i + 1 < len {
             let next = bytes[i + 1];
             if next == b'/' {
                 let start = i;
                 i += 2;
-                while i < len {
-                    if bytes[i] == b'\\' && i + 1 < len && bytes[i + 1] == b'\n' {
-                        i += 2;
-                        continue;
+                loop {
+                    match crate::lex::scan::find_byte(bytes, b'\n', i) {
+                        Some(nl) if nl > start + 1 && bytes[nl - 1] == b'\\' => i = nl + 1,
+                        Some(nl) => {
+                            i = nl;
+                            break;
+                        }
+                        None => {
+                            i = len;
+                            break;
+                        }
                     }
-                    if bytes[i] == b'\n' {
-                        break;
-                    }
-                    i += 1;
                 }
                 context.process_comment_direct(&source[start..i]);
                 continue;
@@ -1018,10 +1079,19 @@ pub fn analyze_direct(
             if next == b'*' {
                 let start = i;
                 i += 2;
-                while i + 1 < len && !(bytes[i] == b'*' && bytes[i + 1] == b'/') {
-                    i += 1;
+                loop {
+                    match crate::lex::scan::find_byte(bytes, b'*', i) {
+                        Some(star) if star + 1 < len && bytes[star + 1] == b'/' => {
+                            i = star + 2;
+                            break;
+                        }
+                        Some(star) => i = star + 1,
+                        None => {
+                            i = len;
+                            break;
+                        }
+                    }
                 }
-                i = if i + 1 < len { i + 2 } else { len };
                 context.process_comment_direct(&source[start..i]);
                 continue;
             }
@@ -1046,9 +1116,27 @@ pub fn analyze_direct(
                 match directive {
                     "if" | "ifdef" | "elif" => context.add_condition(1),
                     "include" => {
-                        let arg = if remainder.is_empty() { "\"\"" } else { remainder };
-                        feed_direct_code("#include", false, context, &mut rvalue, &mut machine, &mut nesting);
-                        feed_direct_code(arg, true, context, &mut rvalue, &mut machine, &mut nesting);
+                        let arg = if remainder.is_empty() {
+                            "\"\""
+                        } else {
+                            remainder
+                        };
+                        feed_direct_code(
+                            "#include",
+                            false,
+                            context,
+                            &mut rvalue,
+                            &mut machine,
+                            &mut nesting,
+                        );
+                        feed_direct_code(
+                            arg,
+                            true,
+                            context,
+                            &mut rvalue,
+                            &mut machine,
+                            &mut nesting,
+                        );
                     }
                     _ => {}
                 }
@@ -1150,7 +1238,14 @@ pub fn analyze_direct(
                 continue;
             }
             tilde = false;
-            feed_direct_code("~~", false, context, &mut rvalue, &mut machine, &mut nesting);
+            feed_direct_code(
+                "~~",
+                false,
+                context,
+                &mut rvalue,
+                &mut machine,
+                &mut nesting,
+            );
             i += 1;
             continue;
         }
@@ -1169,13 +1264,13 @@ pub fn analyze_direct(
                 feed_direct_code(tok, true, context, &mut rvalue, &mut machine, &mut nesting);
                 continue;
             }
-        } else if b == b':' {
-            if let Some(end) = match_c_digraph_bytes(bytes, i) {
-                let tok = &source[i..end];
-                i = end;
-                feed_direct_code(tok, true, context, &mut rvalue, &mut machine, &mut nesting);
-                continue;
-            }
+        } else if b == b':'
+            && let Some(end) = match_c_digraph_bytes(bytes, i)
+        {
+            let tok = &source[i..end];
+            i = end;
+            feed_direct_code(tok, true, context, &mut rvalue, &mut machine, &mut nesting);
+            continue;
         }
 
         // O(1) operator & punctuation dispatch matching token.rs OPERATORS

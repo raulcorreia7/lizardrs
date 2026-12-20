@@ -3,11 +3,11 @@ use crate::domain::context::{AnalysisContext, TokenHook};
 use crate::lex::Token;
 use std::sync::Arc;
 
-pub mod contract;
 pub(crate) mod boolcount;
 pub(crate) mod cognitive;
 mod cognitive_profile;
 pub(crate) mod complextags;
+pub mod contract;
 pub(crate) mod cpre;
 pub(crate) mod dependencycount;
 pub(crate) mod dumpcomments;

@@ -16,16 +16,14 @@ const HI_BITS: u64 = 0x8080_8080_8080_8080;
 pub fn count_byte(bytes: &[u8], needle: u8) -> usize {
     let broadcast = u64::from(needle).wrapping_mul(LO_BITS);
     let mut count = 0_usize;
-    let mut chunks = bytes.chunks_exact(8);
-    for chunk in &mut chunks {
-        let word = u64::from_ne_bytes([
-            chunk[0], chunk[1], chunk[2], chunk[3], chunk[4], chunk[5], chunk[6], chunk[7],
-        ]);
+    let (chunks, remainder) = bytes.as_chunks::<8>();
+    for chunk in chunks {
+        let word = u64::from_ne_bytes(*chunk);
         let x = word ^ broadcast;
         let matches = x.wrapping_sub(LO_BITS) & !x & HI_BITS;
         count += matches.count_ones() as usize;
     }
-    for &b in chunks.remainder() {
+    for &b in remainder {
         count += usize::from(b == needle);
     }
     count
@@ -41,17 +39,15 @@ pub fn count_newlines(bytes: &[u8]) -> usize {
 #[inline]
 pub fn has_byte(bytes: &[u8], needle: u8) -> bool {
     let broadcast = u64::from(needle).wrapping_mul(LO_BITS);
-    let mut chunks = bytes.chunks_exact(8);
-    for chunk in &mut chunks {
-        let word = u64::from_ne_bytes([
-            chunk[0], chunk[1], chunk[2], chunk[3], chunk[4], chunk[5], chunk[6], chunk[7],
-        ]);
+    let (chunks, remainder) = bytes.as_chunks::<8>();
+    for chunk in chunks {
+        let word = u64::from_ne_bytes(*chunk);
         let x = word ^ broadcast;
         if (x.wrapping_sub(LO_BITS) & !x & HI_BITS) != 0 {
             return true;
         }
     }
-    chunks.remainder().contains(&needle)
+    remainder.contains(&needle)
 }
 
 /// Finds the first byte offset of `needle` in `bytes[start..]` using 64-bit SWAR.
@@ -60,11 +56,9 @@ pub fn find_byte(bytes: &[u8], needle: u8, start: usize) -> Option<usize> {
     let slice = bytes.get(start..)?;
     let broadcast = u64::from(needle).wrapping_mul(LO_BITS);
     let mut offset = 0_usize;
-    let mut chunks = slice.chunks_exact(8);
-    for chunk in &mut chunks {
-        let word = u64::from_ne_bytes([
-            chunk[0], chunk[1], chunk[2], chunk[3], chunk[4], chunk[5], chunk[6], chunk[7],
-        ]);
+    let (chunks, remainder) = slice.as_chunks::<8>();
+    for chunk in chunks {
+        let word = u64::from_ne_bytes(*chunk);
         let x = word ^ broadcast;
         let mask = x.wrapping_sub(LO_BITS) & !x & HI_BITS;
         if mask != 0 {
@@ -76,7 +70,7 @@ pub fn find_byte(bytes: &[u8], needle: u8, start: usize) -> Option<usize> {
         }
         offset += 8;
     }
-    for (idx, &b) in chunks.remainder().iter().enumerate() {
+    for (idx, &b) in remainder.iter().enumerate() {
         if b == needle {
             return Some(start + offset + idx);
         }
@@ -100,8 +94,8 @@ pub fn word_hash64(bytes: &[u8]) -> u64 {
     }
 
     let mut acc = K0 ^ (bytes.len() as u64).wrapping_mul(K1);
-    let mut chunks = bytes.chunks_exact(16);
-    for chunk in &mut chunks {
+    let (chunks, rem) = bytes.as_chunks::<16>();
+    for chunk in chunks {
         let w0 = u64::from_le_bytes([
             chunk[0], chunk[1], chunk[2], chunk[3], chunk[4], chunk[5], chunk[6], chunk[7],
         ]);
@@ -110,15 +104,11 @@ pub fn word_hash64(bytes: &[u8]) -> u64 {
         ]);
         acc = mix(acc ^ w0, K1 ^ w1);
     }
-    let rem = chunks.remainder();
-    let mut rem_chunks = rem.chunks_exact(8);
-    for chunk in &mut rem_chunks {
-        let w = u64::from_le_bytes([
-            chunk[0], chunk[1], chunk[2], chunk[3], chunk[4], chunk[5], chunk[6], chunk[7],
-        ]);
+    let (rem_chunks, tail) = rem.as_chunks::<8>();
+    for chunk in rem_chunks {
+        let w = u64::from_le_bytes(*chunk);
         acc = mix(acc ^ w, K2);
     }
-    let tail = rem_chunks.remainder();
     if !tail.is_empty() {
         let mut last = 0_u64;
         for (idx, &b) in tail.iter().enumerate() {

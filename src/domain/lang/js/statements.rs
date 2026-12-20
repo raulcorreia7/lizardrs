@@ -1,4 +1,4 @@
-use super::expression::{ends_expression, starts_statement, JsToken};
+use super::expression::{JsToken, ends_expression, starts_statement};
 
 fn is_headed(token: &str) -> bool {
     matches!(token, "if" | "for" | "while" | "with" | "switch" | "catch")
@@ -49,7 +49,10 @@ fn is_member_access(token: &str) -> bool {
 }
 
 fn is_value_word(token: &str) -> bool {
-    matches!(token, "return" | "throw" | "default" | "var" | "let" | "const")
+    matches!(
+        token,
+        "return" | "throw" | "default" | "var" | "let" | "const"
+    )
 }
 
 fn is_block_prefix(token: &str) -> bool {
@@ -183,9 +186,7 @@ impl ImpliedSemicolons {
                     self.found = text != ";";
                 } else if self.groups > 0 || self.head_starts || self.body_starts {
                     // Wait for group/head/body.
-                } else if self.previous == "}"
-                    && self.braceless_declaration_closed(signals)
-                {
+                } else if self.previous == "}" && self.braceless_declaration_closed(signals) {
                     self.found = !matches!(text, "else" | ";");
                 } else if self.previous != "}"
                     || self.object_ended

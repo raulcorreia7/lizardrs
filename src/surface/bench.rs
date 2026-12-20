@@ -71,7 +71,7 @@ impl BenchmarkResult {
         let mut samples = self.samples_ns.clone();
         samples.sort_unstable();
         let middle = samples.len() / 2;
-        if samples.len() % 2 == 0 {
+        if samples.len().is_multiple_of(2) {
             (samples[middle - 1] as f64 + samples[middle] as f64) / 2.0
         } else {
             samples[middle] as f64
@@ -189,10 +189,7 @@ pub fn run(config: BenchmarkConfig) -> Result<BenchmarkResult, String> {
     Ok(BenchmarkResult {
         files: result.len(),
         bytes,
-        functions: result
-            .iter()
-            .map(|file| file.function_list.len())
-            .sum(),
+        functions: result.iter().map(|file| file.function_list.len()).sum(),
         nloc: result.iter().map(|file| file.nloc).sum(),
         tokens: result.iter().map(|file| file.token_count).sum(),
         iterations: config.iterations,
@@ -207,7 +204,10 @@ fn analyze_once(
     engine: &crate::runtime::engine::Engine,
     request: &ScanRequest,
 ) -> Result<Vec<FileInfo>, String> {
-    engine.scan(request).map(|r| r.files).map_err(|e| e.to_string())
+    engine
+        .scan(request)
+        .map(|r| r.files)
+        .map_err(|e| e.to_string())
 }
 
 fn csv_field(value: &str) -> String {

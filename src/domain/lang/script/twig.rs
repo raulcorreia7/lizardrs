@@ -368,30 +368,29 @@ impl<'a> ExpressionLexer<'a> {
                 continue;
             }
             // Horizontal whitespace [^\S\n]+
-            if let Some(ch) = self.source[pos..].chars().next() {
-                if ch != '\n' && ch.is_whitespace() {
-                    pos += ch.len_utf8();
-                    while pos < end {
-                        let c = self.source[pos..].chars().next().unwrap();
-                        if c != '\n' && c.is_whitespace() {
-                            pos += c.len_utf8();
-                        } else {
-                            break;
-                        }
+            if let Some(ch) = self.source[pos..].chars().next()
+                && ch != '\n'
+                && ch.is_whitespace()
+            {
+                pos += ch.len_utf8();
+                while pos < end {
+                    let c = self.source[pos..].chars().next().unwrap();
+                    if c != '\n' && c.is_whitespace() {
+                        pos += c.len_utf8();
+                    } else {
+                        break;
                     }
-                    continue;
                 }
+                continue;
             }
-            if self.may_close() {
-                if let Some(close_end) = match_closing(self.source, pos, self.kind) {
-                    return Some(close_end);
-                }
+            if self.may_close()
+                && let Some(close_end) = match_closing(self.source, pos, self.kind)
+            {
+                return Some(close_end);
             }
             if bytes[pos] == b'#' {
                 // Inline comment to end of line
-                pos = self.source[pos..]
-                    .find('\n')
-                    .map_or(end, |rel| pos + rel);
+                pos = self.source[pos..].find('\n').map_or(end, |rel| pos + rel);
                 continue;
             }
             let (tok_text, next_pos) = self.next_expr_token(pos);
@@ -445,27 +444,27 @@ impl<'a> ExpressionLexer<'a> {
 
         // b-(?:and|or|xor)(?!\w)
         for op in ["b-and", "b-xor", "b-or"] {
-            if let Some(after) = rest.strip_prefix(op) {
-                if !after.chars().next().is_some_and(is_word_char) {
-                    return (op.to_owned(), pos + op.len());
-                }
+            if let Some(after) = rest.strip_prefix(op)
+                && !after.chars().next().is_some_and(is_word_char)
+            {
+                return (op.to_owned(), pos + op.len());
             }
         }
 
         // Name
-        if let Some(first) = rest.chars().next() {
-            if is_name_start(first) {
-                let mut i = first.len_utf8();
-                while i < len {
-                    let ch = rest[i..].chars().next().unwrap();
-                    if is_name_continue(ch) {
-                        i += ch.len_utf8();
-                    } else {
-                        break;
-                    }
+        if let Some(first) = rest.chars().next()
+            && is_name_start(first)
+        {
+            let mut i = first.len_utf8();
+            while i < len {
+                let ch = rest[i..].chars().next().unwrap();
+                if is_name_continue(ch) {
+                    i += ch.len_utf8();
+                } else {
+                    break;
                 }
-                return (rest[..i].to_owned(), pos + i);
             }
+            return (rest[..i].to_owned(), pos + i);
         }
 
         // Number \d[\d_]*(?:\.\d[\d_]*)?(?:[eE][+-]?\d+)?
@@ -587,12 +586,10 @@ impl<'a> ExpressionLexer<'a> {
             }
         } else if matches!(tok.as_str(), ":" | "=")
             && self.previous.as_deref().is_some_and(is_keyword)
+            && let Some(prev_word) = self.previous.clone()
+            && let Some(last_tok) = self.tokens.last_mut()
         {
-            if let Some(prev_word) = self.previous.clone() {
-                if let Some(last_tok) = self.tokens.last_mut() {
-                    *last_tok = RawTwigTok::name(&prev_word);
-                }
-            }
+            *last_tok = RawTwigTok::name(&prev_word);
         }
 
         if item.text == "{" {
@@ -607,22 +604,20 @@ impl<'a> ExpressionLexer<'a> {
 
 fn mark_names(tokens: &mut [RawTwigTok], start: usize, tag: Option<&str>) {
     let mut in_seen = false;
-    for pos in start..tokens.len() {
-        if tokens[pos].kind == TokenKind::Newline {
+    for (pos, token) in tokens.iter_mut().enumerate().skip(start) {
+        if token.kind == TokenKind::Newline {
             continue;
         }
-        let text = tokens[pos].text.clone();
-        if is_tag_keyword(&text) && !(in_seen && text == "if") {
-            tokens[pos] = RawTwigTok::name(&text);
-        } else if is_foreign_name(&text) {
-            tokens[pos] = RawTwigTok::name(&text);
+        let text = token.text.clone();
+        if (is_tag_keyword(&text) && !(in_seen && text == "if"))
+            || is_foreign_name(&text)
+            || (is_keyword(&text)
+                && pos == start
+                && matches!(tag, Some("block" | "endblock" | "macro")))
+        {
+            *token = RawTwigTok::name(&text);
         } else if text == "in" && tag == Some("for") {
             in_seen = true;
-        } else if is_keyword(&text)
-            && pos == start
-            && matches!(tag, Some("block" | "endblock" | "macro"))
-        {
-            tokens[pos] = RawTwigTok::name(&text);
         }
     }
 }
@@ -671,14 +666,13 @@ fn mark_calls(tokens: &mut [RawTwigTok], kinds: &BTreeMap<String, Vec<&'static s
     let mut previous: Option<String> = None;
     for pos in 0..tokens.len() - 1 {
         let text = tokens[pos].text.clone();
-        if let Some(unit_stack) = kinds.get(&text) {
-            if tokens[pos + 1].text == "("
-                && (previous.as_deref() == Some("|")
-                    || (unit_stack.last().copied() == Some("block")
-                        && !matches!(previous.as_deref(), Some("." | "?."))))
-            {
-                tokens[pos] = RawTwigTok::name(&text);
-            }
+        if let Some(unit_stack) = kinds.get(&text)
+            && tokens[pos + 1].text == "("
+            && (previous.as_deref() == Some("|")
+                || (unit_stack.last().copied() == Some("block")
+                    && !matches!(previous.as_deref(), Some("." | "?."))))
+        {
+            tokens[pos] = RawTwigTok::name(&text);
         }
         previous = Some(tokens[pos].text.clone());
     }
@@ -697,10 +691,7 @@ fn track_units(
         return;
     }
     let tag = words[0].logical_name();
-    if matches!(tag, "block" | "macro")
-        && words.len() > 1
-        && (tag == "macro" || words.len() == 2)
-    {
+    if matches!(tag, "block" | "macro") && words.len() > 1 && (tag == "macro" || words.len() == 2) {
         let kind = if tag == "block" { "block" } else { "macro" };
         let name = words[1].logical_name().to_owned();
         units.push((kind, name.clone()));
@@ -739,39 +730,39 @@ pub fn tokenize_twig(source: &str) -> Vec<Token> {
             continue;
         }
 
-        if kind == b'%' {
-            if let Some((word, word_start, word_end, open_end)) = match_verbatim_open(source, pos) {
-                let end_match = find_verbatim_end(source, open_end, word);
+        if kind == b'%'
+            && let Some((word, word_start, word_end, open_end)) = match_verbatim_open(source, pos)
+        {
+            let end_match = find_verbatim_end(source, open_end, word);
+            out.push(Token::new("{%"));
+            for _ in 0..source[pos..word_start].matches('\n').count() {
+                out.push(Token::with_kind("\n", TokenKind::Newline));
+            }
+            out.push(RawTwigTok::tag_name(word, false).into_token());
+            for _ in 0..source[word_end..open_end].matches('\n').count() {
+                out.push(Token::with_kind("\n", TokenKind::Newline));
+            }
+            out.push(Token::new(";"));
+            let content_end = end_match.map_or(source.len(), |(s, _)| s);
+            push_text_tokens(&source[open_end..content_end], &mut out);
+            if let Some((es, ee)) = end_match {
+                let newlines = source[es..ee].matches('\n').count();
                 out.push(Token::new("{%"));
-                for _ in 0..source[pos..word_start].matches('\n').count() {
-                    out.push(Token::with_kind("\n", TokenKind::Newline));
-                }
-                out.push(RawTwigTok::tag_name(word, false).into_token());
-                for _ in 0..source[word_end..open_end].matches('\n').count() {
+                let end_word = if word == "verbatim" {
+                    "endverbatim"
+                } else {
+                    "endraw"
+                };
+                out.push(RawTwigTok::tag_name(end_word, false).into_token());
+                for _ in 0..newlines {
                     out.push(Token::with_kind("\n", TokenKind::Newline));
                 }
                 out.push(Token::new(";"));
-                let content_end = end_match.map_or(source.len(), |(s, _)| s);
-                push_text_tokens(&source[open_end..content_end], &mut out);
-                if let Some((es, ee)) = end_match {
-                    let newlines = source[es..ee].matches('\n').count();
-                    out.push(Token::new("{%"));
-                    let end_word = if word == "verbatim" {
-                        "endverbatim"
-                    } else {
-                        "endraw"
-                    };
-                    out.push(RawTwigTok::tag_name(end_word, false).into_token());
-                    for _ in 0..newlines {
-                        out.push(Token::with_kind("\n", TokenKind::Newline));
-                    }
-                    out.push(Token::new(";"));
-                    pos = ee;
-                } else {
-                    pos = source.len();
-                }
-                continue;
+                pos = ee;
+            } else {
+                pos = source.len();
             }
+            continue;
         }
 
         let mut lexer = ExpressionLexer::new(source, kind);

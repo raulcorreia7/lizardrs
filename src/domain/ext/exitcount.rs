@@ -1,6 +1,6 @@
+use crate::core::model::MetricValue;
 use crate::domain::context::AnalysisContext;
 use crate::domain::ext::{Column, Extension};
-use crate::core::model::MetricValue;
 use crate::lex::Token;
 
 pub struct ExitCount;
@@ -30,10 +30,8 @@ impl Extension for ExitCount {
                 context
                     .extension_counters
                     .insert("exitcount.first_return".to_owned(), 0);
-            } else if let Some(MetricValue::Integer(count)) = context
-                .current_function
-                .extra
-                .get_mut("exit_count")
+            } else if let Some(MetricValue::Integer(count)) =
+                context.current_function.extra.get_mut("exit_count")
             {
                 *count += 1;
             }
@@ -42,8 +40,10 @@ impl Extension for ExitCount {
     }
 
     fn columns(&self) -> Vec<Column> {
-        vec![Column::new("exit_count")
-            .caption("exits")
-            .default(MetricValue::Integer(1))]
+        vec![
+            Column::new("exit_count")
+                .caption("exits")
+                .default(MetricValue::Integer(1)),
+        ]
     }
 }

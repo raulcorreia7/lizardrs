@@ -1,6 +1,6 @@
 use crate::domain::context::AnalysisContext;
 use crate::domain::lang::ReaderSpec;
-use crate::lex::{tokenize_script, Token};
+use crate::lex::{Token, tokenize_script};
 
 pub static SPEC: ReaderSpec = ReaderSpec {
     extensions: &["gd"],

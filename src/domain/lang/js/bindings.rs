@@ -216,7 +216,7 @@ impl JavaScriptBindings {
         token: &str,
         in_expression: bool,
         root_separator: bool,
-        mut function: Option<&mut FunctionInfo>,
+        function: Option<&mut FunctionInfo>,
     ) {
         if (in_expression && !root_separator) || token == "(" {
             return;
@@ -247,7 +247,7 @@ impl JavaScriptBindings {
         {
             let clean = token.replace('?', "");
             if is_python_identifier_or_dollar(&clean) {
-                self.emit_param(&clean, function.as_deref_mut());
+                self.emit_param(&clean, function);
             }
         }
     }

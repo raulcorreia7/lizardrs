@@ -34,8 +34,7 @@ impl StatementEnds {
         let ends = (text == "}" || start_line != self.line)
             && !self.body
             && self.previous != "}"
-            && (self.groups.is_empty()
-                || self.groups.last() == Some(&Group::Open('{')))
+            && (self.groups.is_empty() || self.groups.last() == Some(&Group::Open('{')))
             && ends_expression(&self.previous)
             && starts_statement(text);
         self.read(token);

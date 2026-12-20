@@ -1,5 +1,5 @@
-use lizardrs::output::{structured, OutputScheme};
-use lizardrs::{get_extensions, EngineBuilder, Extension, FileInfo, FunctionInfo, MetricValue};
+use lizardrs::output::{OutputScheme, structured};
+use lizardrs::{EngineBuilder, Extension, FileInfo, FunctionInfo, MetricValue, get_extensions};
 use std::sync::Arc;
 
 fn analyze_source_code_with_extensions(
@@ -71,17 +71,37 @@ fn main() {
         analyze_source_code_with_extensions("b.c", SOURCE, &extensions).expect("second file"),
     ];
     extensions[0].cross_file(&mut files);
-    assert_eq!(metric(function(&files[0], "add"), "parameter_list_duplicates"), "4");
-    assert_eq!(metric(function(&files[0], "add"), "parameter_list_duplicated_in_files"), "2");
+    assert_eq!(
+        metric(function(&files[0], "add"), "parameter_list_duplicates"),
+        "4"
+    );
+    assert_eq!(
+        metric(
+            function(&files[0], "add"),
+            "parameter_list_duplicated_in_files"
+        ),
+        "2"
+    );
 
     let mut final_files = files.clone();
     let (rows, _) = extensions[0].cross_file_rows(&mut final_files);
     let rows = rows.expect("duplicated_param_list separates text rows");
-    assert_eq!(metric(function(&rows[0], "add"), "parameter_list_duplicates"), "0");
-    assert_eq!(metric(function(&final_files[0], "add"), "parameter_list_duplicates"), "4");
+    assert_eq!(
+        metric(function(&rows[0], "add"), "parameter_list_duplicates"),
+        "0"
+    );
+    assert_eq!(
+        metric(
+            function(&final_files[0], "add"),
+            "parameter_list_duplicates"
+        ),
+        "4"
+    );
 
     let scheme = OutputScheme::for_extensions(&load("exitcount"));
     let csv = structured::csv_with_scheme(&[file], true, &scheme);
-    assert!(csv.starts_with("NLOC,CCN,token,PARAM,length,location,file,function,long_name,start,end,exits\n"));
+    assert!(csv.starts_with(
+        "NLOC,CCN,token,PARAM,length,location,file,function,long_name,start,end,exits\n"
+    ));
     println!("extension tests passed");
 }

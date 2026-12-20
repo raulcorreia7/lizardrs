@@ -1,10 +1,10 @@
 use crate::core::config::{ProjectConfig, ThresholdPreset};
-use crate::domain::ext::{get_extensions, ExtensionArtifact};
+use crate::domain::ext::{ExtensionArtifact, get_extensions};
 use crate::runtime::discovery::read_source;
 use crate::runtime::engine::{EngineBuilder, ScanReport, ScanRequest};
 use crate::runtime::git_diff::collect_git_diff;
 use crate::surface::output::{
-    render_report, OutputScheme, RenderedReport, ReportFormat, ReportOptions,
+    OutputScheme, RenderedReport, ReportFormat, ReportOptions, render_report,
 };
 use std::collections::BTreeMap;
 use std::fs;
@@ -143,7 +143,9 @@ pub fn run(arguments: Vec<String>) -> Result<i32, String> {
         project_config.preset = ThresholdPreset::Recommended;
     }
     if !project_config.exclude_patterns.is_empty() {
-        options.exclude.extend(project_config.exclude_patterns.clone());
+        options
+            .exclude
+            .extend(project_config.exclude_patterns.clone());
     }
 
     let git_diff_selection = if let Some(base_ref) = &options.git_diff {
@@ -291,7 +293,9 @@ fn parse_args(arguments: Vec<String>) -> Result<Options, String> {
         }
         let (name, attached) = argument
             .split_once('=')
-            .map_or((argument.as_str(), None), |(name, value)| (name, Some(value)));
+            .map_or((argument.as_str(), None), |(name, value)| {
+                (name, Some(value))
+            });
         let mut value = |option: &str| -> Result<String, String> {
             if let Some(value) = attached {
                 return Ok(value.to_owned());
@@ -420,7 +424,10 @@ fn parse_args(arguments: Vec<String>) -> Result<Options, String> {
             _ => {
                 if let Some(value) = short_attached_value(
                     argument,
-                    &["-C", "-N", "-L", "-a", "-i", "-t", "-f", "-o", "-W", "-l", "-x", "-E", "-s", "-T"],
+                    &[
+                        "-C", "-N", "-L", "-a", "-i", "-t", "-f", "-o", "-W", "-l", "-x", "-E",
+                        "-s", "-T",
+                    ],
                 ) {
                     let option = &argument[..2];
                     match option {
@@ -490,7 +497,12 @@ fn parse_threshold(value: &str, option: &str) -> Result<(String, i64), String> {
         .split_once('=')
         .ok_or_else(|| "Error: threshold should be like nloc=20".to_owned())?;
     let field = field.trim();
-    if field.is_empty() || !limit.trim().chars().all(|character| character.is_ascii_digit()) {
+    if field.is_empty()
+        || !limit
+            .trim()
+            .chars()
+            .all(|character| character.is_ascii_digit())
+    {
         return Err("Error: threshold should be like nloc=20".to_owned());
     }
     Ok((field.to_owned(), parse_integer(limit.trim(), option)?))
@@ -538,8 +550,14 @@ fn apply_default_thresholds(options: &mut Options) {
             .entry("cognitive_complexity".to_owned())
             .or_insert(options.cogc);
     }
-    options.thresholds.entry("length".to_owned()).or_insert(options.length);
-    options.thresholds.entry("nloc".to_owned()).or_insert(1_000_000);
+    options
+        .thresholds
+        .entry("length".to_owned())
+        .or_insert(options.length);
+    options
+        .thresholds
+        .entry("nloc".to_owned())
+        .or_insert(1_000_000);
     options
         .thresholds
         .entry("parameter_count".to_owned())
@@ -571,9 +589,7 @@ fn infer_output_printer(options: &mut Options) {
         None
     };
     if let Some(inferred) = inferred {
-        if lower.ends_with(".checkstyle.xml") {
-            options.printer = inferred;
-        } else if !options.explicit_printer {
+        if lower.ends_with(".checkstyle.xml") || !options.explicit_printer {
             options.printer = inferred;
         } else if options.printer != inferred {
             eprintln!("Warning: overriding output file extension.");
@@ -604,9 +620,8 @@ fn civil_from_days(days: i64) -> (i64, i64, i64) {
         shifted - 146_096
     } / 146_097;
     let day_of_era = shifted - era * 146_097;
-    let year_of_era = (day_of_era - day_of_era / 1_460 + day_of_era / 36_524
-        - day_of_era / 146_096)
-        / 365;
+    let year_of_era =
+        (day_of_era - day_of_era / 1_460 + day_of_era / 36_524 - day_of_era / 146_096) / 365;
     let mut year = year_of_era + era * 400;
     let day_of_year = day_of_era - (365 * year_of_era + year_of_era / 4 - year_of_era / 100);
     let month_prime = (5 * day_of_year + 2) / 153;
@@ -641,5 +656,7 @@ fn print_help() {
     println!("usage: lizard [options] [PATH or FILE] [PATH] ...\n");
     println!("lizard is an extensible Cyclomatic Complexity Analyzer for many programming");
     println!("languages including C/C++ (doesn't require all the header files).\n");
-    println!("options:\n  -h, --help            show this help message and exit\n  --version             show program's version number and exit\n  -l, --languages       list of programming languages\n  -V, --verbose         output long function names\n  -C, --CCN             cyclomatic complexity threshold (default: 15)\n  -N, --ND              nesting depth threshold (default: 7)\n  --NS                  nested structures threshold (default: 3)\n  --CogC                cognitive complexity threshold (default: 15)\n  -o, --output_file     output file\n  -w, --warnings_only   show warnings only\n  -X, --xml             XML output\n  --csv                 CSV output\n  -H, --html            HTML output\n  --checkstyle          Checkstyle XML output\n  --json                structured JSON output\n  --sarif               SARIF v2.1.0 output\n  --preset NAME         threshold preset: lizard (1:1 default) or recommended\n  --config FILE         per-language TOML config & custom language rules\n  --diff [REF]          analyze only git-modified files\n  --diff-lines          filter functions to those touching git diff hunks\n  --cache DIR           content-addressed persistent analysis cache");
+    println!(
+        "options:\n  -h, --help            show this help message and exit\n  --version             show program's version number and exit\n  -l, --languages       list of programming languages\n  -V, --verbose         output long function names\n  -C, --CCN             cyclomatic complexity threshold (default: 15)\n  -N, --ND              nesting depth threshold (default: 7)\n  --NS                  nested structures threshold (default: 3)\n  --CogC                cognitive complexity threshold (default: 15)\n  -o, --output_file     output file\n  -w, --warnings_only   show warnings only\n  -X, --xml             XML output\n  --csv                 CSV output\n  -H, --html            HTML output\n  --checkstyle          Checkstyle XML output\n  --json                structured JSON output\n  --sarif               SARIF v2.1.0 output\n  --preset NAME         threshold preset: lizard (1:1 default) or recommended\n  --config FILE         per-language TOML config & custom language rules\n  --diff [REF]          analyze only git-modified files\n  --diff-lines          filter functions to those touching git diff hunks\n  --cache DIR           content-addressed persistent analysis cache"
+    );
 }

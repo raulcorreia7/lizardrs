@@ -79,12 +79,12 @@ fn tokenize(source: &str) -> Vec<Token> {
         }
 
         // R raw string r"(...)", R"---[...]---", etc.
-        if b == b'r' || b == b'R' {
-            if let Some(end) = match_r_raw_string(bytes, i) {
-                result.push(Token::new(&source[i..end]));
-                i = end;
-                continue;
-            }
+        if (b == b'r' || b == b'R')
+            && let Some(end) = match_r_raw_string(bytes, i)
+        {
+            result.push(Token::new(&source[i..end]));
+            i = end;
+            continue;
         }
 
         // Backtick-quoted identifier `...`
@@ -117,8 +117,7 @@ fn tokenize(source: &str) -> Vec<Token> {
         if b == b'%' && i + 2 < len {
             let mut j = i + 1;
             while j < len
-                && (bytes[j].is_ascii_alphabetic()
-                    || matches!(bytes[j], b'_' | b'*' | b'/' | b'>'))
+                && (bytes[j].is_ascii_alphabetic() || matches!(bytes[j], b'_' | b'*' | b'/' | b'>'))
             {
                 j += 1;
             }
@@ -219,9 +218,6 @@ fn tokenize(source: &str) -> Vec<Token> {
                 }
             }
             result.push(Token::new(&source[start..i]));
-        } else if ch.is_whitespace() {
-            result.push(Token::new(&source[i..i + ch_len]));
-            i += ch_len;
         } else {
             result.push(Token::new(&source[i..i + ch_len]));
             i += ch_len;
@@ -319,8 +315,7 @@ fn extract_formal_name(tokens: &[String]) -> String {
     if head.is_empty() {
         return String::new();
     }
-    if head.len() == 1 && head[0].len() >= 2 && head[0].starts_with('`') && head[0].ends_with('`')
-    {
+    if head.len() == 1 && head[0].len() >= 2 && head[0].starts_with('`') && head[0].ends_with('`') {
         return head[0][1..head[0].len() - 1].to_owned();
     }
     head.concat()

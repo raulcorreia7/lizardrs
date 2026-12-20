@@ -1,24 +1,63 @@
 use super::tables::is_word;
-use crate::domain::context::{AnalysisContext, Nesting};
 use crate::core::model::FunctionInfo;
+use crate::domain::context::{AnalysisContext, Nesting};
 use crate::lex::Token;
 
 const MODIFIERS: &[&str] = &[
-    "def", "void", "boolean", "byte", "char", "short", "int", "long", "float", "double",
-    "public", "private", "protected", "static", "final", "abstract", "synchronized", "native",
-    "transient", "volatile", "strictfp", "default", "sealed",
+    "def",
+    "void",
+    "boolean",
+    "byte",
+    "char",
+    "short",
+    "int",
+    "long",
+    "float",
+    "double",
+    "public",
+    "private",
+    "protected",
+    "static",
+    "final",
+    "abstract",
+    "synchronized",
+    "native",
+    "transient",
+    "volatile",
+    "strictfp",
+    "default",
+    "sealed",
 ];
 const TYPE_KEYWORDS: &[&str] = &["class", "interface", "enum", "trait", "record"];
 const CONTEXTUAL_TYPE_KEYWORDS: &[&str] = &["trait", "record"];
-const TYPE_HEADER: &[&str] = &[
-    ".", ",", "<", ">", "?", "&", "[", "]", "(", ")", "@",
-];
+const TYPE_HEADER: &[&str] = &[".", ",", "<", ">", "?", "&", "[", "]", "(", ")", "@"];
 const CLOSURE_PARAMETERS: &[&str] = &[",", ".", "<", ">", "..."];
 const MEMBER_ACCESS: &[&str] = &[".", "?.", "*.", ".&", ".@", "?.@", "::"];
 const KEYWORDS: &[&str] = &[
-    "if", "else", "for", "while", "do", "switch", "case", "default", "try", "catch",
-    "finally", "class", "interface", "enum", "trait", "record", "new", "def", "in",
-    "return", "break", "continue", "throw", "assert",
+    "if",
+    "else",
+    "for",
+    "while",
+    "do",
+    "switch",
+    "case",
+    "default",
+    "try",
+    "catch",
+    "finally",
+    "class",
+    "interface",
+    "enum",
+    "trait",
+    "record",
+    "new",
+    "def",
+    "in",
+    "return",
+    "break",
+    "continue",
+    "throw",
+    "assert",
 ];
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -99,12 +138,7 @@ impl GroovyStates {
         }
     }
 
-    pub fn read_token(
-        &mut self,
-        token: Token,
-        context: &mut AnalysisContext,
-        line_boundary: bool,
-    ) {
+    pub fn read_token(&mut self, token: Token, context: &mut AnalysisContext, line_boundary: bool) {
         self.line_boundary = line_boundary;
         match self.state {
             State::Global => self.global(&token, context),
@@ -189,7 +223,9 @@ impl GroovyStates {
         is_name(name)
             && (is_declaration_prefix(prefix)
                 || (scope.class_name.as_deref().is_some()
-                    && name.is_some_and(|name| Some(name.text.as_str()) == scope.class_name.as_deref()))
+                    && name.is_some_and(|name| {
+                        Some(name.text.as_str()) == scope.class_name.as_deref()
+                    }))
                 || (prefix.is_some_and(|prefix| prefix.text == "\n")
                     && scope.class_name.is_some()
                     && !scope.is_enum))
@@ -202,7 +238,9 @@ impl GroovyStates {
             .iter()
             .rev()
             .find_map(|scope| scope.class_name.clone());
-        context.stacked_functions.push(context.current_function.clone());
+        context
+            .stacked_functions
+            .push(context.current_function.clone());
         let top = context.nesting_stack.len() as i64;
         replace_function(context, &name, top);
         let qualified = qualify(class_name.as_deref(), &name);
@@ -222,7 +260,8 @@ impl GroovyStates {
             .is_some_and(|last| is_type_name(Some(last)));
         if text == "<" && !last_is_type {
         } else if matches!(text, "(" | "[" | "?[" | "{" | "<") {
-            self.brackets.push(text.chars().next_back().expect("nonempty token"));
+            self.brackets
+                .push(text.chars().next_back().expect("nonempty token"));
             self.type_arguments = text == "<";
             if text == "{" {
                 context.add_bare_nesting();
@@ -288,9 +327,18 @@ impl GroovyStates {
         }
     }
 
-    fn open_scope(&mut self, scope_index: usize, after_new_arguments: bool, context: &mut AnalysisContext) {
+    fn open_scope(
+        &mut self,
+        scope_index: usize,
+        after_new_arguments: bool,
+        context: &mut AnalysisContext,
+    ) {
         if after_new_arguments || self.starts_enum_constant_body(scope_index) {
-            self.push_scope(ScopeKind::Declaration, Some("(anonymous)".to_owned()), false);
+            self.push_scope(
+                ScopeKind::Declaration,
+                Some("(anonymous)".to_owned()),
+                false,
+            );
         } else if self.starts_closure_field(scope_index) {
             let name = self.recent_text(1).unwrap_or_default();
             self.start_closure(&name, context);
@@ -324,9 +372,7 @@ impl GroovyStates {
             return false;
         }
         is_name(name)
-            && name.is_some_and(|token| {
-                !token.text.starts_with(['\'', '"'])
-            })
+            && name.is_some_and(|token| !token.text.starts_with(['\'', '"']))
             && !before.is_some_and(|token| MEMBER_ACCESS.contains(&token.text.as_str()))
     }
 
@@ -480,10 +526,7 @@ impl GroovyStates {
             context.add_bare_nesting();
             self.state = State::Global;
             self.remember_text("{");
-        } else if !(is_word(text)
-            || TYPE_HEADER.contains(&text)
-            || text.starts_with('<'))
-        {
+        } else if !(is_word(text) || TYPE_HEADER.contains(&text) || text.starts_with('<')) {
             self.state = State::Global;
             self.global(token, context);
         }
@@ -577,11 +620,7 @@ fn is_declaration_prefix(token: Option<&Token>) -> bool {
         return false;
     };
     MODIFIERS.contains(&token.text.as_str())
-        || token
-            .text
-            .chars()
-            .next()
-            .is_some_and(char::is_uppercase)
+        || token.text.chars().next().is_some_and(char::is_uppercase)
         || token
             .text
             .chars()
@@ -591,12 +630,7 @@ fn is_declaration_prefix(token: Option<&Token>) -> bool {
 
 fn is_type_name(token: Option<&Token>) -> bool {
     token.is_some_and(|token| {
-        is_word(token.text.as_str())
-            && token
-                .text
-                .chars()
-                .next()
-                .is_some_and(char::is_uppercase)
+        is_word(token.text.as_str()) && token.text.chars().next().is_some_and(char::is_uppercase)
     })
 }
 

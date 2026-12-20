@@ -28,12 +28,7 @@ pub fn previous_code(tokens: &[Token], mut index: usize) -> Option<usize> {
     None
 }
 
-pub fn matching_delimiter(
-    tokens: &[Token],
-    open: usize,
-    left: &str,
-    right: &str,
-) -> Option<usize> {
+pub fn matching_delimiter(tokens: &[Token], open: usize, left: &str, right: &str) -> Option<usize> {
     let mut depth = 0usize;
     for (index, token) in tokens.iter().enumerate().skip(open) {
         if !is_code(token) {
@@ -65,17 +60,17 @@ pub fn merge_suffixes(tokens: Vec<Token>, suffixes: &[&str]) -> Vec<Token> {
     while index < tokens.len() {
         let mut token = tokens[index].clone();
         let is_word = !token.text.is_empty()
-            && token
-                .text
-                .chars()
-                .all(|character| character.is_alphanumeric() || character == '_' || character == '$');
+            && token.text.chars().all(|character| {
+                character.is_alphanumeric() || character == '_' || character == '$'
+            });
         if is_word {
             for suffix in suffixes {
                 let bytes = suffix.as_bytes();
                 if index + bytes.len() < tokens.len()
-                    && bytes.iter().enumerate().all(|(offset, byte)| {
-                        tokens[index + offset + 1].text.as_bytes() == [*byte]
-                    })
+                    && bytes
+                        .iter()
+                        .enumerate()
+                        .all(|(offset, byte)| tokens[index + offset + 1].text.as_bytes() == [*byte])
                 {
                     token.text.push_str(suffix);
                     index += bytes.len();

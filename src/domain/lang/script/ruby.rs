@@ -1,14 +1,15 @@
-use crate::domain::lang::common::{is_code, matching_delimiter, next_code, previous_code};
 use crate::domain::context::{AnalysisContext, Nesting};
 use crate::domain::lang::ReaderSpec;
-use crate::lex::{tokenize_ruby, Token};
+use crate::domain::lang::common::{is_code, matching_delimiter, next_code, previous_code};
+use crate::lex::buf::TokenBuf;
+use crate::lex::{Token, tokenize_ruby};
 
 pub static SPEC: ReaderSpec = ReaderSpec {
     extensions: &["rb"],
     language_names: &["ruby"],
     conditions: &[
-        "if", "unless", "elsif", "elseif", "while", "until", "for", "when", "ensure",
-        "&&", "||", "and", "or", "rescue", "?",
+        "if", "unless", "elsif", "elseif", "while", "until", "for", "when", "ensure", "&&", "||",
+        "and", "or", "rescue", "?",
     ],
     tokenize: tokenize_ruby,
     tokenize_with_filename: None,
@@ -39,6 +40,17 @@ enum RSpecState {
     Example(usize),
 }
 
+/// Zero-per-token-`String`-allocation direct Ruby analyzer over worker-reusable `TokenBuf`.
+pub fn analyze_direct(
+    _filename: &str,
+    source: &str,
+    buf: &mut TokenBuf,
+    context: &mut AnalysisContext,
+) -> Result<(), String> {
+    crate::lex::ruby_buf::tokenize_ruby_into_buf(source, buf);
+    super::ruby_machine::analyze(source, buf, context)
+}
+
 pub fn analyze(
     _filename: &str,
     tokens: Vec<Token>,
@@ -47,10 +59,10 @@ pub fn analyze(
     let mut pending: Option<PendingMethod> = None;
     let mut endless: Option<EndlessMethod> = None;
     let mut rspec_state = RSpecState::Idle;
-    let mut last_code: Option<String> = None;
+    let mut last_code: Option<usize> = None;
 
     for index in 0..tokens.len() {
-        let token = tokens[index].clone();
+        let token = &tokens[index];
         if token.text == "def" {
             pending = ruby_method(&tokens, index, context.current_line);
         }
@@ -58,10 +70,12 @@ pub fn analyze(
         let starts_line = context.newline
             || previous_code(&tokens, index).is_some_and(|previous| tokens[previous].text == ";");
         let token_starts_line = context.newline;
-        let processed = context.process_token(token.clone());
-        if processed.is_some()
-            && pending.as_ref().is_some_and(|method| method.name_index == index)
-        {
+        let processed = context.process_token_ref(token);
+        let became_function_name = processed.is_some()
+            && pending
+                .as_ref()
+                .is_some_and(|method| method.name_index == index);
+        if became_function_name {
             let method = pending.take().expect("pending Ruby method");
             let endless_equals = method.endless_equals;
             context.start_function_unqualified(&method.name);
@@ -82,7 +96,7 @@ pub fn analyze(
             }
         }
 
-        if let Some(state) = endless.as_mut() {
+        if !became_function_name && let Some(state) = endless.as_mut() {
             if index == state.equals_index {
                 state.body_started = false;
                 state.value_complete = false;
@@ -97,90 +111,93 @@ pub fn analyze(
                     ")" | "]" => state.brackets = state.brackets.saturating_sub(1),
                     _ => {}
                 }
-                state.value_complete = ruby_ends_value(&token);
+                state.value_complete = ruby_ends_value(token);
             }
         }
 
-        let mut skip_structure = false;
-        match rspec_state {
-            RSpecState::AwaitDescription => {
-                if token.is_code() {
-                    if rspec_description_start(&token)
-                        && !(token_starts_line && !token.text.contains('\n'))
-                    {
-                        if matches!(token.text.as_str(), "do" | "{") {
-                            let name = last_code.clone().unwrap_or_else(|| "it".to_owned());
-                            context.start_function_unqualified(&name);
+        let mut skip_structure = became_function_name;
+        if !became_function_name {
+            match rspec_state {
+                RSpecState::AwaitDescription => {
+                    if token.is_code() {
+                        if rspec_description_start(token)
+                            && !(token_starts_line && !token.text.contains('\n'))
+                        {
+                            if matches!(token.text.as_str(), "do" | "{") {
+                                let name =
+                                    last_code.map(|i| tokens[i].text.as_str()).unwrap_or("it");
+                                context.start_function_unqualified(name);
+                                rspec_state = RSpecState::Idle;
+                                skip_structure = true;
+                            } else {
+                                rspec_state = RSpecState::Example(0);
+                            }
+                        } else {
                             rspec_state = RSpecState::Idle;
+                        }
+                    }
+                }
+                RSpecState::Example(braces) => {
+                    if matches!(token.text.as_str(), "do" | "{") {
+                        let name = last_code.map(|i| tokens[i].text.as_str()).unwrap_or("it");
+                        context.start_function_unqualified(name);
+                        rspec_state = RSpecState::Idle;
+                        skip_structure = true;
+                    } else if token.text == "${" {
+                        rspec_state = RSpecState::Example(braces + 1);
+                        skip_structure = true;
+                    } else if token.text == "}" {
+                        if braces > 0 {
+                            rspec_state = RSpecState::Example(braces - 1);
                             skip_structure = true;
                         } else {
-                            rspec_state = RSpecState::Example(0);
+                            rspec_state = RSpecState::Idle;
                         }
                     } else {
-                        rspec_state = RSpecState::Idle;
-                    }
-                }
-            }
-            RSpecState::Example(braces) => {
-                if matches!(token.text.as_str(), "do" | "{") {
-                    let name = last_code.clone().unwrap_or_else(|| "it".to_owned());
-                    context.start_function_unqualified(&name);
-                    rspec_state = RSpecState::Idle;
-                    skip_structure = true;
-                } else if token.text == "${" {
-                    rspec_state = RSpecState::Example(braces + 1);
-                    skip_structure = true;
-                } else if token.text == "}" {
-                    if braces > 0 {
-                        rspec_state = RSpecState::Example(braces - 1);
                         skip_structure = true;
-                    } else {
-                        rspec_state = RSpecState::Idle;
                     }
-                } else {
-                    skip_structure = true;
                 }
-            }
-            RSpecState::Idle => {
-                let block_start = last_code
-                    .as_deref()
-                    .is_some_and(|last| matches!(last, "{" | "do"));
-                if token.text == "it"
-                    && !token.member_name
-                    && (starts_line || last_code.is_none() || block_start)
-                {
-                    rspec_state = RSpecState::AwaitDescription;
+                RSpecState::Idle => {
+                    let block_start =
+                        last_code.is_some_and(|i| matches!(tokens[i].text.as_str(), "{" | "do"));
+                    if token.text == "it"
+                        && !token.member_name
+                        && (starts_line || last_code.is_none() || block_start)
+                    {
+                        rspec_state = RSpecState::AwaitDescription;
+                    }
                 }
             }
         }
-
-        if let Some(processed) = processed {
-            if !processed.member_name && !skip_structure {
-                match processed.text.as_str() {
-                    "if" | "unless" | "while" | "until" | "for" | "case" | "begin"
-                    | "class" | "module" => {
-                        let opens_block = match processed.text.as_str() {
-                            "if" | "unless" | "while" | "until" | "for" => {
-                                !ruby_follows_value(&tokens, index, starts_line)
-                            }
-                            _ => true,
-                        };
-                        let loop_do = matches!(processed.text.as_str(), "while" | "until" | "for")
-                            && ruby_loop_do_ahead(&tokens, index);
-                        if opens_block && !loop_do {
-                            context.add_bare_nesting();
+        if let Some(processed) = processed
+            && !processed.member_name
+            && !skip_structure
+        {
+            match processed.text.as_str() {
+                "if" | "unless" | "while" | "until" | "for" | "case" | "begin" | "class"
+                | "module" => {
+                    let opens_block = match processed.text.as_str() {
+                        "if" | "unless" | "while" | "until" | "for" => {
+                            !ruby_follows_value(&tokens, index, starts_line)
                         }
+                        _ => true,
+                    };
+                    let loop_do = matches!(processed.text.as_str(), "while" | "until" | "for")
+                        && ruby_loop_do_ahead(&tokens, index);
+                    if opens_block && !loop_do {
+                        context.add_bare_nesting();
                     }
-                    "do" => context.add_bare_nesting(),
-                    "end" | "}" => context.pop_nesting(),
-                    "{" | "${" => context.add_bare_nesting(),
-                    _ => {}
                 }
+                "do" => context.add_bare_nesting(),
+                "end" | "}" => context.pop_nesting(),
+                "{" | "${" => context.add_bare_nesting(),
+                _ => {}
             }
         }
-        if endless.as_ref().is_some_and(|state| {
-            context.nesting_stack.len() < state.nesting_len
-        }) {
+        if endless
+            .as_ref()
+            .is_some_and(|state| context.nesting_stack.len() < state.nesting_len)
+        {
             endless = None;
         }
         if token.is_newline() && !context.generated_code {
@@ -190,9 +207,8 @@ pub fn analyze(
                     && state.brackets == 0
                     && context.nesting_stack.len() == state.nesting_len
                     && matches!(context.nesting_stack.last(), Some(Nesting::Function(_)))
-                    && next_code(&tokens, index + 1).is_none_or(|next| {
-                        !matches!(tokens[next].text.as_str(), "." | "&")
-                    })
+                    && next_code(&tokens, index + 1)
+                        .is_none_or(|next| !matches!(tokens[next].text.as_str(), "." | "&"))
             });
             if finish {
                 context.pop_nesting();
@@ -200,27 +216,25 @@ pub fn analyze(
             }
         }
         if token.is_code() && !token.text.trim().is_empty() {
-            last_code = Some(token.text.clone());
+            last_code = Some(index);
         }
     }
-    if let Some(state) = endless.take() {
-        if !context.generated_code
-            && state.body_started
-            && state.value_complete
-            && state.brackets == 0
-            && context.nesting_stack.len() == state.nesting_len
-            && matches!(context.nesting_stack.last(), Some(Nesting::Function(_)))
-        {
-            context.pop_nesting();
-        }
+    if let Some(state) = endless.take()
+        && !context.generated_code
+        && state.body_started
+        && state.value_complete
+        && state.brackets == 0
+        && context.nesting_stack.len() == state.nesting_len
+        && matches!(context.nesting_stack.last(), Some(Nesting::Function(_)))
+    {
+        context.pop_nesting();
     }
     Ok(())
 }
 
 fn ruby_follows_value(tokens: &[Token], index: usize, starts_line: bool) -> bool {
     !starts_line
-        && previous_code(tokens, index)
-            .is_some_and(|previous| ruby_ends_value(&tokens[previous]))
+        && previous_code(tokens, index).is_some_and(|previous| ruby_ends_value(&tokens[previous]))
 }
 
 fn ruby_loop_do_ahead(tokens: &[Token], index: usize) -> bool {
@@ -252,9 +266,23 @@ fn ruby_ends_value(token: &Token) -> bool {
     }
     if matches!(
         token.text.as_str(),
-        "and" | "or" | "not" | "then" | "else" | "elsif" | "do" | "begin"
-            | "ensure" | "case" | "when" | "in" | "if" | "unless" | "while"
-            | "until" | "for"
+        "and"
+            | "or"
+            | "not"
+            | "then"
+            | "else"
+            | "elsif"
+            | "do"
+            | "begin"
+            | "ensure"
+            | "case"
+            | "when"
+            | "in"
+            | "if"
+            | "unless"
+            | "while"
+            | "until"
+            | "for"
     ) {
         return false;
     }
@@ -264,8 +292,7 @@ fn ruby_ends_value(token: &Token) -> bool {
     end.is_alphanumeric()
         || matches!(end, '_' | ')' | ']' | '}' | '"' | '\'' | '`')
         || (token.text.chars().count() > 1
-            && (matches!(end, '?' | '!' | '/')
-                || matches!(token.text.as_str(), ":*" | ":**")))
+            && (matches!(end, '?' | '!' | '/') || matches!(token.text.as_str(), ":*" | ":**")))
         || (token.text.starts_with('%') && token.text.chars().count() > 2)
 }
 
@@ -339,9 +366,10 @@ fn ruby_endless_equals(
     last_name_index: usize,
     search_start: usize,
 ) -> Option<usize> {
-    if tokens[keyword + 1..=last_name_index].iter().any(|token| {
-        token.is_newline() || token.newline_count() > 0 || token.text == ";"
-    }) {
+    if tokens[keyword + 1..=last_name_index]
+        .iter()
+        .any(|token| token.is_newline() || token.newline_count() > 0 || token.text == ";")
+    {
         return None;
     }
     for index in search_start + 1..tokens.len() {
@@ -368,7 +396,7 @@ fn ruby_endless_equals(
 }
 
 fn ruby_parameters_on_same_line(tokens: &[Token], name: usize, open: usize) -> bool {
-    !tokens[name + 1..open].iter().any(|token| {
-        token.is_newline() || token.newline_count() > 0 || token.text == ";"
-    })
+    !tokens[name + 1..open]
+        .iter()
+        .any(|token| token.is_newline() || token.newline_count() > 0 || token.text == ";")
 }

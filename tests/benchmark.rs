@@ -1,6 +1,4 @@
-use lizardrs::{
-    run_benchmark as run, BenchmarkConfig, BENCHMARK_CSV_HEADER as CSV_HEADER,
-};
+use lizardrs::{BENCHMARK_CSV_HEADER as CSV_HEADER, BenchmarkConfig, run_benchmark as run};
 use std::env;
 use std::fs;
 use std::process;
@@ -31,11 +29,13 @@ fn main() {
     let csv = result.to_csv("fixture");
     assert!(csv.starts_with(CSV_HEADER));
     assert!(csv.contains("fixture,ms,"));
-    assert!(run(BenchmarkConfig {
-        iterations: 0,
-        ..BenchmarkConfig::default()
-    })
-    .is_err());
+    assert!(
+        run(BenchmarkConfig {
+            iterations: 0,
+            ..BenchmarkConfig::default()
+        })
+        .is_err()
+    );
 
     fs::remove_dir_all(&root).expect("remove benchmark fixture");
     println!("benchmark tests passed");

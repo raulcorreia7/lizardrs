@@ -1,6 +1,6 @@
+use crate::core::model::MetricValue;
 use crate::domain::context::AnalysisContext;
 use crate::domain::ext::{Column, Extension};
-use crate::core::model::MetricValue;
 use crate::lex::Token;
 
 pub struct StatementCount;
@@ -16,10 +16,10 @@ impl Extension for StatementCount {
             .iter()
             .any(|name| name == "c" || name == "cpp");
         if c_family {
-            context.current_function.extra.insert(
-                "statement_count".to_owned(),
-                MetricValue::Integer(0),
-            );
+            context
+                .current_function
+                .extra
+                .insert("statement_count".to_owned(), MetricValue::Integer(0));
         }
         context
             .extension_counters
@@ -40,7 +40,10 @@ impl Extension for StatementCount {
         }
 
         let text = token.text.as_str();
-        let mut increment = i64::from(matches!(text, ";" | "if" | "for" | "while" | ":" | "switch"));
+        let mut increment = i64::from(matches!(
+            text,
+            ";" | "if" | "for" | "while" | ":" | "switch"
+        ));
         let block_count = context
             .extension_counters
             .entry("statementcount.block_count".to_owned())
@@ -65,8 +68,10 @@ impl Extension for StatementCount {
     }
 
     fn columns(&self) -> Vec<Column> {
-        vec![Column::new("statement_count")
-            .caption("statements")
-            .default(MetricValue::None)]
+        vec![
+            Column::new("statement_count")
+                .caption("statements")
+                .default(MetricValue::None),
+        ]
     }
 }

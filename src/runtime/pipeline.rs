@@ -1,9 +1,9 @@
 use crate::core::config::CustomLanguageRule;
 use crate::core::model::FileInfo;
 use crate::domain::context::{AnalysisContext, TokenHook};
-use crate::domain::ext::{as_token_hook, Extension, ExtensionArtifact};
+use crate::domain::ext::{Extension, ExtensionArtifact, as_token_hook};
 use crate::domain::lang::custom::analyze_custom_rule;
-use crate::domain::lang::{analyze_direct, fallback_reader, reader_for_filename, Language};
+use crate::domain::lang::{Language, analyze_direct, fallback_reader, reader_for_filename};
 use crate::lex::buf::TokenBuf;
 use crate::lex::scan::SourceBuffer;
 use crate::runtime::discovery::CandidateFile;
@@ -66,6 +66,25 @@ pub(crate) fn analyze_source_full(
     custom_languages: &[Arc<dyn Language>],
     custom_rules: &[CustomLanguageRule],
 ) -> Result<FileInfo, String> {
+    let mut token_buf = TokenBuf::new();
+    analyze_source_with_buf(
+        filename,
+        code,
+        extensions,
+        custom_languages,
+        custom_rules,
+        &mut token_buf,
+    )
+}
+
+pub(crate) fn analyze_source_with_buf(
+    filename: &str,
+    code: &str,
+    extensions: &[Arc<dyn Extension>],
+    custom_languages: &[Arc<dyn Language>],
+    custom_rules: &[CustomLanguageRule],
+    token_buf: &mut TokenBuf,
+) -> Result<FileInfo, String> {
     if let Some(custom_lang) = custom_languages.iter().find(|lang| lang.matches(filename)) {
         let meta = custom_lang.meta();
         let mut context = AnalysisContext::new(filename, meta.language_names, meta.conditions);
@@ -108,7 +127,7 @@ pub(crate) fn analyze_source_full(
         extension.start_file(&mut context);
     }
     if extensions.is_empty() {
-        if let Some(result) = analyze_direct(reader, filename, code, &mut context) {
+        if let Some(result) = analyze_direct(reader, filename, code, token_buf, &mut context) {
             result?;
         } else {
             let tokens = reader.tokenize_source(filename, code);
@@ -186,15 +205,20 @@ pub(crate) fn analyze_candidates(
                         extensions,
                         custom_languages,
                         custom_rules,
+                        &mut scratch.token_buf,
                     );
                     if let Some(msg) = err {
                         diagnostics.push(msg);
                     }
                     files.push(file);
                     scratch.source_buf.trim_if_oversized();
+                    scratch.token_buf.trim_if_oversized();
                 }
                 Err(_) => {
-                    diagnostics.push(format!("Error: Fail to read source file '{}'", candidate.path));
+                    diagnostics.push(format!(
+                        "Error: Fail to read source file '{}'",
+                        candidate.path
+                    ));
                     files.push(FileInfo::new(candidate.path.as_str(), 0));
                 }
             }
@@ -217,17 +241,22 @@ pub(crate) fn analyze_candidates(
                             extensions,
                             custom_languages,
                             custom_rules,
+                            &mut scratch.token_buf,
                         );
                         (file, err, hash, candidate.dedup)
                     }
                     Err(_) => (
                         FileInfo::new(candidate.path.as_str(), 0),
-                        Some(format!("Error: Fail to read source file '{}'", candidate.path)),
+                        Some(format!(
+                            "Error: Fail to read source file '{}'",
+                            candidate.path
+                        )),
                         None,
                         false,
                     ),
                 };
                 scratch.source_buf.trim_if_oversized();
+                scratch.token_buf.trim_if_oversized();
                 res
             },
         );
@@ -255,8 +284,7 @@ pub(crate) fn finalize_cross_file(
     include_text_rows: bool,
 ) -> PipelineOutput {
     let mut artifacts = Vec::new();
-    let needs_rows =
-        include_text_rows && extensions.iter().any(|ext| ext.separates_text_rows());
+    let needs_rows = include_text_rows && extensions.iter().any(|ext| ext.separates_text_rows());
     let mut text_rows: Option<Vec<FileInfo>> = None;
 
     for ext in extensions {
@@ -287,8 +315,16 @@ fn analyze_loaded(
     extensions: &[Arc<dyn Extension>],
     custom_languages: &[Arc<dyn Language>],
     custom_rules: &[CustomLanguageRule],
+    token_buf: &mut TokenBuf,
 ) -> (FileInfo, Option<String>) {
-    match analyze_source_full(filename, code, extensions, custom_languages, custom_rules) {
+    match analyze_source_with_buf(
+        filename,
+        code,
+        extensions,
+        custom_languages,
+        custom_rules,
+        token_buf,
+    ) {
         Ok(file) => (file, None),
         Err(error) => (
             FileInfo::new(filename, 0),

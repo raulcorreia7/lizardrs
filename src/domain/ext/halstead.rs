@@ -1,5 +1,5 @@
-use crate::domain::ext::{Column, Extension};
 use crate::core::model::{FileInfo, MetricValue, SourceToken};
+use crate::domain::ext::{Column, Extension};
 use std::collections::BTreeMap;
 
 pub struct Halstead;
@@ -14,10 +14,7 @@ impl Extension for Halstead {
     }
 
     fn process_file(&self, file: &mut FileInfo) {
-        let python = file
-            .language_names
-            .iter()
-            .any(|name| name == "python");
+        let python = file.language_names.iter().any(|name| name == "python");
         for function in &mut file.function_list {
             let mut operators = BTreeMap::<String, usize>::new();
             let mut operands = BTreeMap::<String, usize>::new();
@@ -110,7 +107,10 @@ fn classify(token: &SourceToken, next: Option<&SourceToken>, python: bool) -> Cl
                 Class::Operand
             };
         }
-        if matches!(text, "true" | "false" | "null" | "nil" | "none" | "nullptr" | "undefined") {
+        if matches!(
+            text,
+            "true" | "false" | "null" | "nil" | "none" | "nullptr" | "undefined"
+        ) {
             return Class::Operand;
         }
         return if is_keyword_operator(text) {
@@ -136,26 +136,114 @@ fn is_string_prefix(text: &str) -> bool {
 fn is_keyword_operator(text: &str) -> bool {
     matches!(
         text,
-        "if" | "else" | "for" | "while" | "do" | "switch" | "case" | "default"
-            | "break" | "continue" | "return" | "goto" | "try" | "catch" | "finally"
-            | "throw" | "throws" | "int" | "long" | "short" | "char" | "float" | "double"
-            | "void" | "bool" | "boolean" | "unsigned" | "signed" | "const" | "static"
-            | "extern" | "register" | "volatile" | "auto" | "struct" | "union" | "enum"
-            | "class" | "typedef" | "public" | "private" | "protected" | "virtual"
-            | "inline" | "template" | "typename" | "namespace" | "using" | "new"
-            | "delete" | "sizeof" | "operator" | "import" | "package" | "extends"
-            | "implements" | "interface" | "synchronized" | "function" | "var" | "let"
-            | "typeof" | "instanceof" | "in" | "of" | "await" | "async" | "yield" | "and"
-            | "or" | "not" | "xor"
+        "if" | "else"
+            | "for"
+            | "while"
+            | "do"
+            | "switch"
+            | "case"
+            | "default"
+            | "break"
+            | "continue"
+            | "return"
+            | "goto"
+            | "try"
+            | "catch"
+            | "finally"
+            | "throw"
+            | "throws"
+            | "int"
+            | "long"
+            | "short"
+            | "char"
+            | "float"
+            | "double"
+            | "void"
+            | "bool"
+            | "boolean"
+            | "unsigned"
+            | "signed"
+            | "const"
+            | "static"
+            | "extern"
+            | "register"
+            | "volatile"
+            | "auto"
+            | "struct"
+            | "union"
+            | "enum"
+            | "class"
+            | "typedef"
+            | "public"
+            | "private"
+            | "protected"
+            | "virtual"
+            | "inline"
+            | "template"
+            | "typename"
+            | "namespace"
+            | "using"
+            | "new"
+            | "delete"
+            | "sizeof"
+            | "operator"
+            | "import"
+            | "package"
+            | "extends"
+            | "implements"
+            | "interface"
+            | "synchronized"
+            | "function"
+            | "var"
+            | "let"
+            | "typeof"
+            | "instanceof"
+            | "in"
+            | "of"
+            | "await"
+            | "async"
+            | "yield"
+            | "and"
+            | "or"
+            | "not"
+            | "xor"
     )
 }
 
 fn is_python_keyword(text: &str) -> bool {
     matches!(
         text,
-        "and" | "as" | "assert" | "async" | "await" | "break" | "class" | "continue"
-            | "def" | "del" | "elif" | "else" | "except" | "finally" | "for" | "from"
-            | "global" | "if" | "import" | "in" | "is" | "lambda" | "nonlocal" | "not"
-            | "or" | "pass" | "raise" | "return" | "try" | "while" | "with" | "yield"
+        "and"
+            | "as"
+            | "assert"
+            | "async"
+            | "await"
+            | "break"
+            | "class"
+            | "continue"
+            | "def"
+            | "del"
+            | "elif"
+            | "else"
+            | "except"
+            | "finally"
+            | "for"
+            | "from"
+            | "global"
+            | "if"
+            | "import"
+            | "in"
+            | "is"
+            | "lambda"
+            | "nonlocal"
+            | "not"
+            | "or"
+            | "pass"
+            | "raise"
+            | "return"
+            | "try"
+            | "while"
+            | "with"
+            | "yield"
     )
 }

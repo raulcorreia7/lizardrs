@@ -1,6 +1,6 @@
+use crate::core::model::{FileInfo, SourceToken};
 use crate::domain::context::AnalysisContext;
 use crate::domain::ext::{Column, Extension};
-use crate::core::model::{FileInfo, SourceToken};
 use crate::lex::{SoftKeyword, Token};
 
 pub struct NestedStructures;
@@ -57,12 +57,12 @@ fn nested_structures(
         return legacy_nested_structures(tokens, languages);
     }
     let unqualified_name = function_name
-        .rsplit(|character| matches!(character, '.' | ':'))
+        .rsplit(['.', ':'])
         .next()
         .unwrap_or(function_name);
-    let declaration_header = tokens.first().is_some_and(|token| {
-        token.text.trim_matches('`') == unqualified_name
-    });
+    let declaration_header = tokens
+        .first()
+        .is_some_and(|token| token.text.trim_matches('`') == unqualified_name);
     let mut machine = NsMachine::new(
         NsProfile::for_languages(languages),
         top_nesting_level,
@@ -85,8 +85,8 @@ struct NsProfile {
 
 const DEFAULT_NS_PROFILE: NsProfile = NsProfile {
     structures: &[
-        "if", "else", "elif", "for", "foreach", "while", "do", "try", "catch", "switch",
-        "finally", "except", "with",
+        "if", "else", "elif", "for", "foreach", "while", "do", "try", "catch", "switch", "finally",
+        "except", "with",
     ],
     matching: &["else", "elif", "catch", "finally"],
     reuse_if_for_else: false,
@@ -133,10 +133,17 @@ impl NsProfile {
             KOTLIN_NS_PROFILE
         } else if has_language(
             languages,
-            &["cpp", "c", "csharp", "dart", "objc", "objective-c", "c++", "solidity"],
-        ) {
-            C_LIKE_NS_PROFILE
-        } else if has_language(
+            &[
+                "cpp",
+                "c",
+                "csharp",
+                "dart",
+                "objc",
+                "objective-c",
+                "c++",
+                "solidity",
+            ],
+        ) || has_language(
             languages,
             &["javascript", "js", "typescript", "ts", "jsx", "tsx"],
         ) {
@@ -156,9 +163,7 @@ impl NsProfile {
 }
 
 fn has_language(languages: &[String], names: &[&str]) -> bool {
-    languages
-        .iter()
-        .any(|name| names.contains(&name.as_str()))
+    languages.iter().any(|name| names.contains(&name.as_str()))
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -192,9 +197,7 @@ impl NsMachine {
             piles: vec![0],
             maximum: 0,
             state: NsState::Global,
-            open_ifs: profile
-                .semicolon_terminated_branches
-                .then(Vec::new),
+            open_ifs: profile.semicolon_terminated_branches.then(Vec::new),
             if_head: false,
             open_if: false,
             brackets: 0,
@@ -290,13 +293,10 @@ impl NsMachine {
             return;
         }
         self.pile_up();
-        if self.if_head {
-            if let Some(open_ifs) = self.open_ifs.as_mut() {
-                open_ifs.push((
-                    self.piles.len(),
-                    self.piles.last().copied().unwrap_or(0),
-                ));
-            }
+        if self.if_head
+            && let Some(open_ifs) = self.open_ifs.as_mut()
+        {
+            open_ifs.push((self.piles.len(), self.piles.last().copied().unwrap_or(0)));
         }
         self.state = NsState::Global;
         self.process(token);
@@ -304,8 +304,7 @@ impl NsMachine {
 
     fn if_expression_head(&mut self, token: &SourceToken) {
         let text = token.text.as_str();
-        if matches!(text, "{" | "}" | ";")
-            || (self.brackets > 0 && self.profile.is_structure(text))
+        if matches!(text, "{" | "}" | ";") || (self.brackets > 0 && self.profile.is_structure(text))
         {
             self.open_if = false;
             self.state = NsState::StructureHead;
@@ -335,26 +334,28 @@ impl NsMachine {
         let text = token.text.as_str();
         let decrement = self.profile.is_matching(text) && !token.member_name;
         let mut replaced_if = false;
-        if decrement && text == "else" {
-            if let Some(open_ifs) = self.open_ifs.as_mut() {
-                if open_ifs
-                    .last()
-                    .is_some_and(|(scope, _)| *scope == self.piles.len())
-                {
-                    let (_, count) = open_ifs.pop().expect("open if checked above");
-                    if let Some(current) = self.piles.last_mut() {
-                        *current = count - 1;
-                    }
-                    replaced_if = true;
-                }
+        if decrement
+            && text == "else"
+            && let Some(open_ifs) = self.open_ifs.as_mut()
+            && open_ifs
+                .last()
+                .is_some_and(|(scope, _)| *scope == self.piles.len())
+        {
+            let (_, count) = open_ifs.pop().expect("open if checked above");
+            if let Some(current) = self.piles.last_mut() {
+                *current = count - 1;
             }
+            replaced_if = true;
         }
         if replaced_if {
             self.state = NsState::Global;
             self.process(token);
             return;
         }
-        if self.open_ifs.as_ref().is_some_and(|open_ifs| !open_ifs.is_empty())
+        if self
+            .open_ifs
+            .as_ref()
+            .is_some_and(|open_ifs| !open_ifs.is_empty())
             && !decrement
             && !matches!(text, ";" | ")" | "]" | "," | "." | "?.")
         {
@@ -384,12 +385,7 @@ impl NsMachine {
         } else {
             0
         };
-        let level = self
-            .piles
-            .get(start..)
-            .unwrap_or(&[])
-            .iter()
-            .sum::<i64>();
+        let level = self.piles.get(start..).unwrap_or(&[]).iter().sum::<i64>();
         self.maximum = self.maximum.max(level);
     }
 
@@ -404,7 +400,10 @@ impl NsMachine {
 
     fn close_ifs(&mut self, scope: usize) {
         if let Some(open_ifs) = self.open_ifs.as_mut() {
-            while open_ifs.last().is_some_and(|(open_scope, _)| *open_scope >= scope) {
+            while open_ifs
+                .last()
+                .is_some_and(|(open_scope, _)| *open_scope >= scope)
+            {
                 open_ifs.pop();
             }
         }
@@ -472,9 +471,10 @@ impl PythonNsMachine {
     fn start_line(&mut self, token: &SourceToken) {
         let line_changed = Some(token.line) != self.last_line;
         if line_changed && self.brackets == 0 {
-            self.statement_start = !self.previous_significant.as_deref().is_some_and(|text| {
-                python_line_continuation(text)
-            });
+            self.statement_start = !self
+                .previous_significant
+                .as_deref()
+                .is_some_and(python_line_continuation);
             if self.statement_start {
                 update_indents(&mut self.indents, token.indent);
             }
@@ -532,7 +532,10 @@ fn python_line_continuation(text: &str) -> bool {
 }
 
 fn reset_js_ns(piles: &mut [i64], open_ifs: &mut Vec<(usize, i64)>) {
-    while open_ifs.last().is_some_and(|(scope, _)| *scope >= piles.len()) {
+    while open_ifs
+        .last()
+        .is_some_and(|(scope, _)| *scope >= piles.len())
+    {
         open_ifs.pop();
     }
     if let Some(current) = piles.last_mut() {
@@ -573,7 +576,10 @@ fn legacy_nested_structures(tokens: &[SourceToken], languages: &[String]) -> i64
             continue;
         }
         if block_ending {
-            if reuse_else_if && text == "else" && tokens.get(index + 1).is_some_and(|next| next.text == "if") {
+            if reuse_else_if
+                && text == "else"
+                && tokens.get(index + 1).is_some_and(|next| next.text == "if")
+            {
                 if let Some(current) = piles.last_mut() {
                     *current -= 1;
                 }
@@ -601,11 +607,14 @@ fn legacy_nested_structures(tokens: &[SourceToken], languages: &[String]) -> i64
                     *current = 0;
                 }
             }
-            _ if matches!(text, "if" | "for" | "foreach" | "while" | "do" | "try" | "switch" | "with")
-                && !token.member_name
+            _ if matches!(
+                text,
+                "if" | "for" | "foreach" | "while" | "do" | "try" | "switch" | "with"
+            ) && !token.member_name
                 && !token.optional =>
             {
-                if parenthesized_heads && tokens.get(index + 1).is_some_and(|next| next.text == "(") {
+                if parenthesized_heads && tokens.get(index + 1).is_some_and(|next| next.text == "(")
+                {
                     structure_head = true;
                     head_parens = 0;
                 } else {
@@ -656,8 +665,7 @@ impl JsNsMachine {
         let text = tokens[index].text.as_str();
         !matches!(
             text,
-            "}" | ")" | "]" | "," | "." | "?." | ";" | "else" | "elif" | "catch"
-                | "finally"
+            "}" | ")" | "]" | "," | "." | "?." | ";" | "else" | "elif" | "catch" | "finally"
         ) && !(text == "while" && self.do_scopes.last() == Some(&self.piles.len()))
     }
 
@@ -677,7 +685,10 @@ impl JsNsMachine {
         if text == "while"
             && self.do_scopes.last() == Some(&self.piles.len())
             && index > 0
-            && matches!(tokens[index - 1].text.as_str(), "}" | ";" | "function" | "=>")
+            && matches!(
+                tokens[index - 1].text.as_str(),
+                "}" | ";" | "function" | "=>"
+            )
         {
             self.do_scopes.pop();
             self.do_tail = true;
@@ -725,12 +736,12 @@ impl JsNsMachine {
         if !boundary && !value_end {
             return;
         }
-        if let Some((scope, count)) = self.open_ifs.last().copied() {
-            if scope == self.piles.len() {
-                self.open_ifs.pop();
-                if let Some(current) = self.piles.last_mut() {
-                    *current = count - 1;
-                }
+        if let Some((scope, count)) = self.open_ifs.last().copied()
+            && scope == self.piles.len()
+        {
+            self.open_ifs.pop();
+            if let Some(current) = self.piles.last_mut() {
+                *current = count - 1;
             }
         }
     }
@@ -756,8 +767,10 @@ impl JsNsMachine {
                     *current = 0;
                 }
             }
-            _ if matches!(text, "if" | "for" | "foreach" | "while" | "do" | "try" | "switch" | "with")
-                && !token.member_name
+            _ if matches!(
+                text,
+                "if" | "for" | "foreach" | "while" | "do" | "try" | "switch" | "with"
+            ) && !token.member_name
                 && !token.optional =>
             {
                 if after_else && text != "if" && self.open_ifs.is_empty() {

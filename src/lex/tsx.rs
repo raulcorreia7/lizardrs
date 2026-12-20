@@ -486,8 +486,7 @@ impl JsxParser {
         if markup.trim().is_empty() {
             markup.clear();
         } else {
-            self.output
-                .push(Token::jsx_markup(std::mem::take(markup)));
+            self.output.push(Token::jsx_markup(std::mem::take(markup)));
         }
     }
 }
@@ -533,8 +532,8 @@ fn regex_child_parts(text: &str) -> Option<(&str, &str)> {
 
 fn brace_close(tokens: &[Token], start: usize, limit: usize) -> Option<usize> {
     let mut depth = 1_usize;
-    for index in start..limit {
-        match tokens[index].text.as_str() {
+    for (index, token) in tokens.iter().enumerate().take(limit).skip(start) {
+        match token.text.as_str() {
             "{" | "${" => depth += 1,
             "}" => {
                 depth -= 1;
@@ -552,8 +551,24 @@ fn before_expression(previous: Option<&str>) -> bool {
     previous.is_none_or(|previous| {
         matches!(
             previous,
-            "(" | "[" | "{" | "}" | ">" | "," | "=" | "=>" | "return" | "?" | ":"
-                | "&&" | "||" | "??" | "!" | "yield" | "default" | "case" | ";"
+            "(" | "["
+                | "{"
+                | "}"
+                | ">"
+                | ","
+                | "="
+                | "=>"
+                | "return"
+                | "?"
+                | ":"
+                | "&&"
+                | "||"
+                | "??"
+                | "!"
+                | "yield"
+                | "default"
+                | "case"
+                | ";"
         )
     })
 }
@@ -575,8 +590,9 @@ fn is_plain_jsx_text(token: &Token) -> bool {
 
 fn is_name_start(token: &Token) -> bool {
     token.is_code()
-        && token.text.chars().next().is_some_and(|character| {
-            character.is_alphabetic() || matches!(character, '_' | '$')
-        })
+        && token
+            .text
+            .chars()
+            .next()
+            .is_some_and(|character| character.is_alphabetic() || matches!(character, '_' | '$'))
 }
-

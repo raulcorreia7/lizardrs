@@ -1,8 +1,8 @@
-use crate::domain::lang::common::is_code;
 use super::javascript;
-use crate::domain::context::AnalysisContext;
 use crate::core::model::FunctionInfo;
-use crate::lex::{tokenize_javascript, tokenize_tsx, Token, TokenKind};
+use crate::domain::context::AnalysisContext;
+use crate::domain::lang::common::is_code;
+use crate::lex::{Token, TokenKind, tokenize_javascript, tokenize_tsx};
 
 const TEXT_ELEMENTS: &[&str] = &["script", "style", "textarea", "title"];
 const VOID_TAGS: &[&str] = &[
@@ -26,9 +26,7 @@ struct ScriptBlock {
 }
 
 fn is_text_element(name: &str) -> bool {
-    TEXT_ELEMENTS
-        .iter()
-        .any(|t| t.eq_ignore_ascii_case(name))
+    TEXT_ELEMENTS.iter().any(|t| t.eq_ignore_ascii_case(name))
 }
 
 fn is_void_tag(name: &str) -> bool {
@@ -154,13 +152,12 @@ fn decode_html_entities(value: &str) -> String {
         if let Some(semi) = after.find(';') {
             let entity = &after[..semi];
             let decoded = if let Some(num) = entity.strip_prefix('#') {
-                let (radix, digits) = if let Some(hex) =
-                    num.strip_prefix('x').or_else(|| num.strip_prefix('X'))
-                {
-                    (16, hex)
-                } else {
-                    (10, num)
-                };
+                let (radix, digits) =
+                    if let Some(hex) = num.strip_prefix('x').or_else(|| num.strip_prefix('X')) {
+                        (16, hex)
+                    } else {
+                        (10, num)
+                    };
                 let trimmed = digits.trim_start_matches('0');
                 let trimmed = if trimmed.is_empty() { "0" } else { trimmed };
                 u32::from_str_radix(trimmed, radix)
@@ -194,9 +191,15 @@ fn decode_html_entities(value: &str) -> String {
 // =========================================================================
 
 enum MarkupToken<'a> {
-    Comment { end: usize },
-    Interpolation { end: usize },
-    Cdata { end: usize },
+    Comment {
+        end: usize,
+    },
+    Interpolation {
+        end: usize,
+    },
+    Cdata {
+        end: usize,
+    },
     Tag {
         start: usize,
         end: usize,
@@ -206,17 +209,24 @@ enum MarkupToken<'a> {
     },
 }
 
-fn next_markup_item<'a>(source: &'a str, mut pos: usize, v_pre_mode: bool) -> Option<MarkupToken<'a>> {
+fn next_markup_item<'a>(
+    source: &'a str,
+    mut pos: usize,
+    v_pre_mode: bool,
+) -> Option<MarkupToken<'a>> {
     let bytes = source.as_bytes();
     let len = bytes.len();
     while pos < len {
         let b = bytes[pos];
-        if !v_pre_mode && b == b'{' && pos + 1 < len && bytes[pos + 1] == b'{' {
-            if let Some(close) = source[pos + 2..].find("}}") {
-                return Some(MarkupToken::Interpolation {
-                    end: pos + 2 + close + 2,
-                });
-            }
+        if !v_pre_mode
+            && b == b'{'
+            && pos + 1 < len
+            && bytes[pos + 1] == b'{'
+            && let Some(close) = source[pos + 2..].find("}}")
+        {
+            return Some(MarkupToken::Interpolation {
+                end: pos + 2 + close + 2,
+            });
         }
         if b == b'<' {
             // Comment <!-- ... -->
@@ -298,7 +308,11 @@ fn find_closing_tag_insensitive(source: &str, from: usize, name: &str) -> Option
     source[from..].find(&target).map(|rel| from + rel)
 }
 
-fn find_script_end_tag(source: &str, from: usize, case_insensitive: bool) -> Option<(usize, usize)> {
+fn find_script_end_tag(
+    source: &str,
+    from: usize,
+    case_insensitive: bool,
+) -> Option<(usize, usize)> {
     let bytes = source.as_bytes();
     let len = bytes.len();
     let mut i = from;
@@ -313,7 +327,8 @@ fn find_script_end_tag(source: &str, from: usize, case_insensitive: bool) -> Opt
             if matched {
                 let after = i + 8;
                 let ok = if case_insensitive {
-                    after < len && matches!(bytes[after], b'\t' | b'\n' | 0x0c | b'\r' | b' ' | b'>')
+                    after < len
+                        && matches!(bytes[after], b'\t' | b'\n' | 0x0c | b'\r' | b' ' | b'>')
                 } else {
                     after == len
                         || bytes[after].is_ascii_whitespace()
@@ -707,10 +722,11 @@ pub(crate) fn analyze(
     if let Some((pending, lang, module)) = script.take() {
         analyze_script(pending, &lang, module, context, svelte)?;
     }
-    if svelte && !script_seen {
-        if let Some(start) = markup_start {
-            add_markup_component(context, start, markup_end_line);
-        }
+    if svelte
+        && !script_seen
+        && let Some(start) = markup_start
+    {
+        add_markup_component(context, start, markup_end_line);
     }
     Ok(())
 }
@@ -720,11 +736,8 @@ fn add_markup_component(context: &mut AnalysisContext, start_line: i64, end_line
     if metrics.token_count <= 1 {
         return;
     }
-    let mut component = FunctionInfo::new(
-        "(component)",
-        context.fileinfo.filename.clone(),
-        start_line,
-    );
+    let mut component =
+        FunctionInfo::new("(component)", context.fileinfo.filename.clone(), start_line);
     component.nloc = (metrics.nloc - 1).max(0);
     component.token_count = metrics.token_count - 1;
     component.cyclomatic_complexity = metrics.cyclomatic_complexity;
@@ -805,11 +818,8 @@ fn add_component(
         (Some(first), Some(last)) => (first.start_line, last.end_line),
         _ => (fallback_start, fallback_end),
     };
-    let mut component = FunctionInfo::new(
-        "(component)",
-        context.fileinfo.filename.clone(),
-        start_line,
-    );
+    let mut component =
+        FunctionInfo::new("(component)", context.fileinfo.filename.clone(), start_line);
     component.nloc = 1;
     component.token_count = token_count as i64;
     component.end_line = end_line;
@@ -888,8 +898,7 @@ impl<'a> SvelteMarkupScanner<'a> {
                             .map_or(self.end, |rel| j + rel + 1);
                     } else {
                         pos = self.read_start_tag(j);
-                        let self_closing =
-                            pos >= 2 && &self.source[pos - 2..pos] == "/>";
+                        let self_closing = pos >= 2 && &self.source[pos - 2..pos] == "/>";
                         if !self_closing && matches!(name, "script" | "style") {
                             let needle = format!("</{name}");
                             let mut search = pos;
@@ -1041,8 +1050,7 @@ impl<'a> SvelteMarkupScanner<'a> {
             return;
         }
         let needs_group = grouped
-            && (code_tokens[0].text == "{"
-                || split_at_last_code(&code_tokens, &[","]).is_some());
+            && (code_tokens[0].text == "{" || split_at_last_code(&code_tokens, &[","]).is_some());
         if needs_group {
             self.out.push(Token::new("("));
             self.out.extend(tokens);
@@ -1057,9 +1065,7 @@ impl<'a> SvelteMarkupScanner<'a> {
     fn emit_catch(&mut self, tokens: Vec<Token>) {
         self.out.push(Token::new("}"));
         self.out.push(Token::new("catch"));
-        let has_code = tokens
-            .iter()
-            .any(|t| !t.is_whitespace() && !t.is_newline());
+        let has_code = tokens.iter().any(|t| !t.is_whitespace() && !t.is_newline());
         if has_code {
             self.out.push(Token::new("("));
             self.out.extend(tokens);
@@ -1138,15 +1144,15 @@ impl<'a> SvelteMarkupScanner<'a> {
                 self.emit_statement(pos, close);
             }
             _ => {
-                if let Some(target) = kind.strip_prefix('/') {
-                    if self.blocks.iter().any(|b| *b == target) {
-                        while let Some(block) = self.blocks.pop() {
-                            if block != "key" {
-                                self.out.push(Token::new("}"));
-                            }
-                            if block == target {
-                                break;
-                            }
+                if let Some(target) = kind.strip_prefix('/')
+                    && self.blocks.contains(&target)
+                {
+                    while let Some(block) = self.blocks.pop() {
+                        if block != "key" {
+                            self.out.push(Token::new("}"));
+                        }
+                        if block == target {
+                            break;
                         }
                     }
                 }
@@ -1201,11 +1207,11 @@ fn match_svelte_tag_head(source: &str, pos: usize, end: usize) -> Option<(u8, St
     }
     let wstart = i;
     while i < end {
-        if let Some(ch) = source[i..end].chars().next() {
-            if ch.is_alphanumeric() || matches!(ch, '_' | '$') {
-                i += ch.len_utf8();
-                continue;
-            }
+        if let Some(ch) = source[i..end].chars().next()
+            && (ch.is_alphanumeric() || matches!(ch, '_' | '$'))
+        {
+            i += ch.len_utf8();
+            continue;
         }
         break;
     }
@@ -1241,10 +1247,7 @@ fn split_at_last_tokens(tokens: &[Token], words: &[&str]) -> Option<usize> {
         match tok.text.as_str() {
             "(" | "[" | "{" | "${" => depth += 1,
             ")" | "]" | "}" => depth -= 1,
-            t if depth == 0
-                && words.contains(&t)
-                && !matches!(previous, Some("." | "?.")) =>
-            {
+            t if depth == 0 && words.contains(&t) && !matches!(previous, Some("." | "?.")) => {
                 found = Some(idx);
             }
             _ => {}
@@ -1264,10 +1267,7 @@ fn split_at_last_code(tokens: &[&Token], words: &[&str]) -> Option<usize> {
         match tok.text.as_str() {
             "(" | "[" | "{" | "${" => depth += 1,
             ")" | "]" | "}" => depth -= 1,
-            t if depth == 0
-                && words.contains(&t)
-                && !matches!(previous, Some("." | "?.")) =>
-            {
+            t if depth == 0 && words.contains(&t) && !matches!(previous, Some("." | "?.")) => {
                 found = Some(idx);
             }
             _ => {}
@@ -1293,34 +1293,34 @@ fn find_svelte_code_end(source: &str, start: usize, end: usize) -> Option<usize>
     let mut paren_stack: Vec<bool> = Vec::new(); // true if `(` opened a condition like if/while/for/with
 
     while i < end {
-        if let Some(&tdepth) = template_stack.last() {
-            if brace_depth == tdepth {
-                // Scanning inside a template literal string part
-                if bytes[i] == b'\\' && i + 1 < end {
-                    i += 2;
-                    continue;
-                }
-                if bytes[i] == b'`' {
-                    template_stack.pop();
-                    regex_allowed = false;
-                    prev_word = None;
-                    prev_was_dot = false;
-                    dot_after_number = false;
-                    i += 1;
-                    continue;
-                }
-                if bytes[i] == b'$' && i + 1 < end && bytes[i + 1] == b'{' {
-                    brace_depth += 1;
-                    regex_allowed = true;
-                    prev_word = None;
-                    prev_was_dot = false;
-                    dot_after_number = false;
-                    i += 2;
-                    continue;
-                }
+        if let Some(&tdepth) = template_stack.last()
+            && brace_depth == tdepth
+        {
+            // Scanning inside a template literal string part
+            if bytes[i] == b'\\' && i + 1 < end {
+                i += 2;
+                continue;
+            }
+            if bytes[i] == b'`' {
+                template_stack.pop();
+                regex_allowed = false;
+                prev_word = None;
+                prev_was_dot = false;
+                dot_after_number = false;
                 i += 1;
                 continue;
             }
+            if bytes[i] == b'$' && i + 1 < end && bytes[i + 1] == b'{' {
+                brace_depth += 1;
+                regex_allowed = true;
+                prev_word = None;
+                prev_was_dot = false;
+                dot_after_number = false;
+                i += 2;
+                continue;
+            }
+            i += 1;
+            continue;
         }
 
         let ch = source[i..end].chars().next().unwrap();
@@ -1397,15 +1397,16 @@ fn find_svelte_code_end(source: &str, start: usize, end: usize) -> Option<usize>
             continue;
         }
         // Regex literal vs division
-        if b == b'/' && regex_allowed {
-            if let Some(rend) = scan_js_regex_end(source, i, end) {
-                i = rend;
-                regex_allowed = false;
-                prev_word = None;
-                prev_was_dot = false;
-                dot_after_number = false;
-                continue;
-            }
+        if b == b'/'
+            && regex_allowed
+            && let Some(rend) = scan_js_regex_end(source, i, end)
+        {
+            i = rend;
+            regex_allowed = false;
+            prev_word = None;
+            prev_was_dot = false;
+            dot_after_number = false;
+            continue;
         }
         if b == b'{' {
             brace_depth += 1;
@@ -1467,7 +1468,12 @@ fn find_svelte_code_end(source: &str, start: usize, end: usize) -> Option<usize>
             continue;
         }
         // Optional chaining `?.` (unless followed by digit) or dot `.`
-        if b == b'.' || (b == b'?' && i + 1 < end && bytes[i + 1] == b'.' && !bytes.get(i + 2).is_some_and(u8::is_ascii_digit)) {
+        if b == b'.'
+            || (b == b'?'
+                && i + 1 < end
+                && bytes[i + 1] == b'.'
+                && !bytes.get(i + 2).is_some_and(u8::is_ascii_digit))
+        {
             let step = if b == b'?' { 2 } else { 1 };
             regex_allowed = false;
             prev_word = None;
@@ -1554,8 +1560,21 @@ fn find_svelte_code_end(source: &str, start: usize, end: usize) -> Option<usize>
         // Only expression punctuation permits regex after it (`<` in Svelte markup does not!).
         regex_allowed = matches!(
             b,
-            b'=' | b',' | b'[' | b'?' | b':' | b'!' | b'&' | b'|' | b';' | b'+' | b'-' | b'*'
-                | b'/' | b'%' | b'~' | b'^'
+            b'=' | b','
+                | b'['
+                | b'?'
+                | b':'
+                | b'!'
+                | b'&'
+                | b'|'
+                | b';'
+                | b'+'
+                | b'-'
+                | b'*'
+                | b'/'
+                | b'%'
+                | b'~'
+                | b'^'
         );
         prev_word = None;
         prev_was_dot = false;

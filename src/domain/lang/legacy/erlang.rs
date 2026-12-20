@@ -95,10 +95,13 @@ fn tokenize(source: &str) -> Vec<Token> {
         }
 
         // Erlang record syntax: #record or #record.field (single token in Pygments Erlang).
-        if b == b'#' && i + 1 < len && (bytes[i + 1].is_ascii_alphabetic() || bytes[i + 1] == b'_') {
+        if b == b'#' && i + 1 < len && (bytes[i + 1].is_ascii_alphabetic() || bytes[i + 1] == b'_')
+        {
             let start = i;
             i += 1;
-            while i < len && (bytes[i].is_ascii_alphanumeric() || bytes[i] == b'_' || bytes[i] == b'@') {
+            while i < len
+                && (bytes[i].is_ascii_alphanumeric() || bytes[i] == b'_' || bytes[i] == b'@')
+            {
                 i += 1;
             }
             if i + 1 < len
@@ -127,7 +130,9 @@ fn tokenize(source: &str) -> Vec<Token> {
         if b.is_ascii_alphabetic() {
             let start = i;
             i += 1;
-            while i < len && (bytes[i].is_ascii_alphanumeric() || bytes[i] == b'_' || bytes[i] == b'@') {
+            while i < len
+                && (bytes[i].is_ascii_alphanumeric() || bytes[i] == b'_' || bytes[i] == b'@')
+            {
                 i += 1;
             }
             result.push(Token::new(&source[start..i]));
@@ -149,7 +154,16 @@ fn tokenize(source: &str) -> Vec<Token> {
             let pair = &bytes[i..i + 2];
             if matches!(
                 pair,
-                b"==" | b"/=" | b"=<" | b">=" | b"++" | b"--" | b"<<" | b">>" | b"||" | b":="
+                b"=="
+                    | b"/="
+                    | b"=<"
+                    | b">="
+                    | b"++"
+                    | b"--"
+                    | b"<<"
+                    | b">>"
+                    | b"||"
+                    | b":="
                     | b"=>"
             ) {
                 // Check 3-char `=/=` and `=:=`
@@ -307,9 +321,7 @@ fn step(stack: &mut Vec<Frame>, token: &str, context: &mut AnalysisContext) {
             if token == "-" {
                 stack.last_mut().expect("frame").punctuated = true;
             } else if token == ">" && stack.last().expect("frame").punctuated {
-                if context.stacked_functions.len() <= 1
-                    || context.current_function.name == "fun"
-                {
+                if context.stacked_functions.len() <= 1 || context.current_function.name == "fun" {
                     stack.last_mut().expect("frame").punctuated = false;
                     stack.push(Frame::new(true));
                 }

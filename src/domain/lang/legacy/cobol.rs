@@ -83,8 +83,7 @@ fn preprocess_fixed_format(source: &str) -> String {
 }
 
 fn match_multiword(rest: &[u8], first: &[u8], second: &[u8]) -> Option<usize> {
-    if rest.len() <= first.len() + second.len()
-        || !rest[..first.len()].eq_ignore_ascii_case(first)
+    if rest.len() <= first.len() + second.len() || !rest[..first.len()].eq_ignore_ascii_case(first)
     {
         return None;
     }
@@ -98,7 +97,8 @@ fn match_multiword(rest: &[u8], first: &[u8], second: &[u8]) -> Option<usize> {
     let end = k + second.len();
     if end <= rest.len()
         && rest[k..end].eq_ignore_ascii_case(second)
-        && (end == rest.len() || !(rest[end].is_ascii_alphanumeric() || rest[end] == b'_' || rest[end] == b'-'))
+        && (end == rest.len()
+            || !(rest[end].is_ascii_alphanumeric() || rest[end] == b'_' || rest[end] == b'-'))
     {
         Some(end)
     } else {
@@ -186,11 +186,9 @@ fn tokenize_raw(source: &str) -> Vec<Token> {
         if b.is_ascii_alphanumeric() || b == b'_' {
             let start = i;
             while i < len {
-                if bytes[i].is_ascii_alphanumeric() || bytes[i] == b'_' {
-                    i += 1;
-                } else if bytes[i] == b'-'
-                    && i + 1 < len
-                    && bytes[i + 1].is_ascii_alphanumeric()
+                if bytes[i].is_ascii_alphanumeric()
+                    || bytes[i] == b'_'
+                    || (bytes[i] == b'-' && i + 1 < len && bytes[i + 1].is_ascii_alphanumeric())
                 {
                     i += 1;
                 } else {
@@ -241,10 +239,7 @@ fn emit_line(line: Vec<Token>, out: &mut Vec<Token>) {
         return;
     }
     if leading < 4 && is_name_token(&body[0]) {
-        if body.len() >= 3
-            && body[1].text.eq_ignore_ascii_case("SECTION")
-            && body[2].text == "."
-        {
+        if body.len() >= 3 && body[1].text.eq_ignore_ascii_case("SECTION") && body[2].text == "." {
             out.push(Token::new(SECTION_TOK));
             let mut iter = body.into_iter();
             out.push(iter.next().unwrap());
@@ -287,11 +282,45 @@ fn tokenize(source: &str) -> Vec<Token> {
 
 fn is_evaluate_statement_starter(token: &str) -> bool {
     const STARTERS: &[&str] = &[
-        "MOVE", "ADD", "SUBTRACT", "MULTIPLY", "DIVIDE", "COMPUTE", "PERFORM", "IF", "ELSE",
-        "EVALUATE", "SEARCH", "GO", "GOBACK", "EXIT", "STOP", "CALL", "READ", "WRITE", "REWRITE",
-        "DELETE", "START", "OPEN", "CLOSE", "DISPLAY", "ACCEPT", "SET", "STRING", "UNSTRING",
-        "INSPECT", "INITIALIZE", "CONTINUE", "NEXT", "RETURN", "RELEASE", "ENTRY", "ALTER",
-        "MERGE", "SORT", "USE",
+        "MOVE",
+        "ADD",
+        "SUBTRACT",
+        "MULTIPLY",
+        "DIVIDE",
+        "COMPUTE",
+        "PERFORM",
+        "IF",
+        "ELSE",
+        "EVALUATE",
+        "SEARCH",
+        "GO",
+        "GOBACK",
+        "EXIT",
+        "STOP",
+        "CALL",
+        "READ",
+        "WRITE",
+        "REWRITE",
+        "DELETE",
+        "START",
+        "OPEN",
+        "CLOSE",
+        "DISPLAY",
+        "ACCEPT",
+        "SET",
+        "STRING",
+        "UNSTRING",
+        "INSPECT",
+        "INITIALIZE",
+        "CONTINUE",
+        "NEXT",
+        "RETURN",
+        "RELEASE",
+        "ENTRY",
+        "ALTER",
+        "MERGE",
+        "SORT",
+        "USE",
     ];
     STARTERS.iter().any(|s| token.eq_ignore_ascii_case(s))
 }
@@ -365,8 +394,7 @@ impl CobolMachine {
             self.after_evaluate_when = false;
             return;
         }
-        if token.eq_ignore_ascii_case("END-EVALUATE")
-            || token.eq_ignore_ascii_case("END EVALUATE")
+        if token.eq_ignore_ascii_case("END-EVALUATE") || token.eq_ignore_ascii_case("END EVALUATE")
         {
             self.clear_evaluate();
             return;

@@ -1,7 +1,7 @@
-use crate::domain::context::{AnalysisContext, Nesting};
 use crate::core::model::FunctionInfo;
+use crate::domain::context::{AnalysisContext, Nesting};
 use crate::domain::lang::ReaderSpec;
-use crate::lex::{match_wildcard_type_arguments, Token, TokenKind};
+use crate::lex::{Token, TokenKind, match_wildcard_type_arguments};
 
 pub static SPEC: ReaderSpec = ReaderSpec {
     extensions: &["java"],
@@ -137,11 +137,7 @@ fn match_java_text_block(rest: &str) -> Option<usize> {
             i += 2;
             continue;
         }
-        if bytes[i] == b'"'
-            && i + 2 < bytes.len()
-            && bytes[i + 1] == b'"'
-            && bytes[i + 2] == b'"'
-        {
+        if bytes[i] == b'"' && i + 2 < bytes.len() && bytes[i + 1] == b'"' && bytes[i + 2] == b'"' {
             return Some(i + 3);
         }
         i += 1;
@@ -165,7 +161,7 @@ fn translate_unicode_view(source: &str) -> (String, Vec<usize>) {
             while u_end < len && bytes[u_end] == b'u' {
                 u_end += 1;
             }
-            let eligible = prev_escape || backslashes % 2 == 0;
+            let eligible = prev_escape || backslashes.is_multiple_of(2);
             if u_end > i + 1
                 && u_end + 4 <= len
                 && bytes[u_end..u_end + 4]
@@ -174,18 +170,18 @@ fn translate_unicode_view(source: &str) -> (String, Vec<usize>) {
                 && eligible
             {
                 let hex = &source[u_end..u_end + 4];
-                if let Ok(code) = u32::from_str_radix(hex, 16) {
-                    if let Some(ch) = char::from_u32(code) {
-                        let start = view.len();
-                        view.push(ch);
-                        for _ in start..view.len() {
-                            byte_map.push(i);
-                        }
-                        prev_escape = true;
-                        backslashes = if ch == '\\' { backslashes + 1 } else { 0 };
-                        i = u_end + 4;
-                        continue;
+                if let Ok(code) = u32::from_str_radix(hex, 16)
+                    && let Some(ch) = char::from_u32(code)
+                {
+                    let start = view.len();
+                    view.push(ch);
+                    for _ in start..view.len() {
+                        byte_map.push(i);
                     }
+                    prev_escape = true;
+                    backslashes = if ch == '\\' { backslashes + 1 } else { 0 };
+                    i = u_end + 4;
+                    continue;
                 }
             }
             view.push('\\');
@@ -252,14 +248,14 @@ fn find_unicode_lexical_spans(source: &str) -> Vec<(usize, usize, TokenKind)> {
             continue;
         }
         // Text block """ ... """
-        if b == b'"' {
-            if let Some(end) = match_java_text_block(rest) {
-                let rs = byte_map[i];
-                let re = byte_map[i + end];
-                spans.push((rs, re, TokenKind::Code));
-                i += end;
-                continue;
-            }
+        if b == b'"'
+            && let Some(end) = match_java_text_block(rest)
+        {
+            let rs = byte_map[i];
+            let re = byte_map[i + end];
+            spans.push((rs, re, TokenKind::Code));
+            i += end;
+            continue;
         }
         // Regular string or char literal
         if b == b'"' || b == b'\'' {
@@ -383,12 +379,12 @@ fn tokenize_java_span(source: &str, out: &mut Vec<Token>) {
         }
 
         // Java text block """..."""
-        if b == b'"' {
-            if let Some(end) = match_java_text_block(rest) {
-                out.push(Token::new(&rest[..end]));
-                i += end;
-                continue;
-            }
+        if b == b'"'
+            && let Some(end) = match_java_text_block(rest)
+        {
+            out.push(Token::new(&rest[..end]));
+            i += end;
+            continue;
         }
 
         // String / char literal
@@ -415,12 +411,12 @@ fn tokenize_java_span(source: &str, out: &mut Vec<Token>) {
         }
 
         // Wildcard generic type arguments <...>
-        if b == b'<' {
-            if let Some(end) = match_wildcard_type_arguments(rest) {
-                out.push(Token::new(&rest[..end]));
-                i += end;
-                continue;
-            }
+        if b == b'<'
+            && let Some(end) = match_wildcard_type_arguments(rest)
+        {
+            out.push(Token::new(&rest[..end]));
+            i += end;
+            continue;
         }
 
         // Numbers
@@ -483,27 +479,27 @@ fn tokenize_java_span(source: &str, out: &mut Vec<Token>) {
         }
 
         // Identifiers
-        if let Some(ch) = rest.chars().next() {
-            if is_ident_start(ch) {
-                let start = i;
-                i += ch.len_utf8();
-                while i < len {
-                    if let Some(next_ch) = source[i..].chars().next() {
-                        if is_ident_continue(next_ch) {
-                            i += next_ch.len_utf8();
-                            continue;
-                        }
-                    }
-                    break;
+        if let Some(ch) = rest.chars().next()
+            && is_ident_start(ch)
+        {
+            let start = i;
+            i += ch.len_utf8();
+            while i < len {
+                if let Some(next_ch) = source[i..].chars().next()
+                    && is_ident_continue(next_ch)
+                {
+                    i += next_ch.len_utf8();
+                    continue;
                 }
-                out.push(Token::new(&source[start..i]));
-                continue;
+                break;
             }
+            out.push(Token::new(&source[start..i]));
+            continue;
         }
 
         let multi = [
-            "===", "!==", ">>>", "...", "&&", "||", "==", "!=", "<=", ">=", "=>", "->", "::",
-            "+=", "-=", "*=", "/=", "%=", "&=", "|=", "^=", "++", "--",
+            "===", "!==", ">>>", "...", "&&", "||", "==", "!=", "<=", ">=", "=>", "->", "::", "+=",
+            "-=", "*=", "/=", "%=", "&=", "|=", "^=", "++", "--",
         ]
         .iter()
         .find(|op| rest.starts_with(**op))
@@ -640,27 +636,40 @@ enum JavaState {
     Global,
     Decorator,
     PostDecorator,
-    AnnotationArgs { depth: usize },
+    AnnotationArgs {
+        depth: usize,
+    },
     ClassDecl,
     RecordParams,
     LocalRecordName,
     RecordCompactCtor,
     RecordCtorBody,
-    NewParams { generic_depth: usize },
+    NewParams {
+        generic_depth: usize,
+    },
     Function,
-    TemplateInName { depth: usize },
+    TemplateInName {
+        depth: usize,
+    },
     Operator,
     OperatorNext,
     NameWithSpace,
-    Dec { paren_depth: usize, bracket_stack: Vec<char> },
+    Dec {
+        paren_depth: usize,
+        bracket_stack: Vec<char>,
+    },
     DecToImp,
     ElementDefault,
-    Throw { depth: usize },
+    Throw {
+        depth: usize,
+    },
     Throws,
     Noexcept,
     TrailingReturn,
     OldCParams,
-    Attribute { depth: usize },
+    Attribute {
+        depth: usize,
+    },
     // Wait for sub-state return
     AwaitingSubstate,
 }
@@ -674,6 +683,7 @@ enum ReturnAction {
     DecClassBodyBrace,
 }
 
+#[allow(clippy::large_enum_variant)]
 #[derive(Clone, Debug)]
 enum FrameMode {
     TopLevel,
@@ -864,15 +874,14 @@ impl JavaMachine {
             pending_counts: (t, l, c),
             ..
         } = popped.mode
+            && pending_member
         {
-            if pending_member {
-                let candidate = std::mem::replace(&mut context.current_function, enclosing);
-                context.current_function.token_count += t + candidate.token_count - 1;
-                context.current_function.nloc += l + candidate.nloc - 1;
-                context.current_function.cyclomatic_complexity +=
-                    c + candidate.cyclomatic_complexity - 1;
-                context.current_function.end_line = candidate.end_line;
-            }
+            let candidate = std::mem::replace(&mut context.current_function, enclosing);
+            context.current_function.token_count += t + candidate.token_count - 1;
+            context.current_function.nloc += l + candidate.nloc - 1;
+            context.current_function.cyclomatic_complexity +=
+                c + candidate.cyclomatic_complexity - 1;
+            context.current_function.end_line = candidate.end_line;
         }
         if let Some(parent) = self.stack.last_mut() {
             match popped.return_action {
@@ -1041,10 +1050,10 @@ impl JavaMachine {
             class_body_brace,
             ..
         } = &frame.mode
+            && *in_enum_constants
+            && *class_body_brace == 1
         {
-            if *in_enum_constants && *class_body_brace == 1 {
-                return;
-            }
+            return;
         }
         if frame.is_record && frame.class_name.as_deref() == Some(name) {
             frame.in_record_constructor = true;
@@ -1072,14 +1081,13 @@ impl JavaMachine {
         if is_java_statement_keyword(tok) {
             return None;
         }
-        if !self.stack.last().unwrap().in_record_constructor {
-            if tok
+        if !self.stack.last().unwrap().in_record_constructor
+            && tok
                 .chars()
                 .next()
                 .is_some_and(|c| c.is_alphabetic() || matches!(c, '_' | '~'))
-            {
-                self.try_new_function(tok, context);
-            }
+        {
+            self.try_new_function(tok, context);
         }
         None
     }
@@ -1119,11 +1127,10 @@ impl JavaMachine {
         }
         if let FrameMode::FunctionBody { ignore_tokens, .. } =
             &mut self.stack.last_mut().unwrap().mode
+            && *ignore_tokens
         {
-            if *ignore_tokens {
-                *ignore_tokens = false;
-                return None;
-            }
+            *ignore_tokens = false;
+            return None;
         }
         if tok == "new" {
             self.stack.last_mut().unwrap().state = JavaState::NewParams { generic_depth: 0 };
@@ -1210,16 +1217,15 @@ impl JavaMachine {
             pending_counts,
             ..
         } = &mut self.stack[frame_idx].mode
+            && !*pending_member
         {
-            if !*pending_member {
-                let (t, l, c) = *pending_counts;
-                context.current_function.token_count += t;
-                context.current_function.nloc += l;
-                context.current_function.cyclomatic_complexity += c;
-                context.current_function.end_line = candidate_end_line;
-                *pending_counts = (0, 0, 0);
-                *enclosing_fn = Some(context.current_function.clone());
-            }
+            let (t, l, c) = *pending_counts;
+            context.current_function.token_count += t;
+            context.current_function.nloc += l;
+            context.current_function.cyclomatic_complexity += c;
+            context.current_function.end_line = candidate_end_line;
+            *pending_counts = (0, 0, 0);
+            *enclosing_fn = Some(context.current_function.clone());
         }
         next
     }
@@ -1242,10 +1248,8 @@ impl JavaMachine {
                 *after_static_keyword = false;
                 if tok == "{" {
                     *class_body_brace += 1;
-                    self.stack.push(Frame::function_body(
-                        true,
-                        ReturnAction::DecClassBodyBrace,
-                    ));
+                    self.stack
+                        .push(Frame::function_body(true, ReturnAction::DecClassBodyBrace));
                     return Some(tok.to_owned());
                 }
             }
@@ -1264,17 +1268,15 @@ impl JavaMachine {
             return None;
         }
 
-        if tok == ";" {
-            if let FrameMode::ClassBody {
+        if tok == ";"
+            && let FrameMode::ClassBody {
                 class_body_brace,
                 in_enum_constants,
                 ..
             } = &mut self.stack.last_mut().unwrap().mode
-            {
-                if *class_body_brace == 1 {
-                    *in_enum_constants = false;
-                }
-            }
+            && *class_body_brace == 1
+        {
+            *in_enum_constants = false;
         }
 
         if tok == "static" {
@@ -1300,10 +1302,8 @@ impl JavaMachine {
             {
                 *class_body_brace += 1;
             }
-            self.stack.push(Frame::function_body(
-                true,
-                ReturnAction::DecClassBodyBrace,
-            ));
+            self.stack
+                .push(Frame::function_body(true, ReturnAction::DecClassBodyBrace));
             return Some(tok.to_owned());
         }
 
@@ -1461,7 +1461,8 @@ impl JavaMachine {
                     return None;
                 }
                 if tok == "(" {
-                    self.stack.push(Frame::function_body(false, ReturnAction::None));
+                    self.stack
+                        .push(Frame::function_body(false, ReturnAction::None));
                     return Some(tok.to_owned());
                 }
                 if tok == "{" {
@@ -1638,10 +1639,8 @@ impl JavaMachine {
                     qualify_nested_signature(context);
                     frame.in_method_body = true;
                     frame.state = JavaState::AwaitingSubstate;
-                    self.stack.push(Frame::function_body(
-                        true,
-                        ReturnAction::EndMethodBody,
-                    ));
+                    self.stack
+                        .push(Frame::function_body(true, ReturnAction::EndMethodBody));
                     Some(tok.to_owned())
                 } else if tok == "[" {
                     self.stack.last_mut().unwrap().state = JavaState::Attribute { depth: 0 };

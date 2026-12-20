@@ -124,7 +124,10 @@ fn tokenize(source: &str) -> Vec<Token> {
             }
             result.push(Token::new(&source[start..i]));
         } else if ch.is_whitespace() {
-            result.push(Token::with_kind(&source[i..i + ch_len], TokenKind::Whitespace));
+            result.push(Token::with_kind(
+                &source[i..i + ch_len],
+                TokenKind::Whitespace,
+            ));
             i += ch_len;
         } else {
             result.push(Token::new(&source[i..i + ch_len]));
@@ -193,11 +196,9 @@ impl<'a> SignatureScanner<'a> {
             let tok = &self.tokens[self.pos];
             self.pos += 1;
             if tok.is_comment() {
-                if tok.text.contains('\n') {
-                    if !skip_newlines {
-                        self.pending = Some("\n");
-                        break;
-                    }
+                if tok.text.contains('\n') && !skip_newlines {
+                    self.pending = Some("\n");
+                    break;
                 }
                 continue;
             }
@@ -385,17 +386,38 @@ enum State {
     Global,
     TypeDef,
     AfterTypeName,
-    SkipBraces { depth: usize, return_to_impl: bool },
+    SkipBraces {
+        depth: usize,
+        return_to_impl: bool,
+    },
     FuncName,
     ExpectFuncDec,
-    SkipTypeParams { open: &'static str, close: &'static str, depth: usize },
-    MemberFunc { depth: usize },
-    FuncDec { depth: usize },
+    SkipTypeParams {
+        open: &'static str,
+        close: &'static str,
+        depth: usize,
+    },
+    MemberFunc {
+        depth: usize,
+    },
+    FuncDec {
+        depth: usize,
+    },
     ExpectFuncImpl,
-    FuncType { remaining: usize },
-    LiteralSignature { remaining: usize, params: usize },
-    VarDeclaration { name: String, remaining: usize },
-    VarInitializer { name: String },
+    FuncType {
+        remaining: usize,
+    },
+    LiteralSignature {
+        remaining: usize,
+        params: usize,
+    },
+    VarDeclaration {
+        name: String,
+        remaining: usize,
+    },
+    VarInitializer {
+        name: String,
+    },
 }
 
 struct Frame {
@@ -445,10 +467,7 @@ fn start_func(
     context: &mut AnalysisContext,
 ) {
     let (kind, count, parameters) = scan_func_signature(tokens, idx + 1);
-    let last_token = stack
-        .last()
-        .map(|f| f.last_token.as_str())
-        .unwrap_or("");
+    let last_token = stack.last().map(|f| f.last_token.as_str()).unwrap_or("");
     let is_type = kind == FuncKind::Type
         || (kind == FuncKind::Literal && matches!(last_token, "]" | "chan" | "*"));
     if is_type {
@@ -514,14 +533,12 @@ fn step(
                     "{" => {
                         stack.push(Frame::new(false));
                     }
-                    "}" => {
-                        if stack.len() > 1 {
-                            let popped = stack.pop().expect("frame");
-                            if popped.is_function {
-                                context.end_of_function();
-                                if let Some(parent) = stack.last_mut() {
-                                    parent.state = State::Global;
-                                }
+                    "}" if stack.len() > 1 => {
+                        let popped = stack.pop().expect("frame");
+                        if popped.is_function {
+                            context.end_of_function();
+                            if let Some(parent) = stack.last_mut() {
+                                parent.state = State::Global;
                             }
                         }
                     }
@@ -709,10 +726,7 @@ fn step(
             }
             State::ExpectFuncImpl => {
                 if token == "{" {
-                    let last = stack
-                        .last()
-                        .map(|f| f.last_token.as_str())
-                        .unwrap_or("");
+                    let last = stack.last().map(|f| f.last_token.as_str()).unwrap_or("");
                     if last == "struct" || last == "interface" {
                         stack.last_mut().expect("frame").state = State::SkipBraces {
                             depth: 0,

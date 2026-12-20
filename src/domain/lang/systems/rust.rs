@@ -1,12 +1,14 @@
-use crate::domain::lang::let_item::fold_into_enclosing_function;
 use crate::domain::context::AnalysisContext;
 use crate::domain::lang::ReaderSpec;
+use crate::domain::lang::let_item::fold_into_enclosing_function;
 use crate::lex::{Token, TokenKind};
 
 pub static SPEC: ReaderSpec = ReaderSpec {
     extensions: &["rs"],
     language_names: &["rust"],
-    conditions: &["if", "for", "while", "loop", "catch", "where", "&&", "||", "?"],
+    conditions: &[
+        "if", "for", "while", "loop", "catch", "where", "&&", "||", "?",
+    ],
     tokenize: tokenize_rust,
     tokenize_with_filename: None,
     conditions_case_insensitive: false,
@@ -76,11 +78,13 @@ fn match_char_literal(rest: &str) -> Option<usize> {
         return None;
     }
     if bytes[1] == b'\\' {
-        if bytes.len() >= 5 && bytes[2] == b'x' {
-            if bytes[3].is_ascii_hexdigit() && bytes[4].is_ascii_hexdigit() && bytes.get(5) == Some(&b'\'')
-            {
-                return Some(6);
-            }
+        if bytes.len() >= 5
+            && bytes[2] == b'x'
+            && bytes[3].is_ascii_hexdigit()
+            && bytes[4].is_ascii_hexdigit()
+            && bytes.get(5) == Some(&b'\'')
+        {
+            return Some(6);
         }
         if bytes.len() >= 6 && bytes[2] == b'u' && bytes[3] == b'{' {
             let mut j = 4;
@@ -91,12 +95,12 @@ fn match_char_literal(rest: &str) -> Option<usize> {
                 return Some(j + 2);
             }
         }
-        if let Some(esc) = rest[2..].chars().next() {
-            if esc != '\n' {
-                let after = 2 + esc.len_utf8();
-                if rest.as_bytes().get(after) == Some(&b'\'') {
-                    return Some(after + 1);
-                }
+        if let Some(esc) = rest[2..].chars().next()
+            && esc != '\n'
+        {
+            let after = 2 + esc.len_utf8();
+            if rest.as_bytes().get(after) == Some(&b'\'') {
+                return Some(after + 1);
             }
         }
         return None;
@@ -170,24 +174,22 @@ fn flatten_nested_comments(source: &str) -> String {
                     .chars()
                     .next_back()
                     .is_some_and(|c| !is_word_char(c));
-            if prev_ok {
-                if let Some((body_start, hashes)) = match_raw_string_opener(source, i) {
-                    let close = format!("\"{}", "#".repeat(hashes));
-                    let end = source[body_start..]
-                        .find(&close)
-                        .map_or(len, |rel| body_start + rel + close.len());
-                    out.push_str(&source[i..end]);
-                    i = end;
-                    continue;
-                }
-            }
-        }
-        if bytes[i] == b'\'' {
-            if let Some(clen) = match_char_literal(&source[i..]) {
-                out.push_str(&source[i..i + clen]);
-                i += clen;
+            if prev_ok && let Some((body_start, hashes)) = match_raw_string_opener(source, i) {
+                let close = format!("\"{}", "#".repeat(hashes));
+                let end = source[body_start..]
+                    .find(&close)
+                    .map_or(len, |rel| body_start + rel + close.len());
+                out.push_str(&source[i..end]);
+                i = end;
                 continue;
             }
+        }
+        if bytes[i] == b'\''
+            && let Some(clen) = match_char_literal(&source[i..])
+        {
+            out.push_str(&source[i..i + clen]);
+            i += clen;
+            continue;
         }
         let ch = source[i..].chars().next().expect("valid char");
         out.push(ch);
@@ -203,15 +205,13 @@ fn flatten_nested_comments(source: &str) -> String {
 fn match_rust_raw_string(source: &str, pos: usize) -> Option<usize> {
     // Reject prefixes within names and suffixes:
     // (?<![A-Za-z0-9_'"#])(?<!_NON_ASCII_IDENTIFIER_CHAR)
-    if pos > 0 {
-        if let Some(prev) = source[..pos].chars().next_back() {
-            if prev.is_ascii_alphanumeric()
-                || matches!(prev, '_' | '\'' | '"' | '#')
-                || is_non_ascii_ident_char(prev)
-            {
-                return None;
-            }
-        }
+    if pos > 0
+        && let Some(prev) = source[..pos].chars().next_back()
+        && (prev.is_ascii_alphanumeric()
+            || matches!(prev, '_' | '\'' | '"' | '#')
+            || is_non_ascii_ident_char(prev))
+    {
+        return None;
     }
     let (body_start, hashes) = match_raw_string_opener(source, pos)?;
     if hashes > 255 {
@@ -236,15 +236,15 @@ fn match_rust_raw_string(source: &str, pos: usize) -> Option<usize> {
     }
     let mut end = close_end?;
     // Optional literal suffix: (?:[A-Za-z_]|non_ascii_ident)(?:[A-Za-z_0-9]|non_ascii_ident)*
-    if let Some(ch) = source[end..].chars().next() {
-        if is_rust_ident_start(ch) {
-            end += ch.len_utf8();
-            while let Some(next) = source[end..].chars().next() {
-                if is_rust_ident_continue(next) {
-                    end += next.len_utf8();
-                } else {
-                    break;
-                }
+    if let Some(ch) = source[end..].chars().next()
+        && is_rust_ident_start(ch)
+    {
+        end += ch.len_utf8();
+        while let Some(next) = source[end..].chars().next() {
+            if is_rust_ident_continue(next) {
+                end += next.len_utf8();
+            } else {
+                break;
             }
         }
     }
@@ -305,7 +305,74 @@ fn is_full_interpolation(text: &str) -> bool {
     match_interpolation(text) == Some(text.len())
 }
 
-pub fn tokenize_rust(source: &str) -> Vec<Token> {
+fn scan_rust_word_end(s: &str, mut j: usize) -> usize {
+    let bytes = s.as_bytes();
+    while j < bytes.len() && (bytes[j].is_ascii_alphanumeric() || bytes[j] == b'_') {
+        j += 1;
+    }
+    if j < bytes.len() && bytes[j] >= 0x80 {
+        while let Some(ch) = s[j..].chars().next() {
+            if is_word_char(ch) {
+                j += ch.len_utf8();
+            } else {
+                break;
+            }
+        }
+    }
+    j
+}
+
+#[inline]
+fn scan_rust_multi_op(bytes: &[u8], i: usize) -> Option<usize> {
+    let len = bytes.len();
+    let b = bytes[i];
+    if i + 1 >= len {
+        return None;
+    }
+    let n1 = bytes[i + 1];
+    let n2 = bytes.get(i + 2).copied().unwrap_or(0);
+    match b {
+        b'=' => match n1 {
+            b'=' if n2 == b'=' => Some(3),
+            b'=' | b'>' => Some(2),
+            _ => None,
+        },
+        b'!' => match n1 {
+            b'=' if n2 == b'=' => Some(3),
+            b'=' => Some(2),
+            _ => None,
+        },
+        b'>' => match n1 {
+            b'>' if n2 == b'>' => Some(3),
+            b'=' => Some(2),
+            _ => None,
+        },
+        b'.' => match n1 {
+            b'.' if n2 == b'.' || n2 == b'=' => Some(3),
+            b'.' | b'*' => Some(2),
+            _ => None,
+        },
+        b'-' => match n1 {
+            b'>' if n2 == b'*' => Some(3),
+            b'>' | b'=' | b'-' => Some(2),
+            _ => None,
+        },
+        b'&' if matches!(n1, b'&' | b'=') => Some(2),
+        b'|' if matches!(n1, b'|' | b'=') => Some(2),
+        b'<' if n1 == b'=' => Some(2),
+        b':' if n1 == b':' => Some(2),
+        b'+' if matches!(n1, b'+' | b'=') => Some(2),
+        b'*' | b'/' | b'%' | b'^' if n1 == b'=' => Some(2),
+        _ => None,
+    }
+}
+
+/// Shared zero-allocation single-pass Rust byte scanner driving both `tokenize_rust` and
+/// `analyze_direct` with identical lexical semantics.
+fn scan_rust_source<F>(source: &str, mut emit: F)
+where
+    F: FnMut(TokenKind, &str, bool),
+{
     let flat_owned;
     let src: &str = if source.contains("/*") {
         flat_owned = flatten_nested_comments(source);
@@ -316,26 +383,13 @@ pub fn tokenize_rust(source: &str) -> Vec<Token> {
     let bytes = src.as_bytes();
     let len = bytes.len();
     let has_raw_strings = src.contains("r\"") || src.contains("r#");
-    let mut tokens = Vec::new();
     let mut i = 0;
 
     while i < len {
-        let rest = &src[i..];
         let b = bytes[i];
-
         if b == b'\n' {
-            tokens.push(Token::with_kind("\n", TokenKind::Newline));
+            emit(TokenKind::Newline, "\n", false);
             i += 1;
-            continue;
-        }
-        if b == b'\r' {
-            if i + 1 < len && bytes[i + 1] == b'\n' {
-                tokens.push(Token::with_kind("\n", TokenKind::Newline));
-                i += 2;
-            } else {
-                tokens.push(Token::with_kind("\r", TokenKind::Whitespace));
-                i += 1;
-            }
             continue;
         }
         if b == b' ' || b == b'\t' || b == 0x0b || b == 0x0c {
@@ -344,125 +398,122 @@ pub fn tokenize_rust(source: &str) -> Vec<Token> {
             while i < len && matches!(bytes[i], b' ' | b'\t' | 0x0b | 0x0c) {
                 i += 1;
             }
-            tokens.push(Token::with_kind(&src[start..i], TokenKind::Whitespace));
+            emit(TokenKind::Whitespace, &src[start..i], false);
             continue;
         }
-
-        // Line comment //
-        if b == b'/' && i + 1 < len && bytes[i + 1] == b'/' {
-            let start = i;
-            i += 2;
-            while i < len && bytes[i] != b'\n' {
+        if b == b'\r' {
+            if i + 1 < len && bytes[i + 1] == b'\n' {
+                emit(TokenKind::Newline, "\n", false);
+                i += 2;
+            } else {
+                emit(TokenKind::Whitespace, "\r", false);
                 i += 1;
             }
-            tokens.push(Token::with_kind(&src[start..i], TokenKind::Comment));
             continue;
         }
 
-        // Block comment /* ... */ (already flattened!)
-        if b == b'/' && i + 1 < len && bytes[i + 1] == b'*' {
-            let start = i;
-            i += 2;
-            while i + 1 < len && !(bytes[i] == b'*' && bytes[i + 1] == b'/') {
-                i += 1;
-            }
-            i = if i + 1 < len { i + 2 } else { len };
-            tokens.push(Token::with_kind(&src[start..i], TokenKind::Comment));
-            continue;
-        }
-
-        // Raw lifetime 'r#\w+
-        if b == b'\'' && rest.starts_with("'r#") {
-            let mut j = 3;
-            while let Some(ch) = rest[j..].chars().next() {
-                if is_word_char(ch) {
-                    j += ch.len_utf8();
-                } else {
-                    break;
-                }
-            }
-            if j > 3 {
-                tokens.push(Token::new(&rest[..j]));
-                i += j;
-                continue;
-            }
-        }
-
-        // Macro interpolation #ident / #r#ident / #( (before `#` can start a C-style macro)
-        if b == b'#' {
-            if let Some(end) = match_interpolation(rest) {
-                tokens.push(Token::new(&rest[..end]));
-                i += end;
-                continue;
-            }
-            // Otherwise C-like preprocessor macro `#...` to EOL (matching CodeReader)
-            let start = i;
-            i += 1;
-            while i < len {
-                if bytes[i] == b'\\' && i + 1 < len && bytes[i + 1] == b'\n' {
-                    i += 2;
-                    continue;
-                }
-                if bytes[i] == b'\n' {
-                    break;
-                }
-                i += 1;
-            }
-            tokens.push(Token::new(&src[start..i]));
-            continue;
-        }
-
-        // Raw strings [bc]?r#*"..."#* (checked BEFORE raw identifier `r#ident` and regular identifiers!)
-        if has_raw_strings && matches!(b, b'b' | b'c' | b'r') {
-            if let Some(end) = match_rust_raw_string(src, i) {
-                // Prefix with '"' so extensions identify string tokens by leading quote (rust.py:_rust_token_text)
-                tokens.push(Token::new(format!("\"{}", &src[i..end])));
+        // Fast ASCII identifier path (covers >50% of Rust code tokens!)
+        if b.is_ascii_alphabetic() || b == b'_' {
+            if has_raw_strings
+                && matches!(b, b'b' | b'c' | b'r')
+                && let Some(end) = match_rust_raw_string(src, i)
+            {
+                emit(TokenKind::Code, &src[i..end], true);
                 i = end;
                 continue;
             }
-        }
-
-        // Raw identifier r#\w+
-        if b == b'r' && rest.starts_with("r#") {
-            let mut j = 2;
-            while let Some(ch) = rest[j..].chars().next() {
-                if is_word_char(ch) {
-                    j += ch.len_utf8();
-                } else {
-                    break;
+            if b == b'r' && i + 1 < len && bytes[i + 1] == b'#' {
+                let end = scan_rust_word_end(&src[i..], 2);
+                if end > 2 {
+                    emit(TokenKind::Code, &src[i..i + end], false);
+                    i += end;
+                    continue;
                 }
             }
-            if j > 2 {
-                tokens.push(Token::new(&rest[..j]));
-                i += j;
+            let end = i + scan_rust_word_end(&src[i..], 1);
+            emit(TokenKind::Code, &src[i..end], false);
+            i = end;
+            continue;
+        }
+
+        // Line comment // and block comment /* ... */ via 64-bit SWAR scans
+        if b == b'/' && i + 1 < len {
+            let next = bytes[i + 1];
+            if next == b'/' {
+                let start = i;
+                i = crate::lex::scan::find_byte(bytes, b'\n', i + 2).unwrap_or(len);
+                emit(TokenKind::Comment, &src[start..i], false);
+                continue;
+            }
+            if next == b'*' {
+                let start = i;
+                i += 2;
+                loop {
+                    match crate::lex::scan::find_byte(bytes, b'*', i) {
+                        Some(star) if star + 1 < len && bytes[star + 1] == b'/' => {
+                            i = star + 2;
+                            break;
+                        }
+                        Some(star) => i = star + 1,
+                        None => {
+                            i = len;
+                            break;
+                        }
+                    }
+                }
+                emit(TokenKind::Comment, &src[start..i], false);
                 continue;
             }
         }
 
-        // Char literal (before lifetime!)
+        let rest = &src[i..];
         if b == b'\'' {
+            if rest.starts_with("'r#") {
+                let end = scan_rust_word_end(rest, 3);
+                if end > 3 {
+                    emit(TokenKind::Code, &rest[..end], false);
+                    i += end;
+                    continue;
+                }
+            }
             if let Some(end) = match_char_literal(rest) {
-                tokens.push(Token::new(&rest[..end]));
+                emit(TokenKind::Code, &rest[..end], false);
                 i += end;
                 continue;
             }
-            // Lifetime / label '\w+\b
-            let mut j = 1;
-            while let Some(ch) = rest[j..].chars().next() {
-                if is_word_char(ch) {
-                    j += ch.len_utf8();
-                } else {
-                    break;
-                }
-            }
-            if j > 1 {
-                tokens.push(Token::new(&rest[..j]));
-                i += j;
+            let end = scan_rust_word_end(rest, 1);
+            if end > 1 {
+                emit(TokenKind::Code, &rest[..end], false);
+                i += end;
                 continue;
             }
         }
 
-        // Regular double-quoted string "..."
+        if b == b'#' {
+            if let Some(end) = match_interpolation(rest) {
+                emit(TokenKind::Code, &rest[..end], false);
+                i += end;
+                continue;
+            }
+            let start = i;
+            i += 1;
+            loop {
+                match crate::lex::scan::find_byte(bytes, b'\n', i) {
+                    Some(nl) if nl > start && bytes[nl - 1] == b'\\' => i = nl + 1,
+                    Some(nl) => {
+                        i = nl;
+                        break;
+                    }
+                    None => {
+                        i = len;
+                        break;
+                    }
+                }
+            }
+            emit(TokenKind::Code, &src[start..i], false);
+            continue;
+        }
+
         if b == b'"' {
             let start = i;
             i += 1;
@@ -477,51 +528,56 @@ pub fn tokenize_rust(source: &str) -> Vec<Token> {
                 }
                 i += 1;
             }
-            tokens.push(Token::new(&src[start..i]));
+            emit(TokenKind::Code, &src[start..i], false);
             continue;
         }
 
         if b.is_ascii_digit() {
             let end = scan_rust_number(src, bytes, i);
-            tokens.push(Token::new(&src[i..end]));
+            emit(TokenKind::Code, &src[i..end], false);
             i = end;
             continue;
         }
-        if let Some(ch) = rest.chars().next() {
-            if is_word_char(ch) {
-                let start = i;
-                i += ch.len_utf8();
-                while let Some(next) = src[i..].chars().next() {
-                    if is_word_char(next) {
-                        i += next.len_utf8();
-                    } else {
-                        break;
-                    }
-                }
-                tokens.push(Token::new(&src[start..i]));
-                continue;
-            }
+
+        if let Some(op_len) = scan_rust_multi_op(bytes, i) {
+            emit(TokenKind::Code, &src[i..i + op_len], false);
+            i += op_len;
+            continue;
         }
 
-        // Multi-char operators matching token_pattern.py + rust.py PR #858
-        let multi = [
-            "===", "!==", ">>>", "...", "..=", "..", "&&", "||", "==", "!=", "<=", ">=", "=>",
-            "->", "::", "+=", "-=", "*=", "/=", "%=", "&=", "|=", "^=", "++", "--", ".*", "->*",
-        ]
-        .iter()
-        .find(|op| rest.starts_with(**op))
-        .copied();
-        if let Some(op) = multi {
-            tokens.push(Token::new(op));
-            i += op.len();
+        if b < 0x80 {
+            emit(TokenKind::Code, &src[i..i + 1], false);
+            i += 1;
             continue;
         }
 
         let ch = rest.chars().next().expect("non-empty rest");
-        tokens.push(Token::new(&rest[..ch.len_utf8()]));
-        i += ch.len_utf8();
+        if is_word_char(ch) {
+            let end = i + scan_rust_word_end(rest, ch.len_utf8());
+            emit(TokenKind::Code, &src[i..end], false);
+            i = end;
+        } else {
+            let w = ch.len_utf8();
+            emit(TokenKind::Code, &src[i..i + w], false);
+            i += w;
+        }
     }
+}
 
+pub fn tokenize_rust(source: &str) -> Vec<Token> {
+    let mut tokens = Vec::with_capacity(source.len() / 4);
+    scan_rust_source(source, |kind, text, is_raw_str| {
+        if is_raw_str {
+            let mut s = String::with_capacity(text.len() + 1);
+            s.push('"');
+            s.push_str(text);
+            tokens.push(Token::new(s));
+        } else if kind == TokenKind::Code {
+            tokens.push(Token::new(text));
+        } else {
+            tokens.push(Token::with_kind(text, kind));
+        }
+    });
     tokens
 }
 
@@ -589,20 +645,34 @@ fn scan_rust_number(src: &str, bytes: &[u8], start: usize) -> usize {
 // RustStates (explicit state machine stack mirroring rust.py + golike.py)
 // =========================================================================
 
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum State {
     Global,
     TypeDef,
     TypeName,
-    StructDef { depth: usize },
-    InterfaceDef { depth: usize },
+    StructDef {
+        depth: usize,
+    },
+    InterfaceDef {
+        depth: usize,
+    },
     FuncName,
     ExpectFuncDec,
-    SkipTypeParams { depth: usize },
-    FuncDec { br_count: usize, param_nesting: usize },
-    ExpectFuncImpl { br_count: usize },
+    SkipTypeParams {
+        depth: usize,
+    },
+    FuncDec {
+        br_count: usize,
+        param_nesting: usize,
+    },
+    ExpectFuncImpl {
+        br_count: usize,
+    },
     FuncImpl,
-    MatchSubject { nesting: usize, blocks: usize },
+    MatchSubject {
+        nesting: usize,
+        blocks: usize,
+    },
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -623,14 +693,14 @@ struct Frame {
     if_body_depths: Vec<usize>,
     else_pending: bool,
     paren_depth: usize,
-    last_token: Option<String>,
+    last_was_ident: bool,
+    last_was_subject_block_kw: bool,
     brace_depth: usize,
 }
 
 impl Frame {
     fn new(in_match_arms: bool, callback: FrameCallback, context: &AnalysisContext) -> Self {
-        let forgive_enclosing =
-            context.forgive && context.current_function.name != "*global*";
+        let forgive_enclosing = context.forgive && context.current_function.name != "*global*";
         Self {
             state: State::Global,
             callback,
@@ -640,7 +710,8 @@ impl Frame {
             if_body_depths: Vec::new(),
             else_pending: false,
             paren_depth: 0,
-            last_token: None,
+            last_was_ident: false,
+            last_was_subject_block_kw: false,
             brace_depth: 0,
         }
     }
@@ -663,15 +734,14 @@ impl RustMachine {
         }
     }
 
-    fn feed(&mut self, token: &str, context: &mut AnalysisContext) {
-        let mut current = token.to_owned();
+    #[inline]
+    fn feed(&mut self, tok: &str, context: &mut AnalysisContext) {
         loop {
-            let tok = current.as_str();
             let Some(frame) = self.stack.last() else {
                 return;
             };
-            let state = frame.state.clone();
-            let mut next_tok: Option<String> = None;
+            let state = frame.state;
+            let mut reprocess = false;
 
             match state {
                 State::Global => {
@@ -776,7 +846,7 @@ impl RustMachine {
                         f.state = State::InterfaceDef { depth: 0 };
                     } else {
                         f.state = State::Global;
-                        next_tok = Some(tok.to_owned());
+                        reprocess = true;
                     }
                 }
                 State::StructDef { mut depth } => {
@@ -807,7 +877,7 @@ impl RustMachine {
                     if tok == "(" {
                         fold_signature(context);
                         self.stack.last_mut().unwrap().state = State::Global;
-                        next_tok = Some(tok.to_owned());
+                        reprocess = true;
                     } else if tok != "`" {
                         context.add_to_function_name(tok);
                         self.stack.last_mut().unwrap().state = State::ExpectFuncDec;
@@ -819,15 +889,16 @@ impl RustMachine {
                             br_count: 0,
                             param_nesting: 0,
                         };
-                        next_tok = Some(tok.to_owned());
+                        reprocess = true;
                     } else if tok == "<" {
                         self.stack.last_mut().unwrap().state = State::SkipTypeParams { depth: 1 };
                     } else if tok == "{" {
-                        self.stack.last_mut().unwrap().state = State::ExpectFuncImpl { br_count: 0 };
-                        next_tok = Some(tok.to_owned());
+                        self.stack.last_mut().unwrap().state =
+                            State::ExpectFuncImpl { br_count: 0 };
+                        reprocess = true;
                     } else {
                         self.stack.last_mut().unwrap().state = State::Global;
-                        next_tok = Some(tok.to_owned());
+                        reprocess = true;
                     }
                 }
                 State::SkipTypeParams { mut depth } => {
@@ -851,13 +922,7 @@ impl RustMachine {
                     } else if tok == ")" {
                         br_count = br_count.saturating_sub(1);
                     }
-                    let last_is_ident = self
-                        .stack
-                        .last()
-                        .unwrap()
-                        .last_token
-                        .as_deref()
-                        .is_some_and(is_identifier);
+                    let last_is_ident = self.stack.last().unwrap().last_was_ident;
                     if tok == "(" && br_count == 1 {
                         param_nesting = 0;
                     } else {
@@ -896,11 +961,8 @@ impl RustMachine {
                         let f = self.stack.last_mut().unwrap();
                         f.forgive_enclosing = false;
                         f.state = State::FuncImpl;
-                        self.stack.push(Frame::new(
-                            false,
-                            FrameCallback::EndOfFunction,
-                            context,
-                        ));
+                        self.stack
+                            .push(Frame::new(false, FrameCallback::EndOfFunction, context));
                     } else if matches!(tok, "[" | "(") {
                         br_count += 1;
                         self.stack.last_mut().unwrap().state = State::ExpectFuncImpl { br_count };
@@ -916,32 +978,27 @@ impl RustMachine {
                     }
                 }
                 State::FuncImpl => {
-                    // Handled by subframe with EndOfFunction callback
                     self.stack.last_mut().unwrap().state = State::Global;
-                    next_tok = Some(tok.to_owned());
+                    reprocess = true;
                 }
                 State::MatchSubject {
                     mut nesting,
                     mut blocks,
                 } => {
-                    let last = self.stack.last().unwrap().last_token.clone();
+                    let last_was_subj = self.stack.last().unwrap().last_was_subject_block_kw;
                     if matches!(tok, "(" | "[") {
                         nesting += 1;
                         self.stack.last_mut().unwrap().state =
                             State::MatchSubject { nesting, blocks };
                     } else if matches!(tok, ")" | "]" | "}" | ";") && nesting == 0 {
                         self.stack.last_mut().unwrap().state = State::Global;
-                        next_tok = Some(tok.to_owned());
+                        reprocess = true;
                     } else if matches!(tok, ")" | "]" | "}") {
                         nesting = nesting.saturating_sub(1);
                         self.stack.last_mut().unwrap().state =
                             State::MatchSubject { nesting, blocks };
                     } else if tok == "{" {
-                        if nesting > 0
-                            || last
-                                .as_deref()
-                                .is_some_and(|l| SUBJECT_BLOCK_KEYWORDS.contains(&l))
-                        {
+                        if nesting > 0 || last_was_subj {
                             nesting += 1;
                             self.stack.last_mut().unwrap().state =
                                 State::MatchSubject { nesting, blocks };
@@ -951,11 +1008,8 @@ impl RustMachine {
                             self.stack.last_mut().unwrap().state =
                                 State::MatchSubject { nesting, blocks };
                         } else {
-                            self.stack.push(Frame::new(
-                                true,
-                                FrameCallback::EndMatch,
-                                context,
-                            ));
+                            self.stack
+                                .push(Frame::new(true, FrameCallback::EndMatch, context));
                         }
                     } else if SUBJECT_KEYWORDS_BEFORE_BLOCK.contains(&tok) && nesting == 0 {
                         blocks += 1;
@@ -966,12 +1020,11 @@ impl RustMachine {
             }
 
             if let Some(f) = self.stack.last_mut() {
-                f.last_token = Some(tok.to_owned());
+                f.last_was_ident = is_identifier(tok);
+                f.last_was_subject_block_kw = SUBJECT_BLOCK_KEYWORDS.contains(&tok);
             }
 
-            if let Some(t) = next_tok {
-                current = t;
-            } else {
+            if !reprocess {
                 break;
             }
         }
@@ -1001,6 +1054,104 @@ impl RustMachine {
             }
         }
     }
+}
+
+/// Zero-allocation direct streaming Rust analyzer (default path when no extensions are loaded).
+pub fn analyze_direct(
+    _filename: &str,
+    source: &str,
+    context: &mut AnalysisContext,
+) -> Result<(), String> {
+    let mut machine = RustMachine::new(context);
+    let mut last_was_closure_opener = false;
+    let mut last_was_dot = false;
+    let mut interp_buf = String::new();
+
+    scan_rust_source(source, |kind, text, is_raw_str| {
+        if context.generated_code {
+            return;
+        }
+        match kind {
+            TokenKind::Newline => {
+                context.process_newline_direct();
+                return;
+            }
+            TokenKind::Whitespace => return,
+            TokenKind::Comment => {
+                context.process_comment_direct(text);
+                return;
+            }
+            _ => {}
+        }
+
+        if is_raw_str {
+            if context.process_code_direct_flagged(text, true, true) {
+                machine.feed("\"r", context);
+            }
+            last_was_closure_opener = false;
+            last_was_dot = false;
+            return;
+        }
+
+        if text == "||" && last_was_closure_opener {
+            if context.process_code_direct_flagged("|", false, false) {
+                machine.feed("|", context);
+            }
+            last_was_closure_opener = true;
+            last_was_dot = false;
+            return;
+        }
+
+        if text.starts_with('#') && is_full_interpolation(text) {
+            if text.ends_with('(') {
+                if context.process_code_direct_flagged("#", false, false) {
+                    machine.feed("#", context);
+                }
+                if context.process_code_direct_flagged("(", false, false) {
+                    machine.feed("(", context);
+                }
+                last_was_closure_opener = true;
+                last_was_dot = false;
+                return;
+            }
+            if text
+                .as_bytes()
+                .get(1)
+                .is_some_and(|b| (*b as char).is_whitespace())
+            {
+                interp_buf.clear();
+                interp_buf.push('#');
+                interp_buf.push_str(text[1..].trim_start());
+                if context.process_code_direct_flagged(&interp_buf, false, false) {
+                    machine.feed(&interp_buf, context);
+                }
+                last_was_closure_opener = false;
+                last_was_dot = false;
+                return;
+            }
+        }
+
+        if last_was_dot
+            && text.as_bytes().first().is_some_and(u8::is_ascii_digit)
+            && let Some((first_idx, nested_idx)) = text.split_once('.')
+        {
+            for part in [first_idx, ".", nested_idx] {
+                if context.process_code_direct_flagged(part, false, false) {
+                    machine.feed(part, context);
+                }
+            }
+            last_was_closure_opener = false;
+            last_was_dot = false;
+            return;
+        }
+
+        if context.process_code_direct_flagged(text, true, false) {
+            machine.feed(text, context);
+        }
+        last_was_closure_opener = CLOSURE_OPENERS.contains(&text);
+        last_was_dot = text == ".";
+    });
+    Ok(())
 }
 
 pub fn analyze(
@@ -1040,7 +1191,10 @@ pub fn analyze(
         }
 
         // Macro interpolations (#ident / #(...) / # ident)
-        if token.kind == TokenKind::Code && token.text.starts_with('#') && is_full_interpolation(&token.text) {
+        if token.kind == TokenKind::Code
+            && token.text.starts_with('#')
+            && is_full_interpolation(&token.text)
+        {
             if token.text.ends_with('(') {
                 let hash = Token::new("#");
                 if let Some(processed) = context.process_token_ref(&hash) {
@@ -1053,7 +1207,12 @@ pub fn analyze(
                 last = Some("(".to_owned());
                 continue;
             }
-            if token.text.as_bytes().get(1).is_some_and(|b| (*b as char).is_whitespace()) {
+            if token
+                .text
+                .as_bytes()
+                .get(1)
+                .is_some_and(|b| (*b as char).is_whitespace())
+            {
                 let normalized = format!("#{}", token.text[1..].trim_start());
                 let norm_tok = Token::new(&normalized);
                 if let Some(processed) = context.process_token_ref(&norm_tok) {
@@ -1065,7 +1224,11 @@ pub fn analyze(
         }
 
         if last.as_deref() == Some(".")
-            && token.text.as_bytes().first().is_some_and(u8::is_ascii_digit)
+            && token
+                .text
+                .as_bytes()
+                .first()
+                .is_some_and(u8::is_ascii_digit)
             && let Some((first_idx, nested_idx)) = token.text.split_once('.')
         {
             for part in [first_idx, ".", nested_idx] {

@@ -72,11 +72,7 @@ fn tokenize(source: &str) -> Vec<Token> {
         }
 
         // Regular triple-quoted strings: '''(?:\\.|(?!''')[^\\])*''' or """..."""
-        if (b == b'\'' || b == b'"')
-            && i + 2 < len
-            && bytes[i + 1] == b
-            && bytes[i + 2] == b
-        {
+        if (b == b'\'' || b == b'"') && i + 2 < len && bytes[i + 1] == b && bytes[i + 2] == b {
             let q = b;
             let start = i;
             let mut j = i + 3;
@@ -213,12 +209,12 @@ fn tokenize(source: &str) -> Vec<Token> {
         }
 
         // Grouped wildcard/nullable generic type argument list `<...?>` (from token_pattern.py)
-        if b == b'<' {
-            if let Some(end) = match_wildcard_generic(&source[i..]) {
-                result.push(Token::new(&source[i..i + end]));
-                i += end;
-                continue;
-            }
+        if b == b'<'
+            && let Some(end) = match_wildcard_generic(&source[i..])
+        {
+            result.push(Token::new(&source[i..i + end]));
+            i += end;
+            continue;
         }
 
         if let Some(sym_len) = match_combined_symbol(&bytes[i..]) {
@@ -245,7 +241,10 @@ fn tokenize(source: &str) -> Vec<Token> {
             }
             result.push(Token::new(&source[start..i]));
         } else if ch.is_whitespace() {
-            result.push(Token::with_kind(&source[i..i + ch_len], TokenKind::Whitespace));
+            result.push(Token::with_kind(
+                &source[i..i + ch_len],
+                TokenKind::Whitespace,
+            ));
             i += ch_len;
         } else {
             result.push(Token::new(&source[i..i + ch_len]));
@@ -363,7 +362,11 @@ impl DartNesting {
                     self.state = NestState::Global;
                 } else if token == ";" {
                     self.state = NestState::Global;
-                } else if token.chars().next().is_some_and(|c| c.is_alphabetic() || c == '_') {
+                } else if token
+                    .chars()
+                    .next()
+                    .is_some_and(|c| c.is_alphabetic() || c == '_')
+                {
                     self.saved_name = token.to_owned();
                     self.state = NestState::ClassDec;
                 } else {
@@ -402,13 +405,26 @@ enum State {
     AccessorName(bool), // true = setter, false = getter
     Function,
     NamedConstructor,
-    SkipGenerics { depth: usize },
-    Dec { paren_depth: usize },
-    DecGenerics { paren_depth: usize, angle_depth: usize },
+    SkipGenerics {
+        depth: usize,
+    },
+    Dec {
+        paren_depth: usize,
+    },
+    DecGenerics {
+        paren_depth: usize,
+        angle_depth: usize,
+    },
     DecToImp,
-    InitList { depth: usize },
-    Imp { depth: usize },
-    ExpressionBody { depth: usize },
+    InitList {
+        depth: usize,
+    },
+    Imp {
+        depth: usize,
+    },
+    ExpressionBody {
+        depth: usize,
+    },
 }
 
 struct SwitchFrame {
@@ -619,11 +635,11 @@ impl DartMachine {
                 }
                 State::Function => {
                     if token == "." {
-                        if let Some(type_name) = Self::current_type_name(context) {
-                            if Self::unqualified_current_name(context) == type_name {
-                                self.state = State::NamedConstructor;
-                                return;
-                            }
+                        if let Some(type_name) = Self::current_type_name(context)
+                            && Self::unqualified_current_name(context) == type_name
+                        {
+                            self.state = State::NamedConstructor;
+                            return;
                         }
                         self.state = State::Global;
                         return;

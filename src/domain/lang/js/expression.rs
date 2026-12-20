@@ -73,9 +73,8 @@ pub struct JsToken {
 }
 
 impl JsToken {
-    pub fn from_token(token: &Token) -> Self {
+    pub fn from_owned(token: Token) -> Self {
         Self {
-            text: token.text.clone(),
             kind: token.kind,
             flags: JsTokenFlags {
                 member_name: token.member_name,
@@ -88,7 +87,8 @@ impl JsToken {
             raw_optional: token.optional,
             ignored_condition: token.ignored_condition,
             space_before: token.space_before,
-            interpolation_tokens: token.interpolation_tokens.clone(),
+            text: token.text,
+            interpolation_tokens: token.interpolation_tokens,
         }
     }
 
@@ -96,7 +96,9 @@ impl JsToken {
         Token {
             text: self.text.clone(),
             kind: self.kind,
-            member_name: self.flags.member_name || self.flags.mapped_question || self.flags.arrow_type_param,
+            member_name: self.flags.member_name
+                || self.flags.mapped_question
+                || self.flags.arrow_type_param,
             soft_keyword: crate::lex::SoftKeyword::None,
             optional: self.flags.optional || self.raw_optional,
             ignored_condition: self.ignored_condition,

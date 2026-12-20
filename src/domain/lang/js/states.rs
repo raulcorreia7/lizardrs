@@ -2,11 +2,11 @@ use crate::domain::context::AnalysisContext;
 
 use super::bindings::{BindingSummary, JavaScriptBindings};
 use super::expression::{
-    ends_expression, is_declaration_expression_prefix, is_python_identifier_or_dollar,
-    parameter_group, starts_statement, JsToken,
+    JsToken, ends_expression, is_declaration_expression_prefix, is_python_identifier_or_dollar,
+    parameter_group, starts_statement,
 };
-use super::statements::{opens_object, RuntimeSignals};
-use super::type_annotation::{can_take_type_arguments, TypeAnnotationState};
+use super::statements::{RuntimeSignals, opens_object};
+use super::type_annotation::{TypeAnnotationState, can_take_type_arguments};
 
 fn is_declaration_word(token: &str) -> bool {
     matches!(
@@ -30,10 +30,7 @@ fn is_marker_token(token: &str) -> bool {
 }
 
 fn is_member_start(token: Option<&str>) -> bool {
-    matches!(
-        token,
-        None | Some("," | "*" | "async" | "get" | "set")
-    )
+    matches!(token, None | Some("," | "*" | "async" | "get" | "set"))
 }
 
 fn is_class_member_start(token: Option<&str>) -> bool {
@@ -368,9 +365,7 @@ impl TsFrame {
         if self.class_body_pending > 0 {
             return true;
         }
-        if self.last_text() == Some("await")
-            && self.prev_token == "await"
-            && current_fn_async_body
+        if self.last_text() == Some("await") && self.prev_token == "await" && current_fn_async_body
         {
             return true;
         }
@@ -535,7 +530,8 @@ impl TsMachine {
 
     pub fn optional_member_context(&self) -> bool {
         let frame = self.active();
-        matches!(frame.phase, Phase::Global) && frame.typed_class_member(self.class_field_annotations)
+        matches!(frame.phase, Phase::Global)
+            && frame.typed_class_member(self.class_field_annotations)
     }
 
     pub fn return_type_question(&self) -> bool {
@@ -547,12 +543,11 @@ impl TsMachine {
 
     pub fn member_name_context(&self, follower: Option<&str>) -> bool {
         let frame = self.active();
-        if frame.as_class {
-            if let Phase::TypeAnnotation(ann) = &frame.phase {
-                if ann.class_member || ann.can_end_class_field() {
-                    return true;
-                }
-            }
+        if frame.as_class
+            && let Phase::TypeAnnotation(ann) = &frame.phase
+            && (ann.class_member || ann.can_end_class_field())
+        {
+            return true;
         }
         if follower == Some("(") && matches!(frame.phase, Phase::Dec) {
             return !frame.signature
@@ -612,8 +607,8 @@ impl TsMachine {
         }
         match &frame.phase {
             Phase::Global => {}
-            Phase::TypeAnnotation(ann)
-                if ann.runtime_assertion && ann.accepts_type_arguments() => {}
+            Phase::TypeAnnotation(ann) if ann.runtime_assertion && ann.accepts_type_arguments() => {
+            }
             _ => return false,
         }
         if prev.is_some_and(|t| t.text == "!") {
@@ -658,9 +653,10 @@ impl TsMachine {
     pub fn parameter_initializer_arrow_ternary(&self, previous: &str) -> Option<usize> {
         let init = self.active().initializer_reader.as_ref()?;
         if previous == "=" {
-            return init.frames.first().and_then(|f| {
-                f.last_token.is_none().then_some(f.ternary_depth)
-            });
+            return init
+                .frames
+                .first()
+                .and_then(|f| f.last_token.is_none().then_some(f.ternary_depth));
         }
         let frame = init.active();
         if matches!(frame.phase, Phase::Global)
@@ -716,10 +712,10 @@ impl TsMachine {
     }
 
     pub fn end_signature_before_pop(&mut self, tok: &JsToken, ctx: &mut AnalysisContext) {
-        if let Some(frame_id) = self.ended_signatures.pop() {
-            if let Some(idx) = self.find_frame_idx(frame_id) {
-                self.end_signature_before(idx, tok, ctx);
-            }
+        if let Some(frame_id) = self.ended_signatures.pop()
+            && let Some(idx) = self.find_frame_idx(frame_id)
+        {
+            self.end_signature_before(idx, tok, ctx);
         }
     }
 
@@ -822,10 +818,11 @@ impl TsMachine {
         ctx: &mut AnalysisContext,
         is_replay: bool,
     ) -> bool {
-        if !is_replay && self.frames[idx].binding_candidate.is_some() {
-            if let Some(bc) = self.frames[idx].binding_candidate.as_mut() {
-                bc.read_token(&tok.text, false, None);
-            }
+        if !is_replay
+            && self.frames[idx].binding_candidate.is_some()
+            && let Some(bc) = self.frames[idx].binding_candidate.as_mut()
+        {
+            bc.read_token(&tok.text, false, None);
         }
         let sub_exited = self.dispatch_phase(idx, tok, ctx);
         if sub_exited {
@@ -845,12 +842,7 @@ impl TsMachine {
         }
     }
 
-    fn dispatch_phase(
-        &mut self,
-        idx: usize,
-        tok: &JsToken,
-        ctx: &mut AnalysisContext,
-    ) -> bool {
+    fn dispatch_phase(&mut self, idx: usize, tok: &JsToken, ctx: &mut AnalysisContext) -> bool {
         // Check SubState or TypeAnnotation first without cloning heavy structs.
         if matches!(self.frames[idx].phase, Phase::SubState) {
             if idx + 1 < self.frames.len() {
@@ -1205,11 +1197,7 @@ impl TsMachine {
                 }
                 if depth < 0 {
                     let joined: String = tokens.join("");
-                    let cleaned = joined
-                        .replace('\'', "")
-                        .replace('"', "")
-                        .replace('+', "")
-                        .replace(' ', "");
+                    let cleaned = joined.replace(['\'', '"', '+', ' '], "");
                     self.frames[idx].last_tokens = to_camel_case(&cleaned);
                     self.frames[idx].phase = Phase::Global;
                 } else {
@@ -1222,25 +1210,15 @@ impl TsMachine {
         }
     }
 
-    fn push_sub_state(
-        &mut self,
-        parent_idx: usize,
-        child: TsFrame,
-        action: ReturnAction,
-    ) -> usize {
+    fn push_sub_state(&mut self, parent_idx: usize, child: TsFrame, action: ReturnAction) -> usize {
         let saved = std::mem::replace(&mut self.frames[parent_idx].phase, Phase::SubState);
-        self.frames[parent_idx].saved_phase = Box::new(saved);
+        *self.frames[parent_idx].saved_phase = saved;
         self.frames[parent_idx].return_action = action;
         self.frames.push(child);
         self.frames.len() - 1
     }
 
-    fn on_child_return(
-        &mut self,
-        parent_idx: usize,
-        child: TsFrame,
-        ctx: &mut AnalysisContext,
-    ) {
+    fn on_child_return(&mut self, parent_idx: usize, child: TsFrame, ctx: &mut AnalysisContext) {
         self.frames[parent_idx].last_group_empty = child.empty_parenthesis;
         self.frames[parent_idx].last_group_typed_params = child.typed_parameters;
         let action = std::mem::replace(
@@ -1320,12 +1298,7 @@ impl TsMachine {
 
     // ---- Binding & function lifecycle ----
 
-    fn resolve_pending_bindings(
-        &mut self,
-        idx: usize,
-        token: &str,
-        ctx: &mut AnalysisContext,
-    ) {
+    fn resolve_pending_bindings(&mut self, idx: usize, token: &str, ctx: &mut AnalysisContext) {
         let Some(pending) = self.frames[idx].pending_bindings.take() else {
             return;
         };
@@ -1342,6 +1315,7 @@ impl TsMachine {
         }
     }
 
+    #[allow(clippy::too_many_arguments)]
     fn read_binding_candidate(
         &mut self,
         idx: usize,
@@ -1354,10 +1328,8 @@ impl TsMachine {
     ) -> usize {
         let mut candidate = self.alloc_frame();
         candidate.as_object = as_object;
-        candidate.binding_candidate = Some(JavaScriptBindings::for_candidate(
-            closing,
-            closing == ")",
-        ));
+        candidate.binding_candidate =
+            Some(JavaScriptBindings::for_candidate(closing, closing == ")"));
         let start_complexity = ctx.current_function.cyclomatic_complexity;
         self.push_sub_state(
             idx,
@@ -1378,15 +1350,7 @@ impl TsMachine {
             Some(self.frames[idx].prev_token.as_str())
         };
         if parameter_group(prev, self.frames[idx].prev_token_type_arg_end) {
-            self.read_binding_candidate(
-                idx,
-                ")",
-                CandidateKind::Pending,
-                false,
-                true,
-                false,
-                ctx,
-            );
+            self.read_binding_candidate(idx, ")", CandidateKind::Pending, false, true, false, ctx);
         } else {
             let mut group = self.alloc_frame();
             group.call_group = true;
@@ -1420,9 +1384,11 @@ impl TsMachine {
             // Python pops the arrow before nd/ns/cognitive see that delimiter so the delimiter
             // closes the enclosing group (e.g. `users.map(u => u.id)`).
             let moved_closer = if self.frames[idx].expression_body && ctx.record_tokens {
-                ctx.current_function.tokens.last().and_then(|t| {
-                    matches!(t.text.as_str(), ")" | "]" | "," | ";").then(|| ())
-                }).and_then(|_| ctx.current_function.tokens.pop())
+                ctx.current_function
+                    .tokens
+                    .last()
+                    .and_then(|t| matches!(t.text.as_str(), ")" | "]" | "," | ";").then(|| ()))
+                    .and_then(|_| ctx.current_function.tokens.pop())
             } else {
                 None
             };
@@ -1558,12 +1524,7 @@ impl TsMachine {
         }
     }
 
-    fn discard_typed_signature(
-        &mut self,
-        idx: usize,
-        forgiven: bool,
-        ctx: &mut AnalysisContext,
-    ) {
+    fn discard_typed_signature(&mut self, idx: usize, forgiven: bool, ctx: &mut AnalysisContext) {
         let defined_in_fn = ctx.current_function.defined_in_function;
         ctx.abandon_declaration();
         if forgiven && !defined_in_fn {
@@ -1658,17 +1619,16 @@ impl TsMachine {
                     return;
                 }
                 if text == "new" {
-                    if !self.frames[idx].as_class
-                        || !self.read_class_new(idx, tok, false, ctx)
-                    {
+                    if !self.frames[idx].as_class || !self.read_class_new(idx, tok, false, ctx) {
                         self.frames[idx].prev_token = text.to_owned();
                     }
                     return;
                 }
-                if text == "?" && self.frames[idx].as_class {
-                    if self.optional_class_member(idx, tok, ctx) {
-                        return;
-                    }
+                if text == "?"
+                    && self.frames[idx].as_class
+                    && self.optional_class_member(idx, tok, ctx)
+                {
+                    return;
                 }
                 if text != ":" {
                     if text == "?" || !self.frames[idx].as_object {
@@ -1726,8 +1686,8 @@ impl TsMachine {
         }
 
         if text == "function" && !tok.flags.member_name {
-            self.frames[idx].function_operand = self.frames[idx]
-                .starts_function_operand(self.class_field_annotations, ctx.newline);
+            self.frames[idx].function_operand =
+                self.frames[idx].starts_function_operand(self.class_field_annotations, ctx.newline);
             if self.frames[idx].started_function && !self.frames[idx].as_object {
                 self.pop_function_from_stack(idx, ctx);
             }
@@ -1838,13 +1798,13 @@ impl TsMachine {
                 self.frames[idx].function_name.clear();
                 self.read_parenthesis_group(idx, ctx);
             }
-        } else if text == "[" && !matches!(self.frames[idx].prev_token.as_str(), "." | ")" | "]" | "}")
+        } else if text == "["
+            && !matches!(self.frames[idx].prev_token.as_str(), "." | ")" | "]" | "}")
         {
             let prev = self.frames[idx].prev_token.as_str();
-            let operand = prev
-                .chars()
-                .next()
-                .is_some_and(|c| c.is_alphanumeric() || matches!(c, '_' | '$' | '#' | '\'' | '"' | '`'));
+            let operand = prev.chars().next().is_some_and(|c| {
+                c.is_alphanumeric() || matches!(c, '_' | '$' | '#' | '\'' | '"' | '`')
+            });
             if !operand
                 || matches!(
                     prev,
@@ -1910,8 +1870,7 @@ impl TsMachine {
                     || !self.frames[idx].in_prop_value
                     || self.frames[idx].started_function)
                 && (text != "?" || !(self.frames[idx].as_class && self.frames[idx].in_prop_value))
-                && (!self.frames[idx].expression_body
-                    || self.frames[idx].last_text() == Some(",")))
+                && (!self.frames[idx].expression_body || self.frames[idx].last_text() == Some(",")))
         {
             self.end_statement(idx, ctx);
         }
@@ -1926,7 +1885,8 @@ impl TsMachine {
             self.frames[idx].postfix_operand = self.frames[idx].assertion_operand(ctx.newline);
         } else if text == "/" {
             let line = ctx.current_line;
-            self.frames[idx].slash_can_close_literal = self.frames[idx].possible_regex_line == Some(line);
+            self.frames[idx].slash_can_close_literal =
+                self.frames[idx].possible_regex_line == Some(line);
             if self.frames[idx].prev_token.is_empty()
                 || matches!(self.frames[idx].last_text(), Some("}" | "return" | "throw"))
                 || !ends_expression(
@@ -1956,10 +1916,10 @@ impl TsMachine {
 
     fn state_arrow_function(&mut self, idx: usize, tok: &JsToken, ctx: &mut AnalysisContext) {
         self.push_arrow_function(idx, ctx);
-        if let Some(arrow_line) = self.frames[idx].arrow_line {
-            if self.frames[idx].started_function {
-                ctx.current_function.start_line = arrow_line;
-            }
+        if let Some(arrow_line) = self.frames[idx].arrow_line
+            && self.frames[idx].started_function
+        {
+            ctx.current_function.start_line = arrow_line;
         }
         if self.frames[idx].started_function && tok.text != "{" {
             let async_sig = self.frames[idx].async_signature;
@@ -2019,14 +1979,13 @@ impl TsMachine {
             }
             if !self.frames[idx].started_function {
                 self.push_function_to_stack(idx, ctx);
-                if self.frames[idx].started_function && ctx.record_tokens {
-                    if let Some(enclosing) = ctx.stacked_functions.last_mut() {
-                        if enclosing.tokens.last().is_some_and(|t| t.text == "(") {
-                            if let Some(open_paren) = enclosing.tokens.pop() {
-                                ctx.current_function.tokens.push(open_paren);
-                            }
-                        }
-                    }
+                if self.frames[idx].started_function
+                    && ctx.record_tokens
+                    && let Some(enclosing) = ctx.stacked_functions.last_mut()
+                    && enclosing.tokens.last().is_some_and(|t| t.text == "(")
+                    && let Some(open_paren) = enclosing.tokens.pop()
+                {
+                    ctx.current_function.tokens.push(open_paren);
                 }
                 if self.frames[idx].started_function && !self.frames[idx].signature {
                     self.frames[idx].current_fn_optimistic = true;
@@ -2078,15 +2037,14 @@ impl TsMachine {
                 self.read_grouped_object_method(idx, tok, ctx);
                 return;
             }
-            self.frames[idx].grouped_object_member = if matches!(
-                self.frames[idx].last_text(),
-                Some("{" | ",")
-            ) && is_python_identifier_or_dollar(text)
-            {
-                Some(text.to_owned())
-            } else {
-                None
-            };
+            self.frames[idx].grouped_object_member =
+                if matches!(self.frames[idx].last_text(), Some("{" | ","))
+                    && is_python_identifier_or_dollar(text)
+                {
+                    Some(text.to_owned())
+                } else {
+                    None
+                };
         }
         if text == "("
             && self.frames[idx]
@@ -2096,15 +2054,7 @@ impl TsMachine {
         {
             self.abandon_optimistic_parameter_group(idx, ctx);
             self.frames[idx].phase = Phase::Global;
-            self.read_binding_candidate(
-                idx,
-                ")",
-                CandidateKind::Pending,
-                false,
-                true,
-                false,
-                ctx,
-            );
+            self.read_binding_candidate(idx, ")", CandidateKind::Pending, false, true, false, ctx);
             return;
         }
         if text == "async"
@@ -2121,14 +2071,14 @@ impl TsMachine {
         }
         if text == "@" {
             self.frames[idx].decorated_parameters = true;
-        } else if self.frames[idx].expression_operand(text) {
-            if let Some(name_tok) = self.frames[idx].last_token.clone() {
-                self.abandon_optimistic_parameter_group(idx, ctx);
-                self.frames[idx].phase = Phase::Global;
-                let _ = self.step_at(idx, &name_tok, ctx, true);
-                let _ = self.step_at(idx, tok, ctx, true);
-                return;
-            }
+        } else if self.frames[idx].expression_operand(text)
+            && let Some(name_tok) = self.frames[idx].last_token.clone()
+        {
+            self.abandon_optimistic_parameter_group(idx, ctx);
+            self.frames[idx].phase = Phase::Global;
+            let _ = self.step_at(idx, &name_tok, ctx, true);
+            let _ = self.step_at(idx, tok, ctx, true);
+            return;
         }
         if text == "function"
             && self.frames[idx]
@@ -2204,8 +2154,10 @@ impl TsMachine {
     ) {
         if follows_async_parameter(tok) {
             if tok.flags.optional {
-                let already_skipped =
-                    tok.flags.optional || tok.raw_optional || tok.flags.member_name || tok.ignored_condition;
+                let already_skipped = tok.flags.optional
+                    || tok.raw_optional
+                    || tok.flags.member_name
+                    || tok.ignored_condition;
                 if !already_skipped {
                     ctx.add_condition(-1);
                 }
@@ -2244,7 +2196,10 @@ impl TsMachine {
     }
 
     fn read_grouped_object_method(&mut self, idx: usize, tok: &JsToken, ctx: &mut AnalysisContext) {
-        let member = self.frames[idx].grouped_object_member.clone().unwrap_or_default();
+        let member = self.frames[idx]
+            .grouped_object_member
+            .clone()
+            .unwrap_or_default();
         let child_idx = self.read_binding_candidate(
             idx,
             "}",
@@ -2296,9 +2251,7 @@ impl TsMachine {
                 && self.frames[idx].arrow_only_signature;
             self.consume_type_annotation(idx, false, false, prop_arrow_ret, true);
             return;
-        } else if text == ";"
-            && self.frames[idx].as_object
-            && self.frames[idx].in_abstract_context
+        } else if text == ";" && self.frames[idx].as_object && self.frames[idx].in_abstract_context
         {
             if self.frames[idx].started_function {
                 self.pop_function_from_stack(idx, ctx);
@@ -2340,15 +2293,7 @@ impl TsMachine {
             return;
         }
         if self.frames[idx].condition_kind.as_deref() == Some("catch") {
-            self.read_binding_candidate(
-                idx,
-                ")",
-                CandidateKind::Catch,
-                false,
-                false,
-                false,
-                ctx,
-            );
+            self.read_binding_candidate(idx, ")", CandidateKind::Catch, false, false, false, ctx);
             return;
         }
         let mut condition = self.alloc_frame();
@@ -2407,8 +2352,10 @@ impl TsMachine {
         if !self.frames[idx].typed_class_member(self.class_field_annotations) {
             return false;
         }
-        let already_skipped =
-            tok.flags.optional || tok.raw_optional || tok.flags.member_name || tok.ignored_condition;
+        let already_skipped = tok.flags.optional
+            || tok.raw_optional
+            || tok.flags.member_name
+            || tok.ignored_condition;
         if !already_skipped {
             ctx.add_condition(-1);
         }
@@ -2435,14 +2382,13 @@ impl TsMachine {
             if self.frames[idx].in_prop_value {
                 return false;
             }
-        } else if !(after_field_type || self.frames[idx].starts_class_member(ctx.newline)) {
-            if !(previous.as_deref() == Some("*")
+        } else if !(after_field_type || self.frames[idx].starts_class_member(ctx.newline))
+            && !(previous.as_deref() == Some("*")
                 && (self.frames[idx].class_generator_modifier
                     || self.frames[idx].static_seen
                     || (self.frames[idx].async_seen && self.frames[idx].class_async_modifier)))
-            {
-                return false;
-            }
+        {
+            return false;
         }
         if self.frames[idx].started_function {
             if self.frames[idx].expression_body {
@@ -2593,8 +2539,7 @@ impl TsMachine {
                     || (self.frames[idx].in_prop_value
                         && self.frames[idx].async_arrow_prefix(ctx.newline)));
             self.frames[idx].prev_token = text.to_owned();
-            self.frames[idx].signature =
-                !matches!(self.frames[idx].last_text(), Some("=" | ":"));
+            self.frames[idx].signature = !matches!(self.frames[idx].last_text(), Some("=" | ":"));
             self.frames[idx].arrow_only_signature = confirmed_arrow
                 || !self.frames[idx].signature
                 || (self.frames[idx].last_text() == Some("async")
@@ -2659,7 +2604,10 @@ impl TsMachine {
     fn read_object(&mut self, idx: usize, ctx: &AnalysisContext, as_namespace: bool) {
         let class_expression = if !self.frames[idx].class_expression_roles.is_empty() {
             if self.frames[idx].class_body_pending > 0 {
-                let popped = self.frames[idx].class_expression_roles.pop().unwrap_or(false);
+                let popped = self.frames[idx]
+                    .class_expression_roles
+                    .pop()
+                    .unwrap_or(false);
                 popped && self.frames[idx].class_expression_roles.is_empty()
             } else {
                 self.frames[idx].class_expression_roles.clear();
@@ -2669,7 +2617,8 @@ impl TsMachine {
             false
         };
         let as_class = self.frames[idx].class_body_pending > 0;
-        let holds_members = self.frames[idx].opens_members(ctx.newline, self.current_fn_async_body());
+        let holds_members =
+            self.frames[idx].opens_members(ctx.newline, self.current_fn_async_body());
         if as_class {
             self.frames[idx].class_body_pending -= 1;
         }
@@ -2712,8 +2661,7 @@ impl TsMachine {
             self.frames[idx].last_tokens = text.to_owned();
             self.frames[idx].prev_token = text.to_owned();
             return true;
-        } else if text == "class"
-            && (!self.frames[idx].as_object || self.frames[idx].in_prop_value)
+        } else if text == "class" && (!self.frames[idx].as_object || self.frames[idx].in_prop_value)
         {
             self.frames[idx].class_body_pending += 1;
         } else if matches!(text, "as" | "satisfies")
@@ -2820,12 +2768,16 @@ impl TsMachine {
             &mut self.frames[idx].phase,
             Phase::TypeAnnotation(Box::new(ann)),
         );
-        self.frames[idx].saved_phase = Box::new(saved);
+        *self.frames[idx].saved_phase = saved;
     }
 
     fn maybe_read_namespace(&mut self, idx: usize, ctx: &AnalysisContext) {
         if !self.class_field_annotations
-            || ctx.fileinfo.filename.to_ascii_lowercase().ends_with(".d.ts")
+            || ctx
+                .fileinfo
+                .filename
+                .to_ascii_lowercase()
+                .ends_with(".d.ts")
         {
             return;
         }
@@ -2851,9 +2803,10 @@ impl TsMachine {
 
     fn read_runtime_colon(&mut self, idx: usize) {
         let is_param_type = self.frames[idx].declaration_binding == Some(true)
-            || self.frames[idx].binding_candidate.as_ref().is_some_and(|b| {
-                b.has_parameters_vec() && b.at_root() && !b.in_expression()
-            });
+            || self.frames[idx]
+                .binding_candidate
+                .as_ref()
+                .is_some_and(|b| b.has_parameters_vec() && b.at_root() && !b.in_expression());
         if is_param_type {
             self.frames[idx].typed_parameters = true;
             self.consume_type_annotation(idx, false, false, false, false);

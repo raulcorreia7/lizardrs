@@ -35,21 +35,32 @@ pub fn render_with_rows(
         }
     }
     writeln!(output, "{} file analyzed.", files.len()).expect("string write");
-    writeln!(output, "==============================================================")
-        .expect("string write");
+    writeln!(
+        output,
+        "=============================================================="
+    )
+    .expect("string write");
     writeln!(
         output,
         "NLOC   {} function_cnt    file",
         scheme.average_captions()
     )
     .expect("string write");
-    writeln!(output, "--------------------------------------------------------------")
-        .expect("string write");
+    writeln!(
+        output,
+        "--------------------------------------------------------------"
+    )
+    .expect("string write");
     for file in files {
         write!(output, "{:7}", file.nloc).expect("string write");
         scheme.write_average_values(&mut output, file);
-        writeln!(output, "{:10}     {}", file.function_list.len(), file.filename)
-            .expect("string write");
+        writeln!(
+            output,
+            "{:10}     {}",
+            file.function_list.len(),
+            file.filename
+        )
+        .expect("string write");
     }
 
     let warnings = warning_functions(files, options, &whitelist);
@@ -153,13 +164,11 @@ fn write_warnings(
         .join(" or ");
     if warnings.is_empty() {
         let message = format!("No thresholds exceeded ({thresholds})");
-        writeln!(output, "\n{}\n{}", "=".repeat(message.len()), message)
-            .expect("string write");
+        writeln!(output, "\n{}\n{}", "=".repeat(message.len()), message).expect("string write");
         return;
     }
     let heading = format!("!!!! Warnings ({thresholds}) !!!!");
-    writeln!(output, "\n{}\n{}", "=".repeat(heading.len()), heading)
-        .expect("string write");
+    writeln!(output, "\n{}\n{}", "=".repeat(heading.len()), heading).expect("string write");
     writeln!(output, "{}", scheme.function_info_head()).expect("string write");
     for function in warnings {
         scheme.write_function_info(output, function);

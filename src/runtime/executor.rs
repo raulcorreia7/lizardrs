@@ -1,7 +1,7 @@
 use std::any::Any;
 use std::cell::UnsafeCell;
-use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::Mutex;
+use std::sync::atomic::{AtomicUsize, Ordering};
 
 /// Dyn-safe execution strategy supporting deterministic index-ordered work and per-worker
 /// reusable scratch state.
@@ -185,7 +185,7 @@ where
     F: Fn(usize, &mut S) -> R + Sync,
 {
     use std::ffi::c_void;
-    use std::panic::{catch_unwind, resume_unwind, AssertUnwindSafe};
+    use std::panic::{AssertUnwindSafe, catch_unwind, resume_unwind};
 
     type PthreadT = usize;
 

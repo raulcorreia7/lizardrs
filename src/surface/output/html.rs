@@ -164,13 +164,13 @@ pub fn render(files: &[FileInfo], options: &ReportOptions) -> String {
         .replace("__NUMERIC_COLUMNS__", "[2, 3, 4, 5]")
         .replace("__WS8__", "        ")
         .replace("__WS6__", "      ");
-    if let Some(limit) = options.thresholds.get("token_count") {
-        if *limit != 0 {
-            output = output.replace(
-                "           Token count\n",
-                &format!("           Token count ({limit})\n"),
-            );
-        }
+    if let Some(limit) = options.thresholds.get("token_count")
+        && *limit != 0
+    {
+        output = output.replace(
+            "           Token count\n",
+            &format!("           Token count ({limit})\n"),
+        );
     }
     output.replace("__ROWS__", &rows)
 }

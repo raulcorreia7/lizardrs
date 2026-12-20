@@ -13,9 +13,7 @@ pub fn tokenize_script(source: &str) -> Vec<Token> {
     let mut tokens = tokenize_with_options(source, options);
     let mut in_docstring_prefix = false;
     for token in &mut tokens {
-        if token.is_code()
-            && (token.text.starts_with("\"\"\"") || token.text.starts_with("'''"))
-        {
+        if token.is_code() && (token.text.starts_with("\"\"\"") || token.text.starts_with("'''")) {
             in_docstring_prefix = true;
         } else if in_docstring_prefix && token.is_newline() {
             in_docstring_prefix = false;
@@ -67,9 +65,25 @@ pub fn tokenize_perl(source: &str) -> Vec<Token> {
 fn perl_member_name(text: &str) -> bool {
     matches!(
         text,
-        "if" | "elsif" | "unless" | "while" | "until" | "for" | "foreach" | "when"
-            | "given" | "default" | "do" | "&&" | "||" | "and" | "or" | "?" | ":"
-            | "else" | "catch" | "switch" | "case"
+        "if" | "elsif"
+            | "unless"
+            | "while"
+            | "until"
+            | "for"
+            | "foreach"
+            | "when"
+            | "given"
+            | "default"
+            | "do"
+            | "&&"
+            | "||"
+            | "and"
+            | "or"
+            | "?"
+            | ":"
+            | "else"
+            | "catch"
+            | "switch"
+            | "case"
     )
 }
-

@@ -1,6 +1,6 @@
 use crate::core::model::{FileInfo, FunctionInfo};
 use crate::core::token_meta::{SoftKeyword, SourceToken, TokenKind};
-use crate::lex::{is_grouped_type_argument_token, Token};
+use crate::lex::{Token, is_grouped_type_argument_token};
 use std::borrow::Cow;
 use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Arc;
@@ -150,11 +150,11 @@ impl ConditionSet {
         if self.contains(&item) {
             return false;
         }
-        if let Some(idx) = self.static_items.iter().position(|s| *s == item) {
-            if idx < 64 {
-                self.removed_mask &= !(1u64 << idx);
-                return true;
-            }
+        if let Some(idx) = self.static_items.iter().position(|s| *s == item)
+            && idx < 64
+        {
+            self.removed_mask &= !(1u64 << idx);
+            return true;
         }
         self.mark_first_byte(&item);
         self.extra.push(item);
@@ -285,21 +285,77 @@ impl AnalysisContext {
         if self.generated_code {
             return;
         }
-        if text.contains("lizard") || text.contains("GENERATED") {
+        let bytes = text.as_bytes();
+        // Fast SWAR byte prefilter: 99%+ of comments contain neither 'z' ("lizard") nor 'G' ("GENERATED").
+        if (crate::lex::scan::has_byte(bytes, b'z') && text.contains("lizard"))
+            || (crate::lex::scan::has_byte(bytes, b'G') && text.contains("GENERATED"))
+        {
             self.handle_comment(text);
             if self.generated_code {
                 return;
             }
         }
-        if text.as_bytes().contains(&b'\n') {
-            for _ in text.lines().skip(1) {
-                self.consume_newline();
+        if crate::lex::scan::has_byte(bytes, b'\n') {
+            let extra_lines = text.lines().count().saturating_sub(1) as i64;
+            if extra_lines > 0 {
+                self.current_line += extra_lines;
+                self.newline = true;
             }
         }
     }
 
     #[inline]
-    pub fn process_code_direct<'a>(&mut self, text: &'a str, may_have_newlines: bool) -> Option<Cow<'a, str>> {
+    pub fn process_code_direct_flagged(
+        &mut self,
+        text: &str,
+        may_have_newlines: bool,
+        skip_condition: bool,
+    ) -> bool {
+        if self.generated_code {
+            return false;
+        }
+        if may_have_newlines && crate::lex::scan::has_byte(text.as_bytes(), b'\n') {
+            let newlines = crate::lex::scan::count_newlines(text.as_bytes()) as i64;
+            if is_grouped_type_argument_token(text) {
+                let (folded, continuation_lines) = fold_wrapped_type_argument(text);
+                self.current_line += newlines;
+                let count = continuation_lines + i64::from(self.newline);
+                self.add_nloc(count);
+                self.newline = false;
+                self.fileinfo.token_count += 1;
+                self.current_function.token_count += 1;
+                if !skip_condition && self.conditions.contains(&folded) {
+                    self.add_condition(1);
+                }
+                return true;
+            }
+            self.current_line += newlines;
+            let count = newlines + i64::from(self.newline);
+            self.add_nloc(count);
+            self.newline = false;
+        } else if self.newline {
+            self.add_nloc(1);
+            self.newline = false;
+        }
+        if self.current_function.name == "(component)"
+            && let Some(lines) = &mut self.component_lines
+        {
+            lines.insert(self.current_line);
+        }
+        self.fileinfo.token_count += 1;
+        self.current_function.token_count += 1;
+        if !skip_condition && self.conditions.contains(text) {
+            self.add_condition(1);
+        }
+        true
+    }
+
+    #[inline]
+    pub fn process_code_direct<'a>(
+        &mut self,
+        text: &'a str,
+        may_have_newlines: bool,
+    ) -> Option<Cow<'a, str>> {
         if self.generated_code {
             return None;
         }
@@ -345,9 +401,7 @@ impl AnalysisContext {
             if token.text.contains('\n') && is_grouped_type_argument_token(&token.text) {
                 return self.core_token(token.clone()).map(Cow::Owned);
             }
-            return self
-                .core_token_ref(token)
-                .then_some(Cow::Borrowed(token));
+            return self.core_token_ref(token).then_some(Cow::Borrowed(token));
         }
         self.process_token(token.clone()).map(Cow::Owned)
     }
@@ -392,10 +446,10 @@ impl AnalysisContext {
     }
 
     pub fn mark_formal_end(&mut self) {
-        if let Some(token) = self.current_function.tokens.last_mut() {
-            if token.text == ")" {
-                token.formal_end = true;
-            }
+        if let Some(token) = self.current_function.tokens.last_mut()
+            && token.text == ")"
+        {
+            token.formal_end = true;
         }
     }
 
@@ -449,10 +503,10 @@ impl AnalysisContext {
     }
 
     fn finish_code_token(&mut self, token: &Token) -> bool {
-        if self.current_function.name == "(component)" {
-            if let Some(lines) = &mut self.component_lines {
-                lines.insert(self.current_line);
-            }
+        if self.current_function.name == "(component)"
+            && let Some(lines) = &mut self.component_lines
+        {
+            lines.insert(self.current_line);
         }
         self.fileinfo.token_count += 1;
         self.current_function.token_count += 1;
@@ -469,19 +523,19 @@ impl AnalysisContext {
                 text: token.text.clone(),
                 line: self.current_line,
                 member_name: token.member_name,
-                    soft_keyword: token.soft_keyword,
-                    optional: token.optional,
-                    ignored_condition: token.ignored_condition,
-                    indent: self.current_indent,
-                    space_before: token.space_before,
-                    formal_end: false,
-                    jsx_markup: token.kind == TokenKind::JsxMarkup,
-                    jsx_child_brace: matches!(
-                        token.kind,
-                        TokenKind::JsxChildBrace | TokenKind::JsxChildBraceClose
-                    ),
-                    jsx_attribute_end: token.kind == TokenKind::JsxAttributeEnd,
-                };
+                soft_keyword: token.soft_keyword,
+                optional: token.optional,
+                ignored_condition: token.ignored_condition,
+                indent: self.current_indent,
+                space_before: token.space_before,
+                formal_end: false,
+                jsx_markup: token.kind == TokenKind::JsxMarkup,
+                jsx_child_brace: matches!(
+                    token.kind,
+                    TokenKind::JsxChildBrace | TokenKind::JsxChildBraceClose
+                ),
+                jsx_attribute_end: token.kind == TokenKind::JsxAttributeEnd,
+            };
             self.source_tokens.push(source_token.clone());
             self.current_function.tokens.push(source_token);
         }
@@ -493,8 +547,7 @@ impl AnalysisContext {
         if self.conditions.contains(&token.text) {
             return true;
         }
-        self.conditions_case_insensitive
-            && self.conditions.contains_ignore_ascii_case(&token.text)
+        self.conditions_case_insensitive && self.conditions.contains_ignore_ascii_case(&token.text)
     }
 
     fn count_interpolation_conditions(&mut self, tokens: &[Token]) {
@@ -553,17 +606,17 @@ impl AnalysisContext {
         if directive.starts_with("lizard forgive global") {
             self.forgive_global = true;
         } else if directive.starts_with("lizard forgives(") {
-            if let Some(start) = directive.find('(') {
-                if let Some(end) = directive[start..].find(')') {
-                    let metrics = &directive[start + 1..start + end];
-                    self.current_function.forgiven_metrics.extend(
-                        metrics
-                            .split(',')
-                            .map(str::trim)
-                            .filter(|metric| !metric.is_empty())
-                            .map(str::to_owned),
-                    );
-                }
+            if let Some(start) = directive.find('(')
+                && let Some(end) = directive[start..].find(')')
+            {
+                let metrics = &directive[start + 1..start + end];
+                self.current_function.forgiven_metrics.extend(
+                    metrics
+                        .split(',')
+                        .map(str::trim)
+                        .filter(|metric| !metric.is_empty())
+                        .map(str::to_owned),
+                );
             }
         } else if directive.starts_with("lizard forgive") {
             self.forgive = true;
@@ -611,8 +664,7 @@ impl AnalysisContext {
                 self.current_function.cyclomatic_complexity;
             self.global_pseudo_function.end_line = self.current_function.end_line;
             self.global_pseudo_function.nesting_depth = self.current_function.nesting_depth;
-            self.global_pseudo_function.max_nesting_depth =
-                self.current_function.max_nesting_depth;
+            self.global_pseudo_function.max_nesting_depth = self.current_function.max_nesting_depth;
             self.global_pseudo_function.max_nested_structures =
                 self.current_function.max_nested_structures;
             if !self.current_function.tokens.is_empty() {
@@ -664,9 +716,10 @@ impl AnalysisContext {
     }
 
     pub fn push_new_function(&mut self, name: &str) {
-        let enclosing_is_defined = self.current_function.name != "*global*"
-            && self.current_function.name != "(component)";
-        let placeholder = FunctionInfo::new("", Arc::clone(&self.fileinfo.filename), self.current_line);
+        let enclosing_is_defined =
+            self.current_function.name != "*global*" && self.current_function.name != "(component)";
+        let placeholder =
+            FunctionInfo::new("", Arc::clone(&self.fileinfo.filename), self.current_line);
         let enclosing = std::mem::replace(&mut self.current_function, placeholder);
         if enclosing.name == "*global*" {
             self.global_pseudo_function = enclosing.clone();
@@ -696,11 +749,8 @@ impl AnalysisContext {
         if self.current_function.name == "*global*" {
             self.global_pseudo_function = self.current_function.clone();
         }
-        let mut function = FunctionInfo::new(
-            name,
-            self.fileinfo.filename.clone(),
-            self.current_line,
-        );
+        let mut function =
+            FunctionInfo::new(name, self.fileinfo.filename.clone(), self.current_line);
         function.top_nesting_level = 0;
         self.current_function = function;
     }
@@ -724,12 +774,7 @@ impl AnalysisContext {
         self.nesting_stack.push(Nesting::Function(function_name));
     }
 
-    pub fn start_function_with_tokens(
-        &mut self,
-        name: &str,
-        tokens: &[Token],
-        start_line: i64,
-    ) {
+    pub fn start_function_with_tokens(&mut self, name: &str, tokens: &[Token], start_line: i64) {
         self.start_function(name);
         self.capture_function_tokens(tokens, start_line);
     }
@@ -846,12 +891,13 @@ impl AnalysisContext {
     }
 
     pub fn parameter_declaration(&mut self, declaration: &str, name: Option<&str>) {
-        self.current_function.add_parameter_declaration(declaration, name);
+        self.current_function
+            .add_parameter_declaration(declaration, name);
     }
 
     pub fn end_of_function(&mut self) {
-        let should_push = !self.forgive
-            && (self.current_function.name != "*global*" || !self.forgive_global);
+        let should_push =
+            !self.forgive && (self.current_function.name != "*global*" || !self.forgive_global);
         self.forgive = false;
         self.forgive_waiting = None;
         if let Some(enclosing) = self.stacked_functions.pop() {
@@ -860,8 +906,10 @@ impl AnalysisContext {
                 self.fileinfo.function_list.push(finished);
             }
         } else if self.current_function.name != "*global*" {
-            let finished =
-                std::mem::replace(&mut self.current_function, self.global_pseudo_function.clone());
+            let finished = std::mem::replace(
+                &mut self.current_function,
+                self.global_pseudo_function.clone(),
+            );
             if should_push {
                 self.fileinfo.function_list.push(finished);
             }

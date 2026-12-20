@@ -10,8 +10,8 @@ impl Extension for NonStrict {
 
     fn start_file(&self, context: &mut AnalysisContext) {
         for operator in [
-            "&&", "||", "and", "or", "not", "!", "andalso", "orelse", "xor", ".and.",
-            ".or.", "AND", "OR", "&", "|", "??", "??=",
+            "&&", "||", "and", "or", "not", "!", "andalso", "orelse", "xor", ".and.", ".or.",
+            "AND", "OR", "&", "|", "??", "??=",
         ] {
             context.conditions.remove(operator);
         }

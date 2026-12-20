@@ -1,6 +1,6 @@
+use crate::core::model::{FileInfo, SourceToken};
 use crate::domain::context::AnalysisContext;
 use crate::domain::ext::{Column, Extension};
-use crate::core::model::{FileInfo, SourceToken};
 use crate::lex::{SoftKeyword, Token};
 
 pub struct NestingDepth {
@@ -43,9 +43,11 @@ impl Extension for NestingDepth {
     }
 
     fn columns(&self) -> Vec<Column> {
-        vec![Column::new("max_nesting_depth")
-            .caption("  ND  ")
-            .average_caption(" Avg.ND ")]
+        vec![
+            Column::new("max_nesting_depth")
+                .caption("  ND  ")
+                .average_caption(" Avg.ND "),
+        ]
     }
 }
 
@@ -71,9 +73,8 @@ pub(crate) fn normalize_language_tokens(
 
 fn normalize_scala_members(tokens: &mut [Token]) {
     const MEMBERS: &[&str] = &[
-        "else", "elif", "do", "repeat", "switch", "case", "try", "except", "finally",
-        "with", "break", "continue", "goto", "foreach", "def", "if", "for", "while",
-        "catch", "&&", "||",
+        "else", "elif", "do", "repeat", "switch", "case", "try", "except", "finally", "with",
+        "break", "continue", "goto", "foreach", "def", "if", "for", "while", "catch", "&&", "||",
     ];
     let mut after_def = false;
     for token in tokens {
@@ -140,7 +141,9 @@ fn normalize_kotlin_tokens(tokens: Vec<Token>) -> Vec<Token> {
             continue;
         }
         if is_identifier(&token.text)
-            && tokens.peek().is_some_and(|next| next.text == "?" && !next.space_before)
+            && tokens
+                .peek()
+                .is_some_and(|next| next.text == "?" && !next.space_before)
         {
             token.text.push('?');
             tokens.next();
@@ -148,10 +151,15 @@ fn normalize_kotlin_tokens(tokens: Vec<Token>) -> Vec<Token> {
             continue;
         }
         if is_identifier(&token.text)
-            && tokens.peek().is_some_and(|next| next.text == "!" && !next.space_before)
+            && tokens
+                .peek()
+                .is_some_and(|next| next.text == "!" && !next.space_before)
         {
             let first = tokens.next().expect("peeked Kotlin bang");
-            if tokens.peek().is_some_and(|next| next.text == "!" && !next.space_before) {
+            if tokens
+                .peek()
+                .is_some_and(|next| next.text == "!" && !next.space_before)
+            {
                 tokens.next();
                 token.text.push_str("!!");
                 result.push(token);
@@ -162,7 +170,9 @@ fn normalize_kotlin_tokens(tokens: Vec<Token>) -> Vec<Token> {
             continue;
         }
         if token.text == "?"
-            && tokens.peek().is_some_and(|next| next.text == ":" && !next.space_before)
+            && tokens
+                .peek()
+                .is_some_and(|next| next.text == ":" && !next.space_before)
         {
             token.text = "?:".to_owned();
             tokens.next();
@@ -240,7 +250,10 @@ fn nesting_depth(
     if languages.iter().any(|name| name == "kotlin") {
         return kotlin_nesting_depth(tokens, modified, modified_before_nd);
     }
-    if languages.iter().any(|name| matches!(name.as_str(), "python" | "GDScript")) {
+    if languages
+        .iter()
+        .any(|name| matches!(name.as_str(), "python" | "GDScript"))
+    {
         return indentation_depth(tokens, modified, modified_before_nd);
     }
     let profile = NestingProfile::for_languages(languages);
@@ -254,17 +267,13 @@ fn nesting_depth(
         profile,
         ..Default::default()
     };
-        for (index, token) in tokens.iter().enumerate() {
+    for (index, token) in tokens.iter().enumerate() {
         if javascript
-            && (js_line_end(tokens, index)
-                || (machine.do_tail && js_do_tail_end(tokens, index)))
+            && (js_line_end(tokens, index) || (machine.do_tail && js_do_tail_end(tokens, index)))
         {
             end_nd_statement(&mut machine.depth, &mut machine.awaiting);
         }
-        if javascript
-            && is_function_declaration_start(tokens, index)
-            && machine.conditions == 0
-        {
+        if javascript && is_function_declaration_start(tokens, index) && machine.conditions == 0 {
             end_nd_statement(&mut machine.depth, &mut machine.awaiting);
         }
         if javascript && token.text == ";" && !is_for_header_semicolon(tokens, index) {
@@ -293,7 +302,10 @@ fn js_line_end_impl(tokens: &[SourceToken], index: usize, allow_closer: bool) ->
         if first.is_alphanumeric() || matches!(first, '_' | '$' | '#' | '\'' | '"') {
             !matches!(current, "in" | "instanceof")
         } else {
-            matches!(current, "++" | "--" | "!" | "~" | "{" | "@" | "}" | ")" | "]")
+            matches!(
+                current,
+                "++" | "--" | "!" | "~" | "{" | "@" | "}" | ")" | "]"
+            )
         }
     });
     if (!allow_closer && matches!(current, ";" | "}" | ")" | "]")) || !starts_statement {
@@ -313,8 +325,17 @@ fn js_line_end_impl(tokens: &[SourceToken], index: usize, allow_closer: bool) ->
     }
     if matches!(
         previous,
-        "in" | "instanceof" | "typeof" | "new" | "await" | "void" | "delete" | "yield"
-            | "of" | "as" | "satisfies" | "keyof"
+        "in" | "instanceof"
+            | "typeof"
+            | "new"
+            | "await"
+            | "void"
+            | "delete"
+            | "yield"
+            | "of"
+            | "as"
+            | "satisfies"
+            | "keyof"
     ) {
         return previous_index > 0
             && matches!(tokens[previous_index - 1].text.as_str(), "." | "?.");
@@ -365,9 +386,7 @@ fn is_declaration_parameter_open(tokens: &[SourceToken], index: usize) -> bool {
     if previous_text == "function" {
         return true;
     }
-    if previous > 0
-        && tokens[previous - 1].text == "function"
-        && !tokens[previous - 1].member_name
+    if previous > 0 && tokens[previous - 1].text == "function" && !tokens[previous - 1].member_name
     {
         return true;
     }
@@ -382,8 +401,23 @@ fn js_value_end(text: &str) -> bool {
         first.is_alphanumeric() || matches!(first, '_' | '$' | '#' | '\'' | '"' | '`')
     }) && !matches!(
         text,
-        "var" | "let" | "const" | "case" | "function" | "class" | "extends" | "throw"
-            | "if" | "for" | "while" | "switch" | "catch" | "with" | "else" | "do" | "try"
+        "var"
+            | "let"
+            | "const"
+            | "case"
+            | "function"
+            | "class"
+            | "extends"
+            | "throw"
+            | "if"
+            | "for"
+            | "while"
+            | "switch"
+            | "catch"
+            | "with"
+            | "else"
+            | "do"
+            | "try"
             | "finally"
     )
 }
@@ -409,20 +443,34 @@ fn js_value_before(tokens: &[SourceToken], index: usize) -> bool {
     }
     if matches!(
         text,
-        "return" | "throw" | "yield" | "await" | "new" | "delete" | "void" | "typeof"
-            | "in" | "instanceof" | "of" | "as" | "satisfies" | "keyof" | "var" | "let"
-            | "const" | "case" | "function" | "class" | "extends"
+        "return"
+            | "throw"
+            | "yield"
+            | "await"
+            | "new"
+            | "delete"
+            | "void"
+            | "typeof"
+            | "in"
+            | "instanceof"
+            | "of"
+            | "as"
+            | "satisfies"
+            | "keyof"
+            | "var"
+            | "let"
+            | "const"
+            | "case"
+            | "function"
+            | "class"
+            | "extends"
     ) {
         return index > 0 && matches!(tokens[index - 1].text.as_str(), "." | "?.");
     }
     js_value_end(text)
 }
 
-fn kotlin_nesting_depth(
-    tokens: &[SourceToken],
-    modified: bool,
-    modified_before_nd: bool,
-) -> i64 {
+fn kotlin_nesting_depth(tokens: &[SourceToken], modified: bool, modified_before_nd: bool) -> i64 {
     let mut machine = KotlinNdMachine::default();
     let mut previous_line = None;
     for token in tokens {
@@ -479,8 +527,10 @@ impl<'a> KotlinNdMachine<'a> {
         );
         if !body_token && !matches!(self.previous, Some("else" | "do")) && !newline {
             self.needs_operand = self.previous.is_some_and(|previous| {
-                !matches!(previous, "." | "::" | "(" | "[" | "{" | "," | ":" | "=" | "->")
-                    && is_identifier(text)
+                !matches!(
+                    previous,
+                    "." | "::" | "(" | "[" | "{" | "," | ":" | "=" | "->"
+                ) && is_identifier(text)
                     && !self.needs_operand
                     && is_infix_receiver(self.previous)
             });
@@ -547,17 +597,13 @@ impl<'a> KotlinNdMachine<'a> {
         newline: bool,
         needs_operand: bool,
     ) -> bool {
-        if matches!(text, "}" | ")" | "]" | ";")
-            || (previous == Some("else") && text == "->")
-        {
+        if matches!(text, "}" | ")" | "]" | ";") || (previous == Some("else") && text == "->") {
             return true;
         }
         if text == "," {
             return self.in_argument_group();
         }
-        (newline || text == "while")
-            && !needs_operand
-            && starts_statement(previous, text)
+        (newline || text == "while") && !needs_operand && starts_statement(previous, text)
     }
 
     fn process_generic(&mut self, token: &SourceToken) {
@@ -633,8 +679,7 @@ impl<'a> KotlinNdMachine<'a> {
     fn in_argument_group(&self) -> bool {
         matches!(
             self.blocks.last(),
-            Some(KBlock::Argument)
-                | Some(KBlock::Expression { header: None, .. })
+            Some(KBlock::Argument) | Some(KBlock::Expression { header: None, .. })
         )
     }
 
@@ -677,23 +722,55 @@ fn is_identifier(text: &str) -> bool {
 
 fn is_infix_receiver(token: Option<&str>) -> bool {
     token.is_some_and(|token| {
-        !matches!(token, "return" | "throw" | "else" | "do" | "in" | "is" | "as")
-            && (is_identifier(token)
-                || matches!(token, ")" | "]" | "}")
-                || token.chars().next().is_some_and(|character| {
-                    matches!(character, '"' | '\'' | '`' | '0'..='9')
-                }))
+        !matches!(
+            token,
+            "return" | "throw" | "else" | "do" | "in" | "is" | "as"
+        ) && (is_identifier(token)
+            || matches!(token, ")" | "]" | "}")
+            || token
+                .chars()
+                .next()
+                .is_some_and(|character| matches!(character, '"' | '\'' | '`' | '0'..='9')))
     })
 }
 
 fn starts_statement(previous: Option<&str>, token: &str) -> bool {
-    previous.map_or(true, |previous| {
+    previous.is_none_or(|previous| {
         !matches!(
             previous,
-            "if" | "while" | "for" | "catch" | "else" | "=" | "+=" | "-=" | "." | "?:"
-                | "&&" | "||" | "+" | "-" | "*" | "/" | "%" | "==" | "!=" | "===" | "!=="
-                | "<" | ">" | "<=" | ">=" | "in" | "is" | "as" | "as?" | "->" | "throw"
-                | "," | ":" | "@"
+            "if" | "while"
+                | "for"
+                | "catch"
+                | "else"
+                | "="
+                | "+="
+                | "-="
+                | "."
+                | "?:"
+                | "&&"
+                | "||"
+                | "+"
+                | "-"
+                | "*"
+                | "/"
+                | "%"
+                | "=="
+                | "!="
+                | "==="
+                | "!=="
+                | "<"
+                | ">"
+                | "<="
+                | ">="
+                | "in"
+                | "is"
+                | "as"
+                | "as?"
+                | "->"
+                | "throw"
+                | ","
+                | ":"
+                | "@"
         )
     }) && !matches!(
         token,
@@ -743,7 +820,9 @@ struct NestingProfile {
 }
 
 const DEFAULT_NESTING_PROFILE: NestingProfile = NestingProfile {
-    loops: &["if", "for", "foreach", "while", "catch", "case", "try", "def"],
+    loops: &[
+        "if", "for", "foreach", "while", "catch", "case", "try", "def",
+    ],
     block_starts: &["{"],
     block_ends: &["}"],
     else_if_prefixes: &[],
@@ -772,8 +851,8 @@ const PERL_NESTING_PROFILE: NestingProfile = NestingProfile {
 
 const ST_NESTING_PROFILE: NestingProfile = NestingProfile {
     loops: &[
-        "if", "case", "for", "while", "repeat", "IF", "CASE", "FOR", "WHILE", "REPEAT",
-        "elsif", "ELSIF",
+        "if", "case", "for", "while", "repeat", "IF", "CASE", "FOR", "WHILE", "REPEAT", "elsif",
+        "ELSIF",
     ],
     block_starts: &["then", "do", "of", "repeat", "THEN", "DO", "OF", "REPEAT"],
     block_ends: &["END", "elsif", "ELSIF"],
@@ -804,8 +883,19 @@ impl NestingProfile {
         } else if languages.iter().any(|name| {
             matches!(
                 name.as_str(),
-                "cpp" | "c" | "csharp" | "dart" | "java" | "javascript" | "js"
-                    | "typescript" | "ts" | "jsx" | "tsx" | "solidity" | "objc"
+                "cpp"
+                    | "c"
+                    | "csharp"
+                    | "dart"
+                    | "java"
+                    | "javascript"
+                    | "js"
+                    | "typescript"
+                    | "ts"
+                    | "jsx"
+                    | "tsx"
+                    | "solidity"
+                    | "objc"
                     | "objective-c"
             )
         }) {
@@ -820,7 +910,7 @@ impl NestingProfile {
     }
 
     fn is_else_if(&self, text: Option<&str>) -> bool {
-        self.else_if_word.len() > 0
+        !self.else_if_word.is_empty()
             && text.is_some_and(|text| text.eq_ignore_ascii_case(self.else_if_word))
     }
 
@@ -890,9 +980,9 @@ impl<'a> NdMachine<'a> {
                 if count_condition {
                     self.conditions += 1;
                     if self.profile.is_else_if(self.previous_text)
-                        && self.before_word.is_some_and(|word| {
-                            self.profile.else_if_prefixes.contains(&word)
-                        })
+                        && self
+                            .before_word
+                            .is_some_and(|word| self.profile.else_if_prefixes.contains(&word))
                         && self.awaiting == 0
                     {
                         open_level(&mut self.depth, &mut self.awaiting, &mut self.maximum);
@@ -991,11 +1081,7 @@ fn is_loop(text: &str) -> bool {
     DEFAULT_NESTING_PROFILE.is_loop(text)
 }
 
-fn indentation_depth(
-    tokens: &[SourceToken],
-    modified: bool,
-    modified_before_nd: bool,
-) -> i64 {
+fn indentation_depth(tokens: &[SourceToken], modified: bool, modified_before_nd: bool) -> i64 {
     let mut maximum = 0_i64;
     let mut depth = 0_i64;
     let mut previous_else = false;

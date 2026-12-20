@@ -1,4 +1,4 @@
-use lizardrs::{run_benchmark, BenchmarkConfig};
+use lizardrs::{BenchmarkConfig, run_benchmark};
 use std::env;
 use std::process;
 
@@ -22,12 +22,13 @@ fn run() -> Result<(), String> {
             "--corpus" => config.paths.push(value(&mut arguments, "--corpus")?),
             "--exclude" => config.exclude.push(value(&mut arguments, "--exclude")?),
             "--language" => config.languages.push(value(&mut arguments, "--language")?),
-            "--extension" => {
-                config.extension_names.push(value(&mut arguments, "--extension")?)
-            }
+            "--extension" => config
+                .extension_names
+                .push(value(&mut arguments, "--extension")?),
             "--label" => label = value(&mut arguments, "--label")?,
             "--iterations" => {
-                config.iterations = parse_usize(&value(&mut arguments, "--iterations")?, "--iterations")?;
+                config.iterations =
+                    parse_usize(&value(&mut arguments, "--iterations")?, "--iterations")?;
                 if config.iterations == 0 {
                     return Err("--iterations must be positive".to_owned());
                 }
@@ -71,5 +72,7 @@ fn parse_usize(value: &str, option: &str) -> Result<usize, String> {
 }
 
 fn print_usage() {
-    println!("lizardrs-bench [options] [PATH ...]\n\n  --corpus PATH       Add a corpus path (repeatable)\n  --exclude PATTERN   Add a discovery exclusion\n  --language NAME     Select a language (repeatable)\n  --extension NAME    Load an extension (repeatable)\n  --label NAME        CSV command label\n  --iterations N      Measured iterations (default: 5)\n  --warmup N          Warmup iterations (default: 1)\n  --profile           Measure CSV rendering separately\n  --no-gitignore      Disable gitignore filtering");
+    println!(
+        "lizardrs-bench [options] [PATH ...]\n\n  --corpus PATH       Add a corpus path (repeatable)\n  --exclude PATTERN   Add a discovery exclusion\n  --language NAME     Select a language (repeatable)\n  --extension NAME    Load an extension (repeatable)\n  --label NAME        CSV command label\n  --iterations N      Measured iterations (default: 5)\n  --warmup N          Warmup iterations (default: 1)\n  --profile           Measure CSV rendering separately\n  --no-gitignore      Disable gitignore filtering"
+    );
 }

@@ -1,7 +1,7 @@
 use crate::core::config::{CustomBlockStyle, CustomLanguageRule};
 use crate::core::model::FileInfo;
 use crate::domain::context::AnalysisContext;
-use crate::lex::{tokenize_with_options, Token, TokenizeOptions};
+use crate::lex::{Token, TokenizeOptions, tokenize_with_options};
 
 /// Analyzes `code` using a declarative `CustomLanguageRule` defined in TOML or code.
 pub fn analyze_custom_rule(rule: &CustomLanguageRule, filename: &str, code: &str) -> FileInfo {

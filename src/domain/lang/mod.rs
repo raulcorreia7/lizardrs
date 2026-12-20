@@ -88,7 +88,7 @@ pub(crate) mod script;
 pub(crate) mod systems;
 
 pub static READERS: &[&ReaderSpec] = &[
-    &clike::clike::SPEC,
+    &clike::reader::SPEC,
     &clike::java::SPEC,
     &clike::csharp::SPEC,
     &clike::go::SPEC,
@@ -141,14 +141,17 @@ pub fn reader_for_filename(filename: &str) -> Option<&'static ReaderSpec> {
     let (_, ext) = basename.rsplit_once('.')?;
     let bytes = ext.as_bytes();
     if bytes.is_empty() || bytes.len() > MAX_EXT_BYTES {
-        return READERS.iter().copied().find(|reader| reader.matches(filename));
+        return READERS
+            .iter()
+            .copied()
+            .find(|reader| reader.matches(filename));
     }
     let mut lower = [0_u8; MAX_EXT_BYTES];
     for (dst, &b) in lower.iter_mut().zip(bytes) {
         *dst = b.to_ascii_lowercase();
     }
     match &lower[..bytes.len()] {
-        b"c" | b"h" | b"cc" | b"hh" | b"cpp" | b"cxx" | b"hpp" => Some(&clike::clike::SPEC),
+        b"c" | b"h" | b"cc" | b"hh" | b"cpp" | b"cxx" | b"hpp" => Some(&clike::reader::SPEC),
         b"java" => Some(&clike::java::SPEC),
         b"cs" => Some(&clike::csharp::SPEC),
         b"go" => Some(&clike::go::SPEC),
@@ -190,17 +193,22 @@ pub fn reader_for_filename(filename: &str) -> Option<&'static ReaderSpec> {
 }
 
 pub fn fallback_reader() -> &'static ReaderSpec {
-    &clike::clike::SPEC
+    &clike::reader::SPEC
 }
 
 pub(crate) fn analyze_direct(
     reader: &ReaderSpec,
     filename: &str,
     code: &str,
+    token_buf: &mut crate::lex::buf::TokenBuf,
     context: &mut AnalysisContext,
 ) -> Option<Result<(), String>> {
     match reader.language_names.first().copied() {
-        Some("cpp") => Some(clike::clike::analyze_direct(filename, code, context)),
+        Some("cpp") => Some(clike::reader::analyze_direct(filename, code, context)),
+        Some("rust") => Some(systems::rust::analyze_direct(filename, code, context)),
+        Some("ruby") => Some(script::ruby::analyze_direct(
+            filename, code, token_buf, context,
+        )),
         _ => None,
     }
 }

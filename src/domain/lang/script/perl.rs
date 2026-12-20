@@ -1,6 +1,6 @@
 use crate::domain::context::AnalysisContext;
 use crate::domain::lang::ReaderSpec;
-use crate::lex::{tokenize_perl, Token};
+use crate::lex::{Token, tokenize_perl};
 
 pub static SPEC: ReaderSpec = ReaderSpec {
     extensions: &["pl", "pm"],
@@ -80,9 +80,7 @@ impl PerlReader {
                 PerlState::AnonBraceSearch => self.anon_brace_search(text),
                 PerlState::FunctionBody => self.function_body(text, context),
                 PerlState::NestedSubDecl => self.nested_sub_decl(text, context),
-                PerlState::NestedNamedBraceSearch => {
-                    self.nested_named_brace_search(text, context)
-                }
+                PerlState::NestedNamedBraceSearch => self.nested_named_brace_search(text, context),
                 PerlState::NestedSubBody => self.nested_sub_body(text, context),
                 PerlState::NestedCall => self.nested_call(text, context),
                 PerlState::NestedAnonSearch => self.nested_anon_search(text),
@@ -437,15 +435,14 @@ fn is_pod_cut(line: &str) -> bool {
 fn is_data_or_end_marker(line: &str) -> bool {
     let trimmed = line.trim_start_matches([' ', '\t']);
     for marker in ["__DATA__", "__END__"] {
-        if let Some(rest) = trimmed.strip_prefix(marker) {
-            if rest.is_empty()
+        if let Some(rest) = trimmed.strip_prefix(marker)
+            && (rest.is_empty()
                 || !rest
                     .as_bytes()
                     .first()
-                    .is_some_and(|b| b.is_ascii_alphanumeric() || *b == b'_')
-            {
-                return true;
-            }
+                    .is_some_and(|b| b.is_ascii_alphanumeric() || *b == b'_'))
+        {
+            return true;
         }
     }
     false

@@ -50,8 +50,7 @@ impl CognitiveProfile {
                 loops: &["for", "while"],
                 ..DEFAULT_PROFILE
             },
-            "javascript" | "js" | "typescript" | "ts" | "tsx" | "jsx" | "vue"
-            | "svelte" => Self {
+            "javascript" | "js" | "typescript" | "ts" | "tsx" | "jsx" | "vue" | "svelte" => Self {
                 else_ifs: &["elseif"],
                 loops: &["for", "while"],
                 gotos: &[],
@@ -123,7 +122,11 @@ impl CognitiveProfile {
             },
             "groovy" | "scala" => Self {
                 loops: &["for", "while"],
-                switches: if name == "scala" { &["match"] } else { &["switch"] },
+                switches: if name == "scala" {
+                    &["match"]
+                } else {
+                    &["switch"]
+                },
                 gotos: if name == "scala" { &[] } else { &["goto"] },
                 newline_ends_statement: true,
                 ..DEFAULT_PROFILE

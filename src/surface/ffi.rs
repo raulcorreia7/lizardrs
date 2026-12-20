@@ -3,10 +3,10 @@
 
 use crate::core::config::ProjectConfig;
 use crate::runtime::engine::{Engine, EngineBuilder, ScanReport, ScanRequest};
-use crate::surface::output::{render_report, OutputScheme, ReportFormat, ReportOptions};
+use crate::surface::output::{OutputScheme, ReportFormat, ReportOptions, render_report};
 use std::collections::BTreeMap;
-use std::ffi::{c_char, CStr};
-use std::panic::{catch_unwind, AssertUnwindSafe};
+use std::ffi::{CStr, c_char};
+use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::slice;
 
 /// Opaque engine handle owned by C callers and released with `lizard_engine_free`.

@@ -31,10 +31,8 @@ impl Extension for WordCount {
                 *result.entry(word).or_insert(0) += count;
             }
         }
-        let mut tags: Vec<(&String, usize)> = result
-            .iter()
-            .map(|(word, count)| (word, *count))
-            .collect();
+        let mut tags: Vec<(&String, usize)> =
+            result.iter().map(|(word, count)| (word, *count)).collect();
         tags.sort_by(|left, right| right.1.cmp(&left.1).then_with(|| left.0.cmp(right.0)));
         let mut html = String::from(HTML_PREFIX);
         html.push_str(TAG_CLOUD_JAVASCRIPT);
@@ -60,9 +58,7 @@ fn counts(file: &FileInfo) -> BTreeMap<String, usize> {
     let mut result = BTreeMap::new();
     for token in &file.tokens {
         let text = token.text.as_str();
-        if text.is_empty()
-            || matches!(text.chars().next(), Some('"' | '\'' | '#'))
-            || ignored(text)
+        if text.is_empty() || matches!(text.chars().next(), Some('"' | '\'' | '#')) || ignored(text)
         {
             continue;
         }
@@ -74,15 +70,83 @@ fn counts(file: &FileInfo) -> BTreeMap<String, usize> {
 fn ignored(text: &str) -> bool {
     matches!(
         text,
-        "(" | ")" | "{" | "}" | ";" | "," | "\n" | "~" | "static_cast" | "&&"
-            | "#pragma" | "!" | "virtual" | "++" | "operator" | "-" | "private" | "else"
-            | "+" | "!=" | "?" | "?." | "??" | "/" | ">=" | "<=" | "|=" | "&=" | "-="
-            | "/=" | "*=" | "static" | "inline" | "]" | "==" | "+=" | "[" | "|" | "||"
-            | "public" | "struct" | "typedef" | "class" | "<<" | "#endif" | "#if" | "if"
-            | "for" | "case" | "break" | "namespace" | ":" | "->" | "return" | "void" | "*"
-            | "#include" | "=" | "const" | "<" | ">" | "&" | "\\" | "\\\\\\" | "\\\n"
-            | "." | "::" | "def" | "self" | "in" | "is" | "import" | "from" | "do" | "new"
-            | "require" | "@" | "end"
+        "(" | ")"
+            | "{"
+            | "}"
+            | ";"
+            | ","
+            | "\n"
+            | "~"
+            | "static_cast"
+            | "&&"
+            | "#pragma"
+            | "!"
+            | "virtual"
+            | "++"
+            | "operator"
+            | "-"
+            | "private"
+            | "else"
+            | "+"
+            | "!="
+            | "?"
+            | "?."
+            | "??"
+            | "/"
+            | ">="
+            | "<="
+            | "|="
+            | "&="
+            | "-="
+            | "/="
+            | "*="
+            | "static"
+            | "inline"
+            | "]"
+            | "=="
+            | "+="
+            | "["
+            | "|"
+            | "||"
+            | "public"
+            | "struct"
+            | "typedef"
+            | "class"
+            | "<<"
+            | "#endif"
+            | "#if"
+            | "if"
+            | "for"
+            | "case"
+            | "break"
+            | "namespace"
+            | ":"
+            | "->"
+            | "return"
+            | "void"
+            | "*"
+            | "#include"
+            | "="
+            | "const"
+            | "<"
+            | ">"
+            | "&"
+            | "\\"
+            | "\\\\\\"
+            | "\\\n"
+            | "."
+            | "::"
+            | "def"
+            | "self"
+            | "in"
+            | "is"
+            | "import"
+            | "from"
+            | "do"
+            | "new"
+            | "require"
+            | "@"
+            | "end"
     )
 }
 
@@ -107,9 +171,7 @@ fn json_string(text: &str) -> String {
             '\n' => result.push_str("\\n"),
             '\r' => result.push_str("\\r"),
             '\t' => result.push_str("\\t"),
-            character if character.is_ascii() && !character.is_control() => {
-                result.push(character)
-            }
+            character if character.is_ascii() && !character.is_control() => result.push(character),
             character => {
                 let code = character as u32;
                 if code <= 0xffff {

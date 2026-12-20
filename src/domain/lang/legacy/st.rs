@@ -119,12 +119,13 @@ fn tokenize(source: &str) -> Vec<Token> {
         }
 
         // Case-insensitive "ELSE\s+IF"
-        if (b == b'e' || b == b'E') && len - i >= 7 {
-            if let Some(else_if_len) = match_else_if(&bytes[i..]) {
-                result.push(Token::new(&source[i..i + else_if_len]));
-                i += else_if_len;
-                continue;
-            }
+        if (b == b'e' || b == b'E')
+            && len - i >= 7
+            && let Some(else_if_len) = match_else_if(&bytes[i..])
+        {
+            result.push(Token::new(&source[i..i + else_if_len]));
+            i += else_if_len;
+            continue;
         }
 
         if b.is_ascii_alphanumeric() || b == b'_' {
@@ -153,7 +154,10 @@ fn tokenize(source: &str) -> Vec<Token> {
         let ch = source[i..].chars().next().expect("valid utf-8");
         let ch_len = ch.len_utf8();
         if ch.is_whitespace() {
-            result.push(Token::with_kind(&source[i..i + ch_len], TokenKind::Whitespace));
+            result.push(Token::with_kind(
+                &source[i..i + ch_len],
+                TokenKind::Whitespace,
+            ));
         } else {
             result.push(Token::new(&source[i..i + ch_len]));
         }
@@ -176,8 +180,7 @@ fn match_else_if(rest: &[u8]) -> Option<usize> {
     }
     if k + 2 <= rest.len()
         && rest[k..k + 2].eq_ignore_ascii_case(b"IF")
-        && (k + 2 == rest.len()
-            || !(rest[k + 2].is_ascii_alphanumeric() || rest[k + 2] == b'_'))
+        && (k + 2 == rest.len() || !(rest[k + 2].is_ascii_alphanumeric() || rest[k + 2] == b'_'))
     {
         Some(k + 2)
     } else {

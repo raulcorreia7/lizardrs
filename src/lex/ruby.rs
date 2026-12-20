@@ -1,4 +1,4 @@
-use crate::lex::types::{regex_end, Token};
+use crate::lex::types::{Token, regex_end};
 
 pub(crate) fn finish_ruby_tokens(tokens: Vec<Token>) -> Vec<Token> {
     let mut tokens = normalize_ruby_tokens(tokens);
@@ -12,7 +12,7 @@ pub(crate) fn ruby_interpolation_marker(source: &str, start: usize) -> Option<us
     let mut i = start;
     while i < bytes.len() {
         let b = bytes[i];
-        if b == b'#' && bytes.get(i + 1) == Some(&b'{') && backslashes % 2 == 0 {
+        if b == b'#' && bytes.get(i + 1) == Some(&b'{') && backslashes.is_multiple_of(2) {
             return Some(i);
         }
         if b == b'\\' {
@@ -45,11 +45,40 @@ fn mark_ruby_member_names(tokens: &mut [Token]) {
 fn is_ruby_keyword(text: &str) -> bool {
     matches!(
         text,
-        "begin" | "end" | "do" | "then" | "def" | "class" | "module" | "it"
-            | "not" | "in" | "if" | "unless" | "else" | "elsif" | "elseif"
-            | "elif" | "case" | "when" | "while" | "until" | "for" | "foreach"
-            | "and" | "or" | "rescue" | "ensure" | "try" | "catch" | "finally"
-            | "except" | "switch" | "with" | "return" | "yield"
+        "begin"
+            | "end"
+            | "do"
+            | "then"
+            | "def"
+            | "class"
+            | "module"
+            | "it"
+            | "not"
+            | "in"
+            | "if"
+            | "unless"
+            | "else"
+            | "elsif"
+            | "elseif"
+            | "elif"
+            | "case"
+            | "when"
+            | "while"
+            | "until"
+            | "for"
+            | "foreach"
+            | "and"
+            | "or"
+            | "rescue"
+            | "ensure"
+            | "try"
+            | "catch"
+            | "finally"
+            | "except"
+            | "switch"
+            | "with"
+            | "return"
+            | "yield"
     )
 }
 
@@ -151,14 +180,9 @@ fn split_ruby_operators(tokens: Vec<Token>) -> Vec<Token> {
 }
 
 fn absorb_ruby_suffixes(tokens: &[Token], index: &mut usize, token: &mut Token) {
-    while *index + 1 < tokens.len()
-        && tokens[*index + 1].is_code()
-        && ruby_suffix_allowed(token)
-    {
+    while *index + 1 < tokens.len() && tokens[*index + 1].is_code() && ruby_suffix_allowed(token) {
         let suffix = &tokens[*index + 1].text;
-        let allowed = (suffix == "?"
-            && !token.text.ends_with('?')
-            && !token.text.ends_with('!'))
+        let allowed = (suffix == "?" && !token.text.ends_with('?') && !token.text.ends_with('!'))
             || (suffix == "!" && !token.text.ends_with('!'));
         if !allowed {
             break;
@@ -173,11 +197,9 @@ fn ruby_suffix_allowed(token: &Token) -> bool {
         && !token.text.starts_with('$')
         && token.text != ":"
         && token.text != "::"
-        && token
-            .text
-            .chars()
-            .next()
-            .is_some_and(|character| character.is_alphabetic() || matches!(character, '_' | '@' | ':'))
+        && token.text.chars().next().is_some_and(|character| {
+            character.is_alphabetic() || matches!(character, '_' | '@' | ':')
+        })
 }
 
 fn ruby_label_base(token: &Token) -> bool {
@@ -343,11 +365,10 @@ pub(crate) fn ruby_documentation_end(
         return None;
     }
     let rest = &source[start..];
-    if rest.starts_with("__END__") {
-        let after = &rest[7..];
-        if after.is_empty() || after.starts_with(['\r', '\n']) {
-            return Some(source.len());
-        }
+    if let Some(after) = rest.strip_prefix("__END__")
+        && (after.is_empty() || after.starts_with(['\r', '\n']))
+    {
+        return Some(source.len());
     }
     if !rest.starts_with("=begin") {
         return None;
@@ -367,8 +388,7 @@ pub(crate) fn ruby_documentation_end(
             .unwrap_or(source.len());
         let line = &source[line_start..line_end];
         if let Some(after_end) = line.strip_prefix("=end")
-            && (after_end.is_empty()
-                || after_end.chars().next().is_some_and(char::is_whitespace))
+            && (after_end.is_empty() || after_end.chars().next().is_some_and(char::is_whitespace))
         {
             return Some(line_end);
         }
@@ -420,7 +440,10 @@ pub(crate) fn ruby_percent_literal_end(source: &str, start: usize) -> Option<usi
     if let Some(close) = pair_close {
         let mut depth = 1_usize;
         while position < source.len() {
-            let character = source[position..].chars().next().expect("nonempty remainder");
+            let character = source[position..]
+                .chars()
+                .next()
+                .expect("nonempty remainder");
             if character == '\\' {
                 position += 1;
                 if let Some(next) = source[position..].chars().next() {
@@ -451,7 +474,10 @@ pub(crate) fn ruby_percent_literal_end(source: &str, start: usize) -> Option<usi
         return None;
     }
     while position < source.len() {
-        let character = source[position..].chars().next().expect("nonempty remainder");
+        let character = source[position..]
+            .chars()
+            .next()
+            .expect("nonempty remainder");
         if character == '\\' {
             position += 1;
             if let Some(next) = source[position..].chars().next() {
@@ -484,7 +510,10 @@ fn ruby_quoted_end(source: &str, start: usize) -> usize {
     let quote = source[start..].chars().next().expect("quoted start");
     let mut position = start + quote.len_utf8();
     while position < source.len() {
-        let character = source[position..].chars().next().expect("nonempty remainder");
+        let character = source[position..]
+            .chars()
+            .next()
+            .expect("nonempty remainder");
         if character == '\\' {
             position += character.len_utf8();
             if let Some(next) = source[position..].chars().next() {
@@ -584,10 +613,30 @@ pub(crate) fn ruby_heredoc_ranges(source: &str, fragment: bool) -> Vec<(usize, u
             } else {
                 can_regex = matches!(
                     word,
-                    "return" | "typeof" | "instanceof" | "in" | "new" | "delete"
-                        | "void" | "throw" | "case" | "do" | "else" | "yield" | "if"
-                        | "unless" | "elsif" | "when" | "while" | "until" | "and" | "or"
-                        | "not" | "then" | "next" | "break"
+                    "return"
+                        | "typeof"
+                        | "instanceof"
+                        | "in"
+                        | "new"
+                        | "delete"
+                        | "void"
+                        | "throw"
+                        | "case"
+                        | "do"
+                        | "else"
+                        | "yield"
+                        | "if"
+                        | "unless"
+                        | "elsif"
+                        | "when"
+                        | "while"
+                        | "until"
+                        | "and"
+                        | "or"
+                        | "not"
+                        | "then"
+                        | "next"
+                        | "break"
                 );
             }
             position += end;

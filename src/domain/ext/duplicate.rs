@@ -196,7 +196,10 @@ impl Normalizer {
     }
 
     fn is_designator(&self, token: &str) -> bool {
-        token.chars().next().is_some_and(|character| character.is_alphabetic())
+        token
+            .chars()
+            .next()
+            .is_some_and(|character| character.is_alphabetic())
             && self.previous_token.as_deref() == Some(".")
             && matches!(self.token_before_previous.as_deref(), Some("{") | Some(","))
     }
@@ -211,12 +214,13 @@ impl Normalizer {
         if is_constant(token) {
             return "1".to_owned();
         }
-        if token.chars().next().is_some_and(|character| character.is_alphabetic()) {
+        if token
+            .chars()
+            .next()
+            .is_some_and(|character| character.is_alphabetic())
+        {
             if !self.token_register.contains_key(token) {
-                let identifier = format!(
-                    "v{}",
-                    self.scope_stack.last().map_or(0, FastSet::len)
-                );
+                let identifier = format!("v{}", self.scope_stack.last().map_or(0, FastSet::len));
                 self.token_register.insert(token.to_owned(), identifier);
                 self.scope_stack
                     .last_mut()
@@ -311,10 +315,8 @@ impl<'a> DuplicateFinder<'a> {
         sample_size: usize,
         collapse_repeat_tokens: usize,
     ) -> Self {
-        let mut hashed_node_indices = FastMap::with_capacity_and_hasher(
-            nodes.len() / 2,
-            BuildHasherDefault::default(),
-        );
+        let mut hashed_node_indices =
+            FastMap::with_capacity_and_hasher(nodes.len() / 2, BuildHasherDefault::default());
         let mut hash_order = Vec::with_capacity(nodes.len() / 2);
         let mut recent = VecDeque::<Option<u128>>::with_capacity(collapse_repeat_tokens + 1);
         for (index, node) in nodes.iter().enumerate() {
@@ -362,8 +364,8 @@ impl<'a> DuplicateFinder<'a> {
                 .map(|index| *index as isize - self.sample_size as isize)
                 .collect();
             for duplicate in scope.same_beginning(&same, &before_same) {
-                let token_count = duplicate.len()
-                    * (duplicate[0].1 - duplicate[0].0 + self.sample_size);
+                let token_count =
+                    duplicate.len() * (duplicate[0].1 - duplicate[0].0 + self.sample_size);
                 if token_count >= self.min_duplicate_tokens {
                     self.add_duplicate_ranges(&duplicate);
                     duplicates.push(duplicate);
@@ -388,13 +390,16 @@ impl<'a> DuplicateFinder<'a> {
             self.covered_duplicates
                 .entry(boundary_index)
                 .or_default()
-                .push((start - boundary_start, end - boundary_start + self.sample_size));
+                .push((
+                    start - boundary_start,
+                    end - boundary_start + self.sample_size,
+                ));
         }
     }
 
     fn duplicate_rate(&self) -> f64 {
-        let denominator = self.nodes.len()
-            + (self.boundaries.len().saturating_sub(1)) * (self.sample_size - 2);
+        let denominator =
+            self.nodes.len() + (self.boundaries.len().saturating_sub(1)) * (self.sample_size - 2);
         if denominator == 0 {
             0.0
         } else {
@@ -467,11 +472,7 @@ impl<'a> InvolvingScope<'a> {
                     .then_some((*start, next))
                 })
                 .collect();
-            nexts.sort_by(|left, right| {
-                self.nodes[left.1]
-                    .hash
-                    .cmp(&self.nodes[right.1].hash)
-            });
+            nexts.sort_by(|left, right| self.nodes[left.1].hash.cmp(&self.nodes[right.1].hash));
             let mut full_duplicate_stopped = nexts.len() < sequences.len();
             let mut index = 0;
             while index < nexts.len() {

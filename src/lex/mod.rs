@@ -2,6 +2,7 @@ pub mod buf;
 pub mod clike;
 pub mod js;
 pub mod ruby;
+pub mod ruby_buf;
 pub mod scan;
 pub mod script;
 pub(crate) mod template;

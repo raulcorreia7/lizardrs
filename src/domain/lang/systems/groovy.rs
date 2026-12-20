@@ -1,6 +1,6 @@
 mod lexer;
-mod states;
 mod statement;
+mod states;
 mod tables;
 
 use crate::domain::context::AnalysisContext;
@@ -33,13 +33,13 @@ pub fn analyze(
     let mut statement_ends = needs_implied.then(statement::StatementEnds::new);
     for token in tokens {
         let line_boundary = context.newline || token.newline_count() > 0;
-        if token.is_code() {
-            if let Some(tracker) = statement_ends.as_mut() {
-                let start_line = context.current_line;
-                let end_line = start_line + token.newline_count();
-                if tracker.ends_before(&token, start_line, end_line) {
-                    context.record_implied_semicolon();
-                }
+        if token.is_code()
+            && let Some(tracker) = statement_ends.as_mut()
+        {
+            let start_line = context.current_line;
+            let end_line = start_line + token.newline_count();
+            if tracker.ends_before(&token, start_line, end_line) {
+                context.record_implied_semicolon();
             }
         }
         let processed = context.process_token(token.clone());

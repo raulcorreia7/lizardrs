@@ -5,7 +5,9 @@ use crate::lex::{Token, TokenKind};
 pub static SPEC: ReaderSpec = ReaderSpec {
     extensions: &["zig"],
     language_names: &["zig"],
-    conditions: &["if", "for", "while", "try", "catch", "and", "or", "orelse", "=>"],
+    conditions: &[
+        "if", "for", "while", "try", "catch", "and", "or", "orelse", "=>",
+    ],
     tokenize,
     tokenize_with_filename: None,
     conditions_case_insensitive: false,
@@ -132,7 +134,10 @@ fn tokenize(source: &str) -> Vec<Token> {
             }
             result.push(Token::new(&source[start..i]));
         } else if ch.is_whitespace() {
-            result.push(Token::with_kind(&source[i..i + ch_len], TokenKind::Whitespace));
+            result.push(Token::with_kind(
+                &source[i..i + ch_len],
+                TokenKind::Whitespace,
+            ));
             i += ch_len;
         } else {
             result.push(Token::new(&source[i..i + ch_len]));
@@ -165,9 +170,17 @@ enum State {
     Global,
     FuncName,
     ExpectFuncDec,
-    SkipTypeParams { open: &'static str, close: &'static str, depth: usize },
-    MemberFunc { depth: usize },
-    FuncDec { depth: usize },
+    SkipTypeParams {
+        open: &'static str,
+        close: &'static str,
+        depth: usize,
+    },
+    MemberFunc {
+        depth: usize,
+    },
+    FuncDec {
+        depth: usize,
+    },
     ExpectFuncImpl,
 }
 
@@ -192,6 +205,7 @@ pub fn analyze(
     tokens: Vec<Token>,
     context: &mut AnalysisContext,
 ) -> Result<(), String> {
+    context.discard_unclosed_function = true;
     let mut stack = vec![Frame::new(false)];
     for token in tokens {
         let Some(processed) = context.process_token_ref(&token) else {
@@ -223,14 +237,12 @@ fn step(stack: &mut Vec<Frame>, token: &str, context: &mut AnalysisContext) {
                     "{" => {
                         stack.push(Frame::new(false));
                     }
-                    "}" => {
-                        if stack.len() > 1 {
-                            let popped = stack.pop().expect("frame");
-                            if popped.is_function {
-                                context.end_of_function();
-                                if let Some(parent) = stack.last_mut() {
-                                    parent.state = State::Global;
-                                }
+                    "}" if stack.len() > 1 => {
+                        let popped = stack.pop().expect("frame");
+                        if popped.is_function {
+                            context.end_of_function();
+                            if let Some(parent) = stack.last_mut() {
+                                parent.state = State::Global;
                             }
                         }
                     }
@@ -280,7 +292,11 @@ fn step(stack: &mut Vec<Frame>, token: &str, context: &mut AnalysisContext) {
                 stack.last_mut().expect("frame").state = State::Global;
                 return;
             }
-            State::SkipTypeParams { open, close, mut depth } => {
+            State::SkipTypeParams {
+                open,
+                close,
+                mut depth,
+            } => {
                 if token == open {
                     depth += 1;
                 } else if token == close {

@@ -1,8 +1,8 @@
-use crate::domain::lang::common::{is_code, previous_code};
-use crate::domain::context::AnalysisContext;
 use crate::core::model::{FunctionInfo, SourceToken};
+use crate::domain::context::AnalysisContext;
 use crate::domain::lang::ReaderSpec;
-use crate::lex::{tokenize_script, SoftKeyword, Token, TokenKind};
+use crate::domain::lang::common::{is_code, previous_code};
+use crate::lex::{SoftKeyword, Token, TokenKind, tokenize_script};
 
 pub static SPEC: ReaderSpec = ReaderSpec {
     extensions: &["py"],
@@ -91,14 +91,12 @@ pub(crate) fn analyze_keyword(
             continue;
         }
         if token.is_comment() {
-            if python {
-                if let Some(directive) = python_forgive_comment(&token.text) {
-                    let mut normalized = token.clone();
-                    normalized.text = directive;
-                    let _ = context.process_token_ref(&normalized);
-                    index += 1;
-                    continue;
-                }
+            if python && let Some(directive) = python_forgive_comment(&token.text) {
+                let mut normalized = token.clone();
+                normalized.text = directive;
+                let _ = context.process_token_ref(&normalized);
+                index += 1;
+                continue;
             }
             let _ = context.process_token_ref(token);
             index += 1;
@@ -133,12 +131,12 @@ pub(crate) fn analyze_keyword(
         if continuation {
             context.current_indent = statement_indent;
             let _ = context.process_token_ref(token);
-            if python {
-                if let Some(declaration) = pending.as_mut() {
-                    if !declaration.started && declaration.enclosing.is_none() {
-                        declaration.enclosing = Some(context.current_function.clone());
-                    }
-                }
+            if python
+                && let Some(declaration) = pending.as_mut()
+                && !declaration.started
+                && declaration.enclosing.is_none()
+            {
+                declaration.enclosing = Some(context.current_function.clone());
             }
             line_code_count += 1;
             index += 1;
@@ -149,15 +147,15 @@ pub(crate) fn analyze_keyword(
             && previous_code(&tokens, index)
                 .is_some_and(|previous| tokens[previous].text == "async");
         if !token.in_string && token.text == keyword && (statement_start || async_declaration) {
-            pending = python_declaration(
-                &tokens,
-                index,
-                statement_indent,
-                context.current_line,
-            )
-            .or_else(|| {
-                invalid_python_declaration(&tokens, index, statement_indent, context.current_line)
-            });
+            pending = python_declaration(&tokens, index, statement_indent, context.current_line)
+                .or_else(|| {
+                    invalid_python_declaration(
+                        &tokens,
+                        index,
+                        statement_indent,
+                        context.current_line,
+                    )
+                });
         }
 
         let inline_docstring_start = inline_suite
@@ -604,16 +602,36 @@ fn python_standalone_string(tokens: &[Token], index: usize) -> bool {
     let Some(mut previous) = previous_code(tokens, index) else {
         return true;
     };
-    if !tokens[index].space_before && python_string_prefix(&tokens[previous].text).is_some() {
-        if let Some(before_prefix) = previous_code(tokens, previous) {
-            previous = before_prefix;
-        }
+    if !tokens[index].space_before
+        && python_string_prefix(&tokens[previous].text).is_some()
+        && let Some(before_prefix) = previous_code(tokens, previous)
+    {
+        previous = before_prefix;
     }
     !matches!(
         tokens[previous].text.as_str(),
-        "=" | "+=" | "-=" | "*=" | "/=" | "%=" | "//=" | "**=" | "&=" | "|="
-            | "^=" | "<<=" | ">>=" | "(" | "return" | "," | "[" | "+" | "-" | "*"
-            | "/" | "//" | "%"
+        "=" | "+="
+            | "-="
+            | "*="
+            | "/="
+            | "%="
+            | "//="
+            | "**="
+            | "&="
+            | "|="
+            | "^="
+            | "<<="
+            | ">>="
+            | "("
+            | "return"
+            | ","
+            | "["
+            | "+"
+            | "-"
+            | "*"
+            | "/"
+            | "//"
+            | "%"
     )
 }
 
@@ -742,8 +760,8 @@ fn mark_python_keywords(tokens: &mut [Token]) {
 
         let is_case = tokens[index].text == "case";
         let is_match = tokens[index].text == "match";
-        let follows_dot = previous_code(tokens, index)
-            .is_some_and(|previous| tokens[previous].text == ".");
+        let follows_dot =
+            previous_code(tokens, index).is_some_and(|previous| tokens[previous].text == ".");
         if is_case || is_match {
             let keyword = !tokens[index].in_string
                 && at_line_start
@@ -795,7 +813,8 @@ fn soft_keyword_header(tokens: &[Token], index: usize) -> bool {
             cursor += 1;
             continue;
         }
-        if token.is_whitespace() || token.is_comment() || !token.is_code() || is_continuation(token) {
+        if token.is_whitespace() || token.is_comment() || !token.is_code() || is_continuation(token)
+        {
             cursor += 1;
             continue;
         }
@@ -820,8 +839,22 @@ fn soft_keyword_header(tokens: &[Token], index: usize) -> bool {
 fn is_soft_keyword_variable_next(text: &str) -> bool {
     matches!(
         text,
-        "=" | "." | ":" | "," | "+=" | "-=" | "*=" | "/=" | "%=" | "//=" | "**="
-            | "&=" | "|=" | "^=" | "<<=" | ">>=" | ":="
+        "=" | "."
+            | ":"
+            | ","
+            | "+="
+            | "-="
+            | "*="
+            | "/="
+            | "%="
+            | "//="
+            | "**="
+            | "&="
+            | "|="
+            | "^="
+            | "<<="
+            | ">>="
+            | ":="
     )
 }
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -846,7 +879,13 @@ fn lex_python(source: &str) -> Vec<Token> {
     let mut segment_start = 0;
     while position < source.len() {
         if let Some((end, mut tokens)) = lex_string_at(source, position) {
-            flush_code(source, segment_start, position, &mut result, TokenRole::Code);
+            flush_code(
+                source,
+                segment_start,
+                position,
+                &mut result,
+                TokenRole::Code,
+            );
             result.append(&mut tokens);
             position = end;
             segment_start = position;
@@ -856,24 +895,40 @@ fn lex_python(source: &str) -> Vec<Token> {
         let rest = &source[position..];
         let character = rest.chars().next().expect("nonempty remainder");
         if character == '\r' && !rest.starts_with("\r\n") {
-            flush_code(source, segment_start, position, &mut result, TokenRole::Code);
+            flush_code(
+                source,
+                segment_start,
+                position,
+                &mut result,
+                TokenRole::Code,
+            );
             result.push(Token::with_kind("\r", TokenKind::Whitespace));
             position += 1;
             segment_start = position;
             continue;
         }
         if character == '#' {
-            flush_code(source, segment_start, position, &mut result, TokenRole::Code);
-            let end = rest
-                .find(['\r', '\n'])
-                .unwrap_or(rest.len());
+            flush_code(
+                source,
+                segment_start,
+                position,
+                &mut result,
+                TokenRole::Code,
+            );
+            let end = rest.find(['\r', '\n']).unwrap_or(rest.len());
             result.push(Token::with_kind(&rest[..end], TokenKind::Comment));
             position += end;
             segment_start = position;
             continue;
         }
         if character == '\\' && (rest.starts_with("\\\r\n") || rest.starts_with("\\\n")) {
-            flush_code(source, segment_start, position, &mut result, TokenRole::Code);
+            flush_code(
+                source,
+                segment_start,
+                position,
+                &mut result,
+                TokenRole::Code,
+            );
             let width = if rest.starts_with("\\\r\n") { 3 } else { 2 };
             push_token(&mut result, source, position, "\\\n", TokenRole::Code);
             position += width;
@@ -882,7 +937,13 @@ fn lex_python(source: &str) -> Vec<Token> {
         }
         position += character.len_utf8();
     }
-    flush_code(source, segment_start, source.len(), &mut result, TokenRole::Code);
+    flush_code(
+        source,
+        segment_start,
+        source.len(),
+        &mut result,
+        TokenRole::Code,
+    );
     result
 }
 
@@ -899,7 +960,8 @@ fn lex_string_at(source: &str, position: usize) -> Option<(usize, Vec<Token>)> {
         "'"
     };
     let (end, mut body) = if start.interpolated {
-        let (end, body) = read_interpolated_string(source, start.quote_start, delimiter, start.raw)?;
+        let (end, body) =
+            read_interpolated_string(source, start.quote_start, delimiter, start.raw)?;
         if start.template {
             (end, vec![Token::new(&source[start.quote_start..end])])
         } else {
@@ -1028,7 +1090,14 @@ fn read_interpolated_string(
             if !saw_field {
                 return Some((end, vec![Token::new(&source[quote_start..end])]));
             }
-            push_literal(&mut parts, source, literal_start, position, delimiter, TokenRole::Literal);
+            push_literal(
+                &mut parts,
+                source,
+                literal_start,
+                position,
+                delimiter,
+                TokenRole::Literal,
+            );
             if literal_start == position && ends_on_empty_line(&parts) {
                 push_empty_literal(&mut parts, delimiter, TokenRole::Literal);
             }
@@ -1041,7 +1110,14 @@ fn read_interpolated_string(
             continue;
         }
         if character == '{' {
-            push_literal(&mut parts, source, literal_start, position, delimiter, TokenRole::Literal);
+            push_literal(
+                &mut parts,
+                source,
+                literal_start,
+                position,
+                delimiter,
+                TokenRole::Literal,
+            );
             let (end, mut field) = read_field(source, position + 1, delimiter, raw)?;
             parts.append(&mut field);
             saw_field = true;
@@ -1074,18 +1150,36 @@ fn read_field(
         let rest = &source[position..];
         let character = rest.chars().next()?;
         if closers.is_empty() && character == '}' {
-            flush_code(source, segment_start, position, &mut parts, TokenRole::Expression);
+            flush_code(
+                source,
+                segment_start,
+                position,
+                &mut parts,
+                TokenRole::Expression,
+            );
             return Some((position + 1, parts));
         }
         if closers.is_empty() && character == ':' {
-            flush_code(source, segment_start, position, &mut parts, TokenRole::Expression);
+            flush_code(
+                source,
+                segment_start,
+                position,
+                &mut parts,
+                TokenRole::Expression,
+            );
             push_token(&mut parts, source, position, ":", TokenRole::Expression);
             let (end, mut format) = read_format(source, position + 1, delimiter, raw)?;
             parts.append(&mut format);
             return Some((end, parts));
         }
         if let Some((end, mut string_tokens)) = lex_string_at(source, position) {
-            flush_code(source, segment_start, position, &mut parts, TokenRole::Expression);
+            flush_code(
+                source,
+                segment_start,
+                position,
+                &mut parts,
+                TokenRole::Expression,
+            );
             for token in &mut string_tokens {
                 apply_token_role(token, TokenRole::Expression);
             }
@@ -1095,7 +1189,13 @@ fn read_field(
             continue;
         }
         if character == '#' {
-            flush_code(source, segment_start, position, &mut parts, TokenRole::Expression);
+            flush_code(
+                source,
+                segment_start,
+                position,
+                &mut parts,
+                TokenRole::Expression,
+            );
             let end = rest.find(['\r', '\n']).unwrap_or(rest.len());
             let mut comment = Token::with_kind(&rest[..end], TokenKind::Comment);
             apply_token_role(&mut comment, TokenRole::Expression);
@@ -1105,7 +1205,13 @@ fn read_field(
             continue;
         }
         if matches!(character, '\r' | '\n') {
-            flush_code(source, segment_start, position, &mut parts, TokenRole::Expression);
+            flush_code(
+                source,
+                segment_start,
+                position,
+                &mut parts,
+                TokenRole::Expression,
+            );
             let width = if rest.starts_with("\r\n") { 2 } else { 1 };
             let mut newline = Token::newline();
             apply_token_role(&mut newline, TokenRole::Expression);
@@ -1115,7 +1221,13 @@ fn read_field(
             continue;
         }
         if character == '\\' && (rest.starts_with("\\\r\n") || rest.starts_with("\\\n")) {
-            flush_code(source, segment_start, position, &mut parts, TokenRole::Expression);
+            flush_code(
+                source,
+                segment_start,
+                position,
+                &mut parts,
+                TokenRole::Expression,
+            );
             let width = if rest.starts_with("\\\r\n") { 3 } else { 2 };
             push_token(&mut parts, source, position, "\\\n", TokenRole::Expression);
             position += width;
@@ -1123,7 +1235,13 @@ fn read_field(
             continue;
         }
         if matches!(character, '(' | '[' | '{') {
-            flush_code(source, segment_start, position, &mut parts, TokenRole::Expression);
+            flush_code(
+                source,
+                segment_start,
+                position,
+                &mut parts,
+                TokenRole::Expression,
+            );
             push_token(
                 &mut parts,
                 source,
@@ -1142,7 +1260,13 @@ fn read_field(
             continue;
         }
         if matches!(character, ')' | ']' | '}') {
-            flush_code(source, segment_start, position, &mut parts, TokenRole::Expression);
+            flush_code(
+                source,
+                segment_start,
+                position,
+                &mut parts,
+                TokenRole::Expression,
+            );
             let expected = match character {
                 ')' => ")",
                 ']' => "]",
@@ -1228,24 +1352,19 @@ pub(crate) fn flush_code_with_tokenizer(
         return;
     }
     let mut tokens = tokenize(&source[start..end]);
-    if let Some(first) = tokens.first_mut() {
-        if first.is_code() && start > 0 {
-            first.space_before = source[..start]
-                .chars()
-                .next_back()
-                .is_some_and(char::is_whitespace);
-        }
+    if let Some(first) = tokens.first_mut()
+        && first.is_code()
+        && start > 0
+    {
+        first.space_before = source[..start]
+            .chars()
+            .next_back()
+            .is_some_and(char::is_whitespace);
     }
     output.append(&mut tokens);
 }
 
-fn flush_code(
-    source: &str,
-    start: usize,
-    end: usize,
-    output: &mut Vec<Token>,
-    role: TokenRole,
-) {
+fn flush_code(source: &str, start: usize, end: usize, output: &mut Vec<Token>, role: TokenRole) {
     let first_output = output.len();
     flush_code_with_tokenizer(source, start, end, output, tokenize_script);
     for token in &mut output[first_output..] {
@@ -1253,13 +1372,7 @@ fn flush_code(
     }
 }
 
-fn push_token(
-    output: &mut Vec<Token>,
-    source: &str,
-    position: usize,
-    text: &str,
-    role: TokenRole,
-) {
+fn push_token(output: &mut Vec<Token>, source: &str, position: usize, text: &str, role: TokenRole) {
     let mut token = Token::new(text);
     token.space_before = source[..position]
         .chars()
@@ -1332,10 +1445,11 @@ fn ends_on_empty_line(tokens: &[Token]) -> bool {
 
 fn after_escape(source: &str, position: usize, raw: bool) -> usize {
     let rest = &source[position..];
-    if !raw && rest.starts_with("\\N{") {
-        if let Some(end) = rest.find('}') {
-            return position + end + 1;
-        }
+    if !raw
+        && rest.starts_with("\\N{")
+        && let Some(end) = rest.find('}')
+    {
+        return position + end + 1;
     }
     let mut characters = rest.chars();
     let slash = characters.next().expect("escape starts with backslash");

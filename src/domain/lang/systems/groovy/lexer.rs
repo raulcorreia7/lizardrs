@@ -1,20 +1,40 @@
 use crate::lex::{Token, TokenKind};
 
 const KEYWORDS: &[&str] = &[
-    "if", "else", "for", "while", "do", "switch", "case", "default", "try", "catch",
-    "finally", "class", "interface", "enum", "trait", "record", "new", "def", "in",
-    "return", "break", "continue", "throw", "assert",
+    "if",
+    "else",
+    "for",
+    "while",
+    "do",
+    "switch",
+    "case",
+    "default",
+    "try",
+    "catch",
+    "finally",
+    "class",
+    "interface",
+    "enum",
+    "trait",
+    "record",
+    "new",
+    "def",
+    "in",
+    "return",
+    "break",
+    "continue",
+    "throw",
+    "assert",
 ];
 const MEMBER_ACCESS: &[&str] = &[".", "?.", "*.", ".&", ".@", "?.@", "::"];
 const REGEX_AFTER_WORDS: &[&str] = &[
     "return", "case", "in", "assert", "throw", "else", "yield", "when",
 ];
 const OPERATORS: &[&str] = &[
-    "?.@", "?.", "?[", "?:", "?=", "*.", ".&", ".@", "<<=", ">>=", "===", "!==",
-    "||", "&&", "==", "!=", "<=", ">=", "->", "=>", "++", "--", "+=", "-=", "...",
-    ":=", "::", "**", "+", "-", "*", "/=", "^=", "&=", "|=", "/", "<", ">", "=",
-    "!", "&", "|", "^", "%", "~", "?", ":", ".", ",", ";", "(", ")", "[", "]",
-    "{", "}", "@", "#", "\\",
+    "?.@", "?.", "?[", "?:", "?=", "*.", ".&", ".@", "<<=", ">>=", "===", "!==", "||", "&&", "==",
+    "!=", "<=", ">=", "->", "=>", "++", "--", "+=", "-=", "...", ":=", "::", "**", "+", "-", "*",
+    "/=", "^=", "&=", "|=", "/", "<", ">", "=", "!", "&", "|", "^", "%", "~", "?", ":", ".", ",",
+    ";", "(", ")", "[", "]", "{", "}", "@", "#", "\\",
 ];
 
 pub fn tokenize(source: &str) -> Vec<Token> {
@@ -31,7 +51,12 @@ pub fn tokenize(source: &str) -> Vec<Token> {
     tokens
 }
 
-fn code_tokens(source: &str, mut position: usize, interpolation: bool, output: &mut Vec<Token>) -> usize {
+fn code_tokens(
+    source: &str,
+    mut position: usize,
+    interpolation: bool,
+    output: &mut Vec<Token>,
+) -> usize {
     let mut previous: Option<Token> = None;
     let mut brackets = Vec::new();
     while position < source.len() {
@@ -58,9 +83,10 @@ fn code_tokens(source: &str, mut position: usize, interpolation: bool, output: &
             token = token.with_in_string();
         }
         if is_keyword(&text)
-            && (previous.as_ref().is_some_and(|previous| {
-                MEMBER_ACCESS.contains(&previous.text.as_str())
-            }) || map_key_colon(source, end))
+            && (previous
+                .as_ref()
+                .is_some_and(|previous| MEMBER_ACCESS.contains(&previous.text.as_str()))
+                || map_key_colon(source, end))
         {
             let mut member = Token::member(text.clone());
             member.space_before = token.space_before;
@@ -103,13 +129,18 @@ fn starts_slashy_string(previous: Option<&Token>) -> bool {
     };
     let text = previous.text.as_str();
     if matches!(text, ")" | "]" | "}" | "++" | "--")
-        || text.chars().next().is_some_and(|character| matches!(character, '\'' | '"'))
+        || text
+            .chars()
+            .next()
+            .is_some_and(|character| matches!(character, '\'' | '"'))
     {
         return false;
     }
-    if text.chars().next().is_some_and(|character| {
-        character.is_alphanumeric() || matches!(character, '_' | '$')
-    }) {
+    if text
+        .chars()
+        .next()
+        .is_some_and(|character| character.is_alphanumeric() || matches!(character, '_' | '$'))
+    {
         return REGEX_AFTER_WORDS.contains(&text);
     }
     true
@@ -235,20 +266,23 @@ fn quoted_token(source: &str, start: usize, end: usize, opener: usize) -> Token 
 
 fn scan_code_token(source: &str, start: usize) -> Option<(Token, usize)> {
     let rest = &source[start..];
-    if rest.starts_with("/*") {
-        if let Some(relative) = rest[2..].find("*/") {
-            let end = start + 2 + relative + 2;
-            return Some((token(source, start, end, TokenKind::Comment), end));
-        }
-    }
-    if rest.starts_with("//") {
-        let end = rest.find('\n').map(|index| start + index).unwrap_or(source.len());
+    if rest.starts_with("/*")
+        && let Some(relative) = rest[2..].find("*/")
+    {
+        let end = start + 2 + relative + 2;
         return Some((token(source, start, end, TokenKind::Comment), end));
     }
-    if rest.starts_with("'''") {
-        if let Some(end) = triple_single_end(source, start) {
-            return Some((token(source, start, end, TokenKind::Code), end));
-        }
+    if rest.starts_with("//") {
+        let end = rest
+            .find('\n')
+            .map(|index| start + index)
+            .unwrap_or(source.len());
+        return Some((token(source, start, end, TokenKind::Comment), end));
+    }
+    if rest.starts_with("'''")
+        && let Some(end) = triple_single_end(source, start)
+    {
+        return Some((token(source, start, end, TokenKind::Code), end));
     }
     if rest.starts_with("\"\"\"") {
         let end = start + 3;
@@ -267,28 +301,29 @@ fn scan_code_token(source: &str, start: usize) -> Option<(Token, usize)> {
     if is_word(character) || character == '$' {
         let end = word_end(source, start);
         let word = &source[start..end];
-        if character.is_ascii_digit() && !word.contains('$') {
-            if let Some(end) = number_end(source, start) {
-                return Some((token(source, start, end, TokenKind::Code), end));
-            }
+        if character.is_ascii_digit()
+            && !word.contains('$')
+            && let Some(end) = number_end(source, start)
+        {
+            return Some((token(source, start, end, TokenKind::Code), end));
         }
         return Some((token(source, start, end, TokenKind::Code), end));
     }
-    if character == '\'' {
-        if let Some(end) = single_quote_end(source, start) {
-            return Some((token(source, start, end, TokenKind::Code), end));
-        }
+    if character == '\''
+        && let Some(end) = single_quote_end(source, start)
+    {
+        return Some((token(source, start, end, TokenKind::Code), end));
     }
     if character == '#' {
         let end = start + 1;
         return Some((token(source, start, end, TokenKind::Code), end));
     }
-    if character == '<' {
-        if let Some((end, question)) = parse_type_arguments(source, start, 3) {
-            if question && end > start {
-                return Some((token(source, start, end, TokenKind::Code), end));
-            }
-        }
+    if character == '<'
+        && let Some((end, question)) = parse_type_arguments(source, start, 3)
+        && question
+        && end > start
+    {
+        return Some((token(source, start, end, TokenKind::Code), end));
     }
     if rest.starts_with("\\\n") {
         let end = start + 2;
@@ -334,7 +369,10 @@ fn is_word(character: char) -> bool {
 
 fn word_end(source: &str, mut position: usize) -> usize {
     while position < source.len() {
-        let character = source[position..].chars().next().expect("nonempty remainder");
+        let character = source[position..]
+            .chars()
+            .next()
+            .expect("nonempty remainder");
         if !is_word(character) && character != '$' {
             break;
         }
@@ -346,7 +384,10 @@ fn word_end(source: &str, mut position: usize) -> usize {
 fn number_end(source: &str, start: usize) -> Option<usize> {
     let mut position = start;
     while position < source.len() {
-        let character = source[position..].chars().next().expect("nonempty remainder");
+        let character = source[position..]
+            .chars()
+            .next()
+            .expect("nonempty remainder");
         if is_word(character) {
             position += character.len_utf8();
             continue;
@@ -370,7 +411,10 @@ fn number_end(source: &str, start: usize) -> Option<usize> {
 fn single_quote_end(source: &str, start: usize) -> Option<usize> {
     let mut position = start + 1;
     while position < source.len() {
-        let character = source[position..].chars().next().expect("nonempty remainder");
+        let character = source[position..]
+            .chars()
+            .next()
+            .expect("nonempty remainder");
         if character == '\\' {
             position += 1;
             if let Some(next) = source[position..].chars().next() {
@@ -408,7 +452,10 @@ fn triple_single_end(source: &str, start: usize) -> Option<usize> {
 
 fn map_key_colon(source: &str, mut position: usize) -> bool {
     while position < source.len() {
-        let character = source[position..].chars().next().expect("nonempty remainder");
+        let character = source[position..]
+            .chars()
+            .next()
+            .expect("nonempty remainder");
         if !matches!(character, ' ' | '\t') {
             break;
         }
@@ -423,7 +470,10 @@ fn is_keyword(text: &str) -> bool {
 
 fn skip_whitespace(source: &str, mut position: usize) -> usize {
     while position < source.len() {
-        let character = source[position..].chars().next().expect("nonempty remainder");
+        let character = source[position..]
+            .chars()
+            .next()
+            .expect("nonempty remainder");
         if !character.is_whitespace() {
             break;
         }
@@ -440,7 +490,10 @@ fn skip_annotations(source: &str, mut position: usize) -> usize {
         position += 1;
         let start = position;
         while position < source.len() {
-            let character = source[position..].chars().next().expect("nonempty remainder");
+            let character = source[position..]
+                .chars()
+                .next()
+                .expect("nonempty remainder");
             if !is_word(character) && character != '.' {
                 break;
             }
@@ -464,11 +517,7 @@ fn keyword_at(source: &str, position: usize, keyword: &str) -> bool {
         .is_none_or(|character| !is_word(character))
 }
 
-fn parse_type_arguments(
-    source: &str,
-    start: usize,
-    depth: usize,
-) -> Option<(usize, bool)> {
+fn parse_type_arguments(source: &str, start: usize, depth: usize) -> Option<(usize, bool)> {
     if !source[start..].starts_with('<') {
         return None;
     }
@@ -490,11 +539,7 @@ fn parse_type_arguments(
     }
 }
 
-fn parse_type_argument(
-    source: &str,
-    start: usize,
-    depth: usize,
-) -> Option<(usize, bool)> {
+fn parse_type_argument(source: &str, start: usize, depth: usize) -> Option<(usize, bool)> {
     let mut position = skip_whitespace(source, start);
     let annotated = skip_annotations(source, position);
     if source[annotated..].starts_with('?') {
@@ -507,7 +552,11 @@ fn parse_type_argument(
             } else {
                 position + "super".len()
             };
-            let bound = parse_type(source, skip_whitespace(source, keyword_end), depth.saturating_sub(1))?;
+            let bound = parse_type(
+                source,
+                skip_whitespace(source, keyword_end),
+                depth.saturating_sub(1),
+            )?;
             position = bound.0;
             return Some((skip_whitespace(source, position), question || bound.1));
         }
@@ -536,12 +585,19 @@ fn parse_type_argument(
 fn parse_type(source: &str, start: usize, depth: usize) -> Option<(usize, bool)> {
     let mut position = skip_annotations(source, start);
     if keyword_at(source, position, "in") || keyword_at(source, position, "out") {
-        let width = if keyword_at(source, position, "in") { 2 } else { 3 };
+        let width = if keyword_at(source, position, "in") {
+            2
+        } else {
+            3
+        };
         position = skip_whitespace(source, position + width);
     }
     let word_start = position;
     while position < source.len() {
-        let character = source[position..].chars().next().expect("nonempty remainder");
+        let character = source[position..]
+            .chars()
+            .next()
+            .expect("nonempty remainder");
         if !is_word(character) && character != '.' {
             break;
         }
@@ -553,10 +609,10 @@ fn parse_type(source: &str, start: usize, depth: usize) -> Option<(usize, bool)>
     let mut question = false;
     if depth > 0 {
         let nested = skip_whitespace(source, position);
-        if source[nested..].starts_with('<') {
-            if let Some((end, _)) = parse_type_arguments(source, nested, depth) {
-                position = end;
-            }
+        if source[nested..].starts_with('<')
+            && let Some((end, _)) = parse_type_arguments(source, nested, depth)
+        {
+            position = end;
         }
     }
     loop {

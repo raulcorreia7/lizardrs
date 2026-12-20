@@ -275,7 +275,10 @@ fn tokenize(source: &str) -> Vec<Token> {
             }
             result.push(Token::new(&source[start..i]));
         } else if ch.is_whitespace() {
-            result.push(Token::with_kind(&source[i..i + ch_len], TokenKind::Whitespace));
+            result.push(Token::with_kind(
+                &source[i..i + ch_len],
+                TokenKind::Whitespace,
+            ));
             i += ch_len;
         } else {
             result.push(Token::new(&source[i..i + ch_len]));
@@ -460,10 +463,8 @@ impl FortranMachine {
                     return;
                 }
                 State::IgnoreNext => {
-                    let prev_same_line = self
-                        .last_token
-                        .as_deref()
-                        .is_some_and(is_same_line_ignore);
+                    let prev_same_line =
+                        self.last_token.as_deref().is_some_and(is_same_line_ignore);
                     self.state = State::Global;
                     if prev_same_line && was_newline {
                         continue;

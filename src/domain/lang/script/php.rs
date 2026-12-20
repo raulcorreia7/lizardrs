@@ -1,9 +1,9 @@
+use crate::domain::context::AnalysisContext;
+use crate::domain::lang::ReaderSpec;
 use crate::domain::lang::brace::function_body_open;
 use crate::domain::lang::common::{is_code, matching_delimiter, next_code, previous_code};
 use crate::domain::lang::let_item::fold_into_enclosing_function;
-use crate::domain::context::AnalysisContext;
-use crate::domain::lang::ReaderSpec;
-use crate::lex::{tokenize_with_options, Token, TokenizeOptions};
+use crate::lex::{Token, TokenizeOptions, tokenize_with_options};
 
 pub static SPEC: ReaderSpec = ReaderSpec {
     extensions: &["php"],
@@ -200,7 +200,10 @@ impl<'a> PhpAnalyzer<'a> {
         self.context.current_line = actual_line;
         for parameter in parameters {
             if !self.context.current_function.full_parameters.is_empty() {
-                self.context.current_function.full_parameters.push(String::new());
+                self.context
+                    .current_function
+                    .full_parameters
+                    .push(String::new());
             }
             self.context.parameter(&parameter, None);
         }
@@ -308,16 +311,13 @@ fn php_type_scopes(tokens: &[Token]) -> Vec<PhpTypeScope> {
         if token.is_code() && !token.in_string {
             match token.text.as_str() {
                 "{" => {
-                    open_types.push(
-                        pending_type
-                            .take()
-                            .filter(|name| !name.is_empty())
-                            .map(|name| PhpOpenType {
-                                name,
-                                start_line: line,
-                                start_index: index,
-                            }),
-                    );
+                    open_types.push(pending_type.take().filter(|name| !name.is_empty()).map(
+                        |name| PhpOpenType {
+                            name,
+                            start_line: line,
+                            start_index: index,
+                        },
+                    ));
                 }
                 "}" => {
                     if let Some(Some(open)) = open_types.pop() {
@@ -358,8 +358,21 @@ fn php_type_declaration(tokens: &[Token], index: usize) -> bool {
     };
     !matches!(
         tokens[previous].text.as_str(),
-        "::" | "->" | "?->" | "=" | "," | "(" | "[" | "string" | "int" | "float"
-            | "bool" | "array" | "object" | "mixed" | "callable" | "iterable"
+        "::" | "->"
+            | "?->"
+            | "="
+            | ","
+            | "("
+            | "["
+            | "string"
+            | "int"
+            | "float"
+            | "bool"
+            | "array"
+            | "object"
+            | "mixed"
+            | "callable"
+            | "iterable"
     )
 }
 
@@ -406,11 +419,7 @@ fn normalize_php_functions(
     }
 }
 
-fn php_declaration(
-    tokens: &[Token],
-    keyword: usize,
-    start_line: i64,
-) -> Option<PendingFunction> {
+fn php_declaration(tokens: &[Token], keyword: usize, start_line: i64) -> Option<PendingFunction> {
     let mut name_index = next_code(tokens, keyword + 1)?;
     if tokens[name_index].text == "&" {
         name_index = next_code(tokens, name_index + 1)?;
@@ -483,16 +492,17 @@ fn normalize_php_closures(
         let Some(body_close) = closure.body_close else {
             continue;
         };
-        let Some((target, _)) = context
-            .fileinfo
-            .function_list
-            .iter()
-            .enumerate()
-            .find(|(target, function)| {
-                !used.contains(target)
-                    && function.start_line == closure.start_line
-                    && function.name == closure.name
-            })
+        let Some((target, _)) =
+            context
+                .fileinfo
+                .function_list
+                .iter()
+                .enumerate()
+                .find(|(target, function)| {
+                    !used.contains(target)
+                        && function.start_line == closure.start_line
+                        && function.name == closure.name
+                })
         else {
             continue;
         };
@@ -514,9 +524,33 @@ fn normalize_php_closures(
         let text = tokens[next].text.as_str();
         let continues = matches!(
             text,
-            "(" | "[" | "->" | "?->" | "::" | "?" | "?:" | "??" | "&&" | "||" | "=="
-                | "===" | "!=" | "!==" | "<" | ">" | "<=" | ">=" | "%" | "*" | "**" | "/"
-                | "+" | "-" | "." | "&" | "|" | "^"
+            "(" | "["
+                | "->"
+                | "?->"
+                | "::"
+                | "?"
+                | "?:"
+                | "??"
+                | "&&"
+                | "||"
+                | "=="
+                | "==="
+                | "!="
+                | "!=="
+                | "<"
+                | ">"
+                | "<="
+                | ">="
+                | "%"
+                | "*"
+                | "**"
+                | "/"
+                | "+"
+                | "-"
+                | "."
+                | "&"
+                | "|"
+                | "^"
         ) || text.eq_ignore_ascii_case("instanceof");
         let word_operator = matches!(text.to_ascii_lowercase().as_str(), "and" | "or" | "xor");
         if !continues || word_operator {
@@ -664,7 +698,10 @@ fn php_scan(source: &str) -> PhpScan {
                 let character = rest.chars().next().expect("nonempty PHP string");
                 position += character.len_utf8();
                 if character == '\\' && position < source.len() {
-                    let escaped = source[position..].chars().next().expect("nonempty PHP escape");
+                    let escaped = source[position..]
+                        .chars()
+                        .next()
+                        .expect("nonempty PHP escape");
                     position += escaped.len_utf8();
                 } else if character == quote {
                     state = PhpTagState::Code;
@@ -764,7 +801,9 @@ fn php_heredoc_end(source: &str, start: usize) -> Option<usize> {
 }
 
 fn tokenize_php_segment(segment: &str, options: TokenizeOptions) -> Vec<Token> {
-    let protected = segment.contains("#[").then(|| segment.replace("#[", "\u{1}["));
+    let protected = segment
+        .contains("#[")
+        .then(|| segment.replace("#[", "\u{1}["));
     let tokens = tokenize_with_options(protected.as_deref().unwrap_or(segment), options);
     if protected.is_some() {
         tokens
@@ -793,13 +832,13 @@ fn tokenize_php_code(
             continue;
         }
         let mut segment = tokenize_php_segment(&code[cursor..start], options);
-        if cursor > 0 {
-            if let Some(first) = segment.first_mut() {
-                first.space_before = code[..cursor]
-                    .chars()
-                    .next_back()
-                    .is_some_and(char::is_whitespace);
-            }
+        if cursor > 0
+            && let Some(first) = segment.first_mut()
+        {
+            first.space_before = code[..cursor]
+                .chars()
+                .next_back()
+                .is_some_and(char::is_whitespace);
         }
         result.extend(segment);
         let mut token = Token::new(&code[start..end]);
@@ -811,13 +850,13 @@ fn tokenize_php_code(
         cursor = end;
     }
     let mut segment = tokenize_php_segment(&code[cursor..], options);
-    if cursor > 0 {
-        if let Some(first) = segment.first_mut() {
-            first.space_before = code[..cursor]
-                .chars()
-                .next_back()
-                .is_some_and(char::is_whitespace);
-        }
+    if cursor > 0
+        && let Some(first) = segment.first_mut()
+    {
+        first.space_before = code[..cursor]
+            .chars()
+            .next_back()
+            .is_some_and(char::is_whitespace);
     }
     result.extend(segment);
     result
@@ -827,7 +866,11 @@ fn split_php_numeric_tokens(tokens: Vec<Token>) -> Vec<Token> {
     let mut result = Vec::new();
     for token in tokens {
         if !token.is_code()
-            || !token.text.chars().next().is_some_and(|c| c.is_ascii_digit())
+            || !token
+                .text
+                .chars()
+                .next()
+                .is_some_and(|c| c.is_ascii_digit())
             || !token.text.contains('.')
         {
             result.push(token);
@@ -926,19 +969,45 @@ fn preprocess_php(mut tokens: Vec<Token>) -> Vec<Token> {
         let index = significant[position];
         if !matches!(
             tokens[index].text.as_str(),
-            "if" | "elseif" | "else" | "for" | "foreach" | "while" | "do" | "try"
-                | "catch" | "switch" | "finally" | "match" | "case" | "class" | "trait"
-                | "use" | "function" | "break" | "continue" | "goto" | "&&" | "||" | "?"
+            "if" | "elseif"
+                | "else"
+                | "for"
+                | "foreach"
+                | "while"
+                | "do"
+                | "try"
+                | "catch"
+                | "switch"
+                | "finally"
+                | "match"
+                | "case"
+                | "class"
+                | "trait"
+                | "use"
+                | "function"
+                | "break"
+                | "continue"
+                | "goto"
+                | "&&"
+                | "||"
+                | "?"
         ) {
             continue;
         }
-        let previous = position.checked_sub(1).map(|previous| significant[previous]);
+        let previous = position
+            .checked_sub(1)
+            .map(|previous| significant[previous]);
         let member_access = previous.is_some_and(|previous| {
-            matches!(tokens[previous].text.as_str(), "->" | "?->" | "::" | "function")
+            matches!(
+                tokens[previous].text.as_str(),
+                "->" | "?->" | "::" | "function"
+            )
         });
-        let named_argument = previous.is_some_and(|previous| {
-            matches!(tokens[previous].text.as_str(), "(" | ",")
-        }) && significant.get(position + 1).is_some_and(|next| tokens[*next].text == ":");
+        let named_argument = previous
+            .is_some_and(|previous| matches!(tokens[previous].text.as_str(), "(" | ","))
+            && significant
+                .get(position + 1)
+                .is_some_and(|next| tokens[*next].text == ":");
         if member_access || named_argument {
             tokens[index].member_name = true;
         }

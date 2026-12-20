@@ -45,8 +45,10 @@ impl ReferenceClassifier {
         if !token.is_code() {
             return 0;
         }
-        let countable =
-            self.inner.count_and && token.text == "&&" && !token.ignored_condition && !token.member_name;
+        let countable = self.inner.count_and
+            && token.text == "&&"
+            && !token.ignored_condition
+            && !token.member_name;
         let text = token.text.as_str();
         self.inner.adjustment = 0;
         if self.inner.events.contains(text) {
@@ -106,6 +108,18 @@ impl<'a> BorrowedReferenceClassifier<'a> {
             current_lambda: None,
             adjustment: 0,
         }
+    }
+
+    /// Returns `true` without entering the state machine when `text` cannot trigger any
+    /// transition in the current `Events` mask (99%+ of C/C++ tokens).
+    #[inline]
+    pub fn fast_pass(&mut self, text: &'a str) -> bool {
+        if !self.events.contains(text) {
+            self.before_last = self.last;
+            self.last = text;
+            return true;
+        }
+        false
     }
 
     #[inline]
@@ -204,8 +218,7 @@ impl<'b> BorrowedView<'b> {
         if *self.deduction == Deduction::Unknown {
             *self.deduction = Deduction::True;
             if matches!(self.before_last, "return" | "=" | "(")
-                || (!previous_text.is_empty()
-                    && previous_text.bytes().all(|b| b.is_ascii_digit()))
+                || (!previous_text.is_empty() && previous_text.bytes().all(|b| b.is_ascii_digit()))
             {
                 *self.deduction = Deduction::PossibleCall;
             }
@@ -245,10 +258,11 @@ impl<'b> BorrowedView<'b> {
         if is_reference_end(text) && (self.last != "..." || matches!(text, ">" | ",")) {
             self.deduct();
             *self.deduction = Deduction::False;
-        } else if self.current_lambda_in_parameter() && is_identifier(text) {
-            if let Some(idx) = *self.current_lambda {
-                self.headers[idx].references += 1;
-            }
+        } else if self.current_lambda_in_parameter()
+            && is_identifier(text)
+            && let Some(idx) = *self.current_lambda
+        {
+            self.headers[idx].references += 1;
         }
         self.continue_reference(text, countable_and);
     }
@@ -398,10 +412,10 @@ impl<'b> BorrowedView<'b> {
         } else if self.events.contains(text) {
             self.dispatch(text, countable_and);
         }
-        if header.is_some() {
-            if let Some(current) = *self.current_lambda {
-                self.track_lambda(current);
-            }
+        if header.is_some()
+            && let Some(current) = *self.current_lambda
+        {
+            self.track_lambda(current);
         }
     }
 
@@ -567,28 +581,22 @@ impl LambdaHeader {
                 return Some(0);
             }
         }
-        if matches!(token, ")" | "]" | "}")
-            || (self.section == Section::Parameters && token == "=")
+        if matches!(token, ")" | "]" | "}") || (self.section == Section::Parameters && token == "=")
         {
             return Some(0);
         }
         if at_outer_group && token == ";" && groups.last() != Some(&'}') {
             return Some(0);
         }
-        if self.section == Section::Capture
-            && token == "["
-            && previous == "["
-            && at_outer_group
-        {
+        if self.section == Section::Capture && token == "[" && previous == "[" && at_outer_group {
             return Some(0);
         }
-        if let Some(close) = group_close(token) {
-            if token != "<"
+        if let Some(close) = group_close(token)
+            && (token != "<"
                 || groups.last() == Some(&'>')
-                || (self.section == Section::Parameters && at_outer_group)
-            {
-                groups.push(close);
-            }
+                || (self.section == Section::Parameters && at_outer_group))
+        {
+            groups.push(close);
         }
         None
     }
@@ -688,7 +696,10 @@ fn is_reference_scan_token(text: &str) -> bool {
 
 #[inline]
 fn is_lambda_group_token(text: &str) -> bool {
-    matches!(text, "[" | "]" | "(" | ")" | "{" | "}" | "<" | ">" | ";" | "=")
+    matches!(
+        text,
+        "[" | "]" | "(" | ")" | "{" | "}" | "<" | ">" | ";" | "="
+    )
 }
 
 fn is_lambda_before(text: &str) -> bool {
@@ -757,8 +768,6 @@ fn group_close(text: &str) -> Option<char> {
 
 fn is_identifier(text: &str) -> bool {
     let mut chars = text.chars();
-    chars
-        .next()
-        .is_some_and(|c| c.is_alphabetic() || c == '_')
+    chars.next().is_some_and(|c| c.is_alphabetic() || c == '_')
         && chars.all(|c| c.is_alphanumeric() || c == '_')
 }

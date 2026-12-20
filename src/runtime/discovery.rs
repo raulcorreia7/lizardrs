@@ -1,4 +1,4 @@
-use crate::domain::lang::{reader_for_filename, ReaderSpec};
+use crate::domain::lang::{ReaderSpec, reader_for_filename};
 use crate::lex::scan::{has_byte, normalize_newlines_into, word_hash64};
 use std::collections::BTreeSet;
 use std::fs;
@@ -64,13 +64,14 @@ pub fn discover_candidate_paths(
     } else {
         None
     };
+    let multi_root = paths.len() > 1;
     let mut seen = BTreeSet::new();
     let mut result = Vec::new();
 
     for path in paths {
         let path_buf = PathBuf::from(path);
         if path_buf.is_file() {
-            if seen.insert(path.clone()) {
+            if !multi_root || seen.insert(path.clone()) {
                 result.push(CandidateFile {
                     path: path.clone(),
                     dedup: false,
@@ -80,16 +81,23 @@ pub fn discover_candidate_paths(
         }
 
         let mut files = Vec::new();
-        let mut ancestors = Vec::new();
-        collect_files(&path_buf, &mut ancestors, &mut files);
+        let mut dir_stack = Vec::new();
+        let mut symlink_ancestors: Option<Vec<(u64, u64)>> = None;
+        collect_files(
+            &path_buf,
+            false,
+            &mut dir_stack,
+            &mut symlink_ancestors,
+            &mut files,
+        );
         files.sort();
+        result.reserve(files.len());
         for file in files {
             // Fast extension-first check on filename BEFORE allocating String / checking gitignore.
             let filename_os = file.file_name().and_then(|s| s.to_str());
             let maybe_reader = filename_os.and_then(reader_for_filename);
             if let Some(reader) = maybe_reader {
                 if !supports(reader, languages) {
-                    // Only explicit paths can override language filter.
                     let name = file.to_string_lossy();
                     if !explicit.contains(name.as_ref()) {
                         continue;
@@ -103,7 +111,7 @@ pub fn discover_candidate_paths(
             }
 
             let name = file.to_string_lossy().into_owned();
-            if explicit.contains(name.as_str()) {
+            if multi_root && explicit.contains(name.as_str()) {
                 if seen.insert(name.clone()) {
                     result.push(CandidateFile {
                         path: name,
@@ -116,11 +124,13 @@ pub fn discover_candidate_paths(
                 && exclude_patterns
                     .iter()
                     .any(|pattern| fnmatch(&name, pattern)))
-                || gitignore.as_ref().is_some_and(|ignore| ignore.matches(&file))
+                || gitignore
+                    .as_ref()
+                    .is_some_and(|ignore| ignore.matches(&file))
             {
                 continue;
             }
-            if seen.insert(name.clone()) {
+            if !multi_root || seen.insert(name.clone()) {
                 result.push(CandidateFile {
                     path: name,
                     dedup: true,
@@ -187,50 +197,72 @@ fn directory_id(_path: &Path) -> Option<(u64, u64)> {
     None
 }
 
-fn collect_files(directory: &Path, ancestors: &mut Vec<(u64, u64)>, output: &mut Vec<PathBuf>) {
-    let dir_id = directory_id(directory);
-    if let Some(id) = dir_id {
-        if ancestors.contains(&id) {
+fn collect_files(
+    directory: &Path,
+    entered_via_symlink: bool,
+    dir_stack: &mut Vec<PathBuf>,
+    ancestors: &mut Option<Vec<(u64, u64)>>,
+    output: &mut Vec<PathBuf>,
+) {
+    // Only incur `stat()` syscalls for cycle tracking once a directory symlink is actually seen.
+    let mut pushed_id = false;
+    if entered_via_symlink && ancestors.is_none() {
+        let mut ids = Vec::with_capacity(dir_stack.len() + 1);
+        for parent in dir_stack.iter() {
+            if let Some(id) = directory_id(parent) {
+                ids.push(id);
+            }
+        }
+        *ancestors = Some(ids);
+    }
+    if let Some(ids) = ancestors.as_mut()
+        && let Some(id) = directory_id(directory)
+    {
+        if ids.contains(&id) {
             return;
         }
-        ancestors.push(id);
+        ids.push(id);
+        pushed_id = true;
     }
+    dir_stack.push(directory.to_path_buf());
     let Ok(entries) = fs::read_dir(directory) else {
-        if dir_id.is_some() {
-            ancestors.pop();
+        dir_stack.pop();
+        if pushed_id && let Some(ids) = ancestors.as_mut() {
+            ids.pop();
         }
         return;
     };
-    let mut directories = Vec::new();
+    let mut directories: Vec<(PathBuf, bool)> = Vec::new();
     let mut files = Vec::new();
     for entry in entries.flatten() {
         let path = entry.path();
         if let Ok(ft) = entry.file_type() {
             if ft.is_dir() {
-                directories.push(path);
+                directories.push((path, false));
             } else if ft.is_file() {
                 files.push(path);
             } else if ft.is_symlink() {
                 if path.is_dir() {
-                    directories.push(path);
+                    directories.push((path, true));
                 } else if path.is_file() {
                     files.push(path);
                 }
             }
         } else if path.is_dir() {
-            directories.push(path);
+            directories.push((path, true));
         } else if path.is_file() {
             files.push(path);
         }
     }
-    directories.sort();
+    directories.sort_by(|a, b| a.0.cmp(&b.0));
     files.sort();
-    for subdirectory in directories {
-        collect_files(&subdirectory, ancestors, output);
+    for (subdirectory, is_sym) in directories {
+        collect_files(&subdirectory, is_sym, dir_stack, ancestors, output);
     }
     output.extend(files);
-    if dir_id.is_some() {
-        ancestors.pop();
+    dir_stack.pop();
+    if pushed_id && let Some(ids) = ancestors.as_mut() {
+        ids.pop();
     }
 }
 
@@ -336,7 +368,8 @@ impl Gitignore {
             let matched = if rule.has_slash {
                 fnmatch(rel, &rule.pattern) || fnmatch(rel, &rule.slash_star)
             } else {
-                rel.split('/').any(|component| fnmatch(component, &rule.pattern))
+                rel.split('/')
+                    .any(|component| fnmatch(component, &rule.pattern))
             };
             if matched {
                 ignored = !rule.negative;

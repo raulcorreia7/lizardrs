@@ -218,9 +218,7 @@ pub(crate) fn cpp_raw_string_end(source: &str) -> Option<usize> {
             if character == '(' {
                 break delimiter_end + 1;
             }
-            if character.is_whitespace()
-                || matches!(character, ')' | '\\')
-                || delimiter_chars == 16
+            if character.is_whitespace() || matches!(character, ')' | '\\') || delimiter_chars == 16
             {
                 return None;
             }

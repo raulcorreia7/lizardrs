@@ -67,10 +67,10 @@ impl ArmTracker {
                 false
             }
             "->" | "|" => {
-                if let Some(scope) = self.scopes.last_mut() {
-                    if scope.depth == depth {
-                        return scope.arm_token(token);
-                    }
+                if let Some(scope) = self.scopes.last_mut()
+                    && scope.depth == depth
+                {
+                    return scope.arm_token(token);
                 }
                 false
             }

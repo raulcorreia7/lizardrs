@@ -1,7 +1,7 @@
-use crate::domain::lang::common::merge_suffixes;
 use crate::domain::context::AnalysisContext;
 use crate::domain::lang::ReaderSpec;
-use crate::lex::{tokenize_with_options, Token, TokenizeOptions, TokenKind};
+use crate::domain::lang::common::merge_suffixes;
+use crate::lex::{Token, TokenKind, TokenizeOptions, tokenize_with_options};
 
 pub static SPEC: ReaderSpec = ReaderSpec {
     extensions: &["kt", "kts"],
@@ -14,7 +14,9 @@ pub static SPEC: ReaderSpec = ReaderSpec {
 };
 
 fn tokenize(source: &str) -> Vec<Token> {
-    let protected_source = source.contains("\"\"\"").then(|| protect_kotlin_raw_strings(source));
+    let protected_source = source
+        .contains("\"\"\"")
+        .then(|| protect_kotlin_raw_strings(source));
     let source = protected_source.as_deref().unwrap_or(source);
     let tokens = tokenize_with_options(
         source,
@@ -149,7 +151,10 @@ fn protect_kotlin_raw_strings(source: &str) -> String {
             }
             KotlinRawState::RawString => {
                 if rest.starts_with('"') {
-                    let run = rest.chars().take_while(|character| *character == '"').count();
+                    let run = rest
+                        .chars()
+                        .take_while(|character| *character == '"')
+                        .count();
                     if run >= 3 {
                         for _ in 0..run - 3 {
                             output.push(KOTLIN_RAW_QUOTE_SENTINEL);
@@ -188,7 +193,11 @@ fn split_kotlin_numbers(tokens: Vec<Token>) -> Vec<Token> {
         }
         if !token.is_code()
             || token.in_string
-            || !token.text.chars().next().is_some_and(|character| character.is_ascii_digit())
+            || !token
+                .text
+                .chars()
+                .next()
+                .is_some_and(|character| character.is_ascii_digit())
             || !token.text.contains('.')
         {
             result.push(token);
@@ -233,10 +242,10 @@ fn group_kotlin_type_arguments(tokens: Vec<Token>) -> Vec<Token> {
                 }
             }
             ">" => {
-                if let Some((open, has_question)) = stack.pop() {
-                    if has_question {
-                        groups.push((open, index));
-                    }
+                if let Some((open, has_question)) = stack.pop()
+                    && has_question
+                {
+                    groups.push((open, index));
                 }
             }
             ";" | "{" | "}" => stack.clear(),
@@ -291,7 +300,10 @@ fn mark_kotlin_members(tokens: &mut [Token]) {
         ) {
             continue;
         }
-        let Some(previous) = position.checked_sub(1).map(|previous| significant[previous]) else {
+        let Some(previous) = position
+            .checked_sub(1)
+            .map(|previous| significant[previous])
+        else {
             continue;
         };
         let mut declaring = matches!(tokens[previous].text.as_str(), "." | "::" | "fun");
@@ -303,8 +315,7 @@ fn mark_kotlin_members(tokens: &mut [Token]) {
                     "<" => {
                         depth = depth.saturating_sub(1);
                         if depth == 0 {
-                            declaring = cursor > 0
-                                && tokens[significant[cursor - 1]].text == "fun";
+                            declaring = cursor > 0 && tokens[significant[cursor - 1]].text == "fun";
                             break;
                         }
                     }
@@ -327,7 +338,10 @@ fn mask_kotlin_labels(tokens: &mut [Token]) {
         let Some(label) = position.checked_add(1).map(|next| significant[next]) else {
             continue;
         };
-        if !matches!(tokens[label].text.as_str(), "if" | "for" | "while" | "catch") {
+        if !matches!(
+            tokens[label].text.as_str(),
+            "if" | "for" | "while" | "catch"
+        ) {
             continue;
         }
         let Some(mut colon) = position.checked_add(2).map(|next| significant[next]) else {
@@ -418,13 +432,18 @@ fn kotlin_declaration_shape(
     keyword: usize,
 ) -> Option<KotlinDeclarationShape> {
     let mut cursor = keyword + 1;
-    if significant.get(cursor).is_some_and(|index| tokens[*index].text == "<") {
+    if significant
+        .get(cursor)
+        .is_some_and(|index| tokens[*index].text == "<")
+    {
         cursor = kotlin_angle_close(significant, tokens, cursor)? + 1;
     }
     while cursor < significant.len() {
         let index = significant[cursor];
         if tokens[index].text == "(" {
-            let previous = cursor.checked_sub(1).map(|previous| significant[previous])?;
+            let previous = cursor
+                .checked_sub(1)
+                .map(|previous| significant[previous])?;
             let previous_text = tokens[previous].text.as_str();
             let candidate = previous_text != "fun"
                 && (super::swift::is_swift_identifier(previous_text) || previous_text == ">");
@@ -434,7 +453,9 @@ fn kotlin_declaration_shape(
                 if tokens[significant[name]].text == ">" {
                     name = kotlin_angle_open_before(significant, tokens, keyword, name)? - 1;
                 }
-                if name <= keyword || !super::swift::is_swift_identifier(&tokens[significant[name]].text) {
+                if name <= keyword
+                    || !super::swift::is_swift_identifier(&tokens[significant[name]].text)
+                {
                     return None;
                 }
                 let body = kotlin_declaration_body(significant, tokens, close)?;
@@ -456,12 +477,9 @@ fn kotlin_declaration_shape(
     None
 }
 
-fn kotlin_parenthesis_close(
-    significant: &[usize],
-    tokens: &[Token],
-    open: usize,
-) -> Option<usize> {
-    let close = crate::domain::lang::common::matching_delimiter(tokens, significant[open], "(", ")")?;
+fn kotlin_parenthesis_close(significant: &[usize], tokens: &[Token], open: usize) -> Option<usize> {
+    let close =
+        crate::domain::lang::common::matching_delimiter(tokens, significant[open], "(", ")")?;
     significant.iter().position(|index| *index == close)
 }
 
@@ -488,11 +506,7 @@ fn kotlin_angle_open_before(
     result
 }
 
-fn kotlin_declaration_body(
-    significant: &[usize],
-    tokens: &[Token],
-    close: usize,
-) -> Option<usize> {
+fn kotlin_declaration_body(significant: &[usize], tokens: &[Token], close: usize) -> Option<usize> {
     let mut parentheses = 0_usize;
     let mut brackets = 0_usize;
     let mut angles = 0_usize;
@@ -502,7 +516,10 @@ fn kotlin_declaration_body(
         let text = tokens[index].text.as_str();
         if root
             && position > close
-            && matches!(text, "fun" | "val" | "var" | "class" | "interface" | "object")
+            && matches!(
+                text,
+                "fun" | "val" | "var" | "class" | "interface" | "object"
+            )
             && tokens[significant[position - 1]].text != "::"
         {
             return None;
@@ -532,12 +549,9 @@ fn blank_kotlin_token(token: &mut Token) {
     }
 }
 
-fn kotlin_angle_close(
-    significant: &[usize],
-    tokens: &[Token],
-    open: usize,
-) -> Option<usize> {
-    let close = crate::domain::lang::common::matching_delimiter(tokens, significant[open], "<", ">")?;
+fn kotlin_angle_close(significant: &[usize], tokens: &[Token], open: usize) -> Option<usize> {
+    let close =
+        crate::domain::lang::common::matching_delimiter(tokens, significant[open], "<", ">")?;
     if significant[open + 1..]
         .iter()
         .take_while(|index| **index < close)
@@ -598,8 +612,7 @@ fn suppress_kotlin_inner_functions(
     let mut active: Option<KotlinActiveHeader> = None;
     let mut masked = Vec::new();
     let mut depth = 0_usize;
-    for position in 0..significant.len() {
-        let index = significant[position];
+    for &index in &significant {
         let text = tokens[index].text.as_str();
         let in_parameters = active.is_some_and(|header| header.open && depth > header.base_depth);
         if in_parameters && matches!(text, "{" | "}") && tokens[index].newline_count() == 0 {
@@ -623,24 +636,25 @@ fn suppress_kotlin_inner_functions(
         match text {
             "(" => {
                 depth += 1;
-                if let Some(header) = active.as_mut() {
-                    if !header.open {
-                        header.base_depth = depth - 1;
-                        header.open = true;
-                    }
+                if let Some(header) = active.as_mut()
+                    && !header.open
+                {
+                    header.base_depth = depth - 1;
+                    header.open = true;
                 }
             }
             ")" => {
-                if let Some(header) = active {
-                    if header.open && depth == header.base_depth + 1 {
-                        if header.masked > 0 {
-                            masked.push(KotlinMaskedDeclaration {
-                                line: header.line,
-                                count: header.masked,
-                            });
-                        }
-                        active = None;
+                if let Some(header) = active
+                    && header.open
+                    && depth == header.base_depth + 1
+                {
+                    if header.masked > 0 {
+                        masked.push(KotlinMaskedDeclaration {
+                            line: header.line,
+                            count: header.masked,
+                        });
                     }
+                    active = None;
                 }
                 depth = depth.saturating_sub(1);
             }
@@ -654,7 +668,10 @@ fn apply_kotlin_masked_braces(
     context: &mut AnalysisContext,
     declarations: &[KotlinMaskedDeclaration],
 ) {
-    let total: usize = declarations.iter().map(|declaration| declaration.count).sum();
+    let total: usize = declarations
+        .iter()
+        .map(|declaration| declaration.count)
+        .sum();
     context.fileinfo.token_count += total as i64;
     for declaration in declarations {
         let enclosing = context
@@ -691,9 +708,7 @@ fn restore_kotlin_inner_function_text(context: &mut AnalysisContext) {
 
 fn restore_kotlin_function_text(function: &mut crate::core::model::FunctionInfo) {
     function.name = function.name.replace(KOTLIN_INNER_FUN_SENTINEL, "fun");
-    function.long_name = function
-        .long_name
-        .replace(KOTLIN_INNER_FUN_SENTINEL, "fun");
+    function.long_name = function.long_name.replace(KOTLIN_INNER_FUN_SENTINEL, "fun");
     for parameter in &mut function.full_parameters {
         *parameter = parameter.replace(KOTLIN_INNER_FUN_SENTINEL, "fun");
     }
@@ -724,10 +739,7 @@ struct KotlinAnonymousDeclaration {
     kind: KotlinAnonymousKind,
 }
 
-fn kotlin_anonymous_functions(
-    tokens: &[Token],
-    lines: &[i64],
-) -> Vec<KotlinAnonymousDeclaration> {
+fn kotlin_anonymous_functions(tokens: &[Token], lines: &[i64]) -> Vec<KotlinAnonymousDeclaration> {
     let significant = kotlin_significant(tokens);
     let mut result = Vec::new();
     for position in 0..significant.len() {
@@ -744,9 +756,10 @@ fn kotlin_anonymous_functions(
         let Some(close) = kotlin_parenthesis_close(&significant, tokens, position + 1) else {
             continue;
         };
-        if significant.get(close + 1).is_some_and(|next| {
-            matches!(tokens[*next].text.as_str(), "." | "->")
-        }) {
+        if significant
+            .get(close + 1)
+            .is_some_and(|next| matches!(tokens[*next].text.as_str(), "." | "->"))
+        {
             continue;
         }
         if position > 0
@@ -758,8 +771,7 @@ fn kotlin_anonymous_functions(
             continue;
         }
         let mut body_line = lines[index];
-        for next in close + 1..significant.len() {
-            let next_index = significant[next];
+        for &next_index in &significant[close + 1..] {
             match tokens[next_index].text.as_str() {
                 "{" | "=" => {
                     body_line = lines[next_index];
@@ -798,11 +810,7 @@ fn kotlin_anonymous_functions(
     result
 }
 
-fn kotlin_lambda_initializer(
-    significant: &[usize],
-    tokens: &[Token],
-    brace: usize,
-) -> bool {
+fn kotlin_lambda_initializer(significant: &[usize], tokens: &[Token], brace: usize) -> bool {
     let equals = brace - 1;
     let mut start = equals;
     while start > 0 {
@@ -853,7 +861,9 @@ fn insert_kotlin_anonymous_functions(
     let mut output = Vec::with_capacity(tokens.len() + synthetic_tokens);
     let mut declaration_position = 0;
     for (index, token) in tokens.into_iter().enumerate() {
-        if declaration_position < declarations.len() && declarations[declaration_position].index == index {
+        if declaration_position < declarations.len()
+            && declarations[declaration_position].index == index
+        {
             let declaration = declarations[declaration_position];
             match declaration.kind {
                 KotlinAnonymousKind::Function => {
@@ -892,11 +902,12 @@ fn normalize_kotlin_anonymous_functions(
             match declaration.kind {
                 KotlinAnonymousKind::Function => {
                     function.name == KOTLIN_ANONYMOUS_SENTINEL
-                        || function.name.ends_with(&format!(".{KOTLIN_ANONYMOUS_SENTINEL}"))
+                        || function
+                            .name
+                            .ends_with(&format!(".{KOTLIN_ANONYMOUS_SENTINEL}"))
                 }
                 KotlinAnonymousKind::Lambda => {
-                    function.name == "(anonymous)"
-                        || function.name.ends_with(".(anonymous)")
+                    function.name == "(anonymous)" || function.name.ends_with(".(anonymous)")
                 }
             }
         }) else {
@@ -966,11 +977,11 @@ fn normalize_kotlin_multiline_headers(
         blank.extend(significant[position + 1..shape.name].iter().copied());
         blank.extend(significant[shape.name + 1..shape.open].iter().copied());
         let mut blank_newlines = 0;
-        for index in close + 1..body {
-            if tokens[index].is_code() && !tokens[index].text.trim().is_empty() {
+        for (index, token) in tokens.iter().enumerate().take(body).skip(close + 1) {
+            if token.is_code() && !token.text.trim().is_empty() {
                 blank.push(index);
             }
-            if tokens[index].is_newline() {
+            if token.is_newline() {
                 convert.push(index);
                 blank_newlines += 1;
             }
@@ -1104,7 +1115,7 @@ fn normalize_kotlin_nested_functions(context: &mut AnalysisContext) {
         }
         let qualified = function.name.clone();
         let unqualified = qualified
-            .rsplit(|character| matches!(character, '.' | ':'))
+            .rsplit(['.', ':'])
             .next()
             .unwrap_or(qualified.as_str())
             .to_owned();
@@ -1124,10 +1135,7 @@ struct KotlinAccessorDeclaration {
     start_line: i64,
 }
 
-fn kotlin_accessor_declarations(
-    tokens: &[Token],
-    lines: &[i64],
-) -> Vec<KotlinAccessorDeclaration> {
+fn kotlin_accessor_declarations(tokens: &[Token], lines: &[i64]) -> Vec<KotlinAccessorDeclaration> {
     let significant = kotlin_significant(tokens);
     let mut result = Vec::new();
     let mut square_depth = 0_usize;
@@ -1154,13 +1162,26 @@ fn kotlin_accessor_declarations(
         if name == "get" && close != position + 2 {
             continue;
         }
-        let Some(previous) = position.checked_sub(1).map(|previous| significant[previous]) else {
+        let Some(previous) = position
+            .checked_sub(1)
+            .map(|previous| significant[previous])
+        else {
             continue;
         };
         if matches!(
             tokens[previous].text.as_str(),
-            "." | "::" | "@" | ":" | "=" | "typealias" | "(" | "[" | "?:" | "fun" | "class"
-                | "interface" | "object"
+            "." | "::"
+                | "@"
+                | ":"
+                | "="
+                | "typealias"
+                | "("
+                | "["
+                | "?:"
+                | "fun"
+                | "class"
+                | "interface"
+                | "object"
         ) {
             continue;
         }
@@ -1183,8 +1204,7 @@ fn kotlin_accessor_has_body(
     close: usize,
 ) -> bool {
     let mut previous_line = lines[significant[close]];
-    for position in close + 1..significant.len() {
-        let index = significant[position];
+    for &index in &significant[close + 1..] {
         let text = tokens[index].text.as_str();
         if matches!(text, "{" | "=") {
             return true;
@@ -1193,7 +1213,10 @@ fn kotlin_accessor_has_body(
             return false;
         }
         if lines[index] != previous_line
-            && matches!(text, "fun" | "val" | "var" | "class" | "interface" | "object" | "get" | "set")
+            && matches!(
+                text,
+                "fun" | "val" | "var" | "class" | "interface" | "object" | "get" | "set"
+            )
         {
             return false;
         }
@@ -1264,11 +1287,13 @@ fn kotlin_backtick_names(tokens: &[Token], lines: &[i64]) -> Vec<(i64, String)> 
         if text.len() <= 2 || !text.starts_with('`') || !text.ends_with('`') {
             continue;
         }
-        let previous = position.checked_sub(1).map(|previous| significant[previous]);
+        let previous = position
+            .checked_sub(1)
+            .map(|previous| significant[previous]);
         let next = significant.get(position + 1).copied();
-        let declaration = previous.is_some_and(|previous| {
-            matches!(tokens[previous].text.as_str(), "fun" | ".")
-        }) && next.is_some_and(|next| matches!(tokens[next].text.as_str(), "(" | "<"));
+        let declaration = previous
+            .is_some_and(|previous| matches!(tokens[previous].text.as_str(), "fun" | "."))
+            && next.is_some_and(|next| matches!(tokens[next].text.as_str(), "(" | "<"));
         if declaration {
             result.push((lines[index], text.clone()));
         }
@@ -1276,10 +1301,7 @@ fn kotlin_backtick_names(tokens: &[Token], lines: &[i64]) -> Vec<(i64, String)> 
     result
 }
 
-fn restore_kotlin_backtick_names(
-    context: &mut AnalysisContext,
-    names: &[(i64, String)],
-) {
+fn restore_kotlin_backtick_names(context: &mut AnalysisContext, names: &[(i64, String)]) {
     for function in &mut context.fileinfo.function_list {
         let Some((_, name)) = names.iter().find(|(line, name)| {
             function.start_line == *line && function.name == name.trim_matches('`')

@@ -22,9 +22,7 @@ impl Extension for DumpComments {
             "====================\n{}\n--------------------\n",
             context.fileinfo.filename
         );
-        context
-            .extension_text
-            .insert(DUMP_KEY.to_owned(), header);
+        context.extension_text.insert(DUMP_KEY.to_owned(), header);
         context
             .extension_counters
             .insert("dumpcomments.first".to_owned(), 1);
@@ -43,10 +41,10 @@ impl Extension for DumpComments {
                 .get("dumpcomments.first")
                 .copied()
                 .unwrap_or(1);
-            if first == 0 || !body.to_lowercase().contains("copyright") {
-                if let Some(buf) = context.extension_text.get_mut(DUMP_KEY) {
-                    let _ = writeln!(buf, "{body}");
-                }
+            if (first == 0 || !body.to_lowercase().contains("copyright"))
+                && let Some(buf) = context.extension_text.get_mut(DUMP_KEY)
+            {
+                let _ = writeln!(buf, "{body}");
             }
             context
                 .extension_counters

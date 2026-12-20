@@ -10,7 +10,14 @@ use std::sync::Arc;
 /// Extensible cache store contract for content-addressed incremental analysis.
 pub trait CacheStore: Send + Sync {
     fn lookup_by_stat(&self, path: &str, size: u64, mtime_ns: u128) -> Option<(FileInfo, u64)>;
-    fn insert(&mut self, path: String, size: u64, mtime_ns: u128, content_hash: u64, file: FileInfo);
+    fn insert(
+        &mut self,
+        path: String,
+        size: u64,
+        mtime_ns: u128,
+        content_hash: u64,
+        file: FileInfo,
+    );
     fn flush(&self);
 }
 
@@ -26,7 +33,11 @@ impl Hasher for FnvHasher {
     }
     #[inline]
     fn write(&mut self, bytes: &[u8]) {
-        let mut h = if self.0 == 0 { 0xcbf29ce484222325 } else { self.0 };
+        let mut h = if self.0 == 0 {
+            0xcbf29ce484222325
+        } else {
+            self.0
+        };
         for &b in bytes {
             h ^= u64::from(b);
             h = h.wrapping_mul(0x100000001b3);

@@ -1,9 +1,9 @@
 use super::{expression, signatures, statements, states, type_annotation};
 
-use crate::domain::context::AnalysisContext;
 use crate::core::model::FunctionInfo;
+use crate::domain::context::AnalysisContext;
 use crate::domain::lang::ReaderSpec;
-use crate::lex::{tokenize_javascript, tokenize_tsx, Token};
+use crate::lex::{Token, tokenize_javascript, tokenize_tsx};
 
 use expression::JsToken;
 use signatures::{
@@ -13,7 +13,7 @@ use signatures::{
 use statements::ImpliedSemicolons;
 use states::TsMachine;
 use type_annotation::{
-    followed_by_new_statement, packed_type_arguments, TypeAliasContext, TypeArguments,
+    TypeAliasContext, TypeArguments, followed_by_new_statement, packed_type_arguments,
 };
 
 pub static SPEC: ReaderSpec = ReaderSpec {
@@ -94,9 +94,7 @@ fn is_marked_punctuation(text: &str) -> bool {
 }
 
 fn is_special_token(text: &str) -> bool {
-    is_marked_punctuation(text)
-        || is_name_keyword(text)
-        || matches!(text, "(" | "type" | "export")
+    is_marked_punctuation(text) || is_name_keyword(text) || matches!(text, "(" | "type" | "export")
 }
 
 fn ends_a_number(token: &str) -> bool {
@@ -124,6 +122,37 @@ fn emit_token(
     implied: &mut ImpliedSemicolons,
     context: &mut AnalysisContext,
 ) {
+    // Fast direct path (no hooks, no token recording, no nested template interpolation):
+    // zero `Token` allocation and zero `String` clones!
+    if context.hooks.is_empty() && !context.record_tokens && tok.interpolation_tokens.is_empty() {
+        match tok.kind {
+            crate::lex::TokenKind::Whitespace => return,
+            crate::lex::TokenKind::Newline => {
+                context.process_newline_direct();
+                return;
+            }
+            crate::lex::TokenKind::Comment => {
+                context.process_comment_direct(&tok.text);
+                return;
+            }
+            _ => {}
+        }
+        let skip_condition = tok.kind == crate::lex::TokenKind::JsxMarkup
+            || tok.flags.member_name
+            || tok.flags.mapped_question
+            || tok.flags.arrow_type_param
+            || tok.flags.optional
+            || tok.raw_optional
+            || tok.ignored_condition;
+        let was_newline = context.newline;
+        if context.process_code_direct_flagged(&tok.text, true, skip_condition) {
+            let saved_newline = context.newline;
+            context.newline = was_newline;
+            machine.step(tok, context);
+            context.newline = saved_newline;
+        }
+        return;
+    }
     let out = tok.to_token();
     if out.is_whitespace() || out.is_newline() || out.is_comment() {
         let _ = context.process_token_ref(&out);
@@ -184,7 +213,7 @@ pub fn analyze(
     let mut machine = TsMachine::new(class_field_annotations);
     let mut implied = ImpliedSemicolons::new();
 
-    let js_tokens: Vec<JsToken> = tokens.iter().map(JsToken::from_token).collect();
+    let js_tokens: Vec<JsToken> = tokens.into_iter().map(JsToken::from_owned).collect();
     let len = js_tokens.len();
 
     let mut line_start = false;
@@ -199,10 +228,10 @@ pub fn analyze(
         let mut tok = js_tokens[index].clone();
         index += 1;
 
-        if let Some(alias) = type_alias.as_mut() {
-            if alias.step(&tok) {
-                type_alias = None;
-            }
+        if let Some(alias) = type_alias.as_mut()
+            && alias.step(&tok)
+        {
+            type_alias = None;
         }
 
         if !tok.is_whitespace() {
@@ -218,15 +247,16 @@ pub fn analyze(
                 emit_token(&kw, &mut machine, &mut implied, context);
             }
 
-            if tok.text == "new" && machine.last_token_text() == Some("*") {
-                if machine.active_as_class() {
-                    line_start = false;
-                    if is_generator_method(&js_tokens[index..], machine.active_ternary_depth()) {
-                        tok.flags.member_name = true;
-                    }
-                    emit_token(&tok, &mut machine, &mut implied, context);
-                    continue;
+            if tok.text == "new"
+                && machine.last_token_text() == Some("*")
+                && machine.active_as_class()
+            {
+                line_start = false;
+                if is_generator_method(&js_tokens[index..], machine.active_ternary_depth()) {
+                    tok.flags.member_name = true;
                 }
+                emit_token(&tok, &mut machine, &mut implied, context);
+                continue;
             }
 
             if line_start && !tok.is_comment() {
@@ -340,37 +370,33 @@ pub fn analyze(
                 && machine.last_token_text() == Some("async")
                 && class_field_annotations
             {
-                if let Some(ternary_depth) = machine.generic_async_arrow_ternary() {
-                    if let Some((_, formal_open)) =
+                if let Some(ternary_depth) = machine.generic_async_arrow_ternary()
+                    && let Some((_, formal_open)) =
                         arrow_type_parameter_bounds(&js_tokens[index..], ternary_depth, false)
-                    {
-                        tok.flags.arrow_type_param = true;
-                        tok.flags.member_name = true;
-                        emit_token(&tok, &mut machine, &mut implied, context);
-                        for offset in 0..formal_open {
-                            let mut item = js_tokens[index + offset].clone();
-                            if item.is_newline() || item.is_comment() {
-                                emit_token(&item, &mut machine, &mut implied, context);
-                            } else if !item.is_whitespace() {
-                                item.flags.arrow_type_param = true;
-                                item.flags.member_name = true;
-                                emit_token(&item, &mut machine, &mut implied, context);
-                            }
+                {
+                    tok.flags.arrow_type_param = true;
+                    tok.flags.member_name = true;
+                    emit_token(&tok, &mut machine, &mut implied, context);
+                    for offset in 0..formal_open {
+                        let mut item = js_tokens[index + offset].clone();
+                        if item.is_newline() || item.is_comment() {
+                            emit_token(&item, &mut machine, &mut implied, context);
+                        } else if !item.is_whitespace() {
+                            item.flags.arrow_type_param = true;
+                            item.flags.member_name = true;
+                            emit_token(&item, &mut machine, &mut implied, context);
                         }
-                        let mut open_tok = js_tokens[index + formal_open].clone();
-                        open_tok.flags.arrow_param_open = true;
-                        emit_token(&open_tok, &mut machine, &mut implied, context);
-                        index += formal_open + 1;
-                        continue;
                     }
+                    let mut open_tok = js_tokens[index + formal_open].clone();
+                    open_tok.flags.arrow_param_open = true;
+                    emit_token(&open_tok, &mut machine, &mut implied, context);
+                    index += formal_open + 1;
+                    continue;
                 }
                 emit_token(&tok, &mut machine, &mut implied, context);
                 continue;
             } else if tok.text == "("
-                && matches!(
-                    machine.last_token_text(),
-                    Some(":" | "=" | "async" | ">")
-                )
+                && matches!(machine.last_token_text(), Some(":" | "=" | "async" | ">"))
             {
                 let previous = machine.last_token_text().unwrap_or("").to_owned();
                 let property_ternary = if matches!(previous.as_str(), ":" | "async") {
@@ -425,7 +451,8 @@ pub fn analyze(
                     None
                 };
                 if init_ternary.is_some() || machine.active_is_global() {
-                    let ternary_depth = init_ternary.unwrap_or_else(|| machine.active_ternary_depth());
+                    let ternary_depth =
+                        init_ternary.unwrap_or_else(|| machine.active_ternary_depth());
                     if let Some((type_close, formal_open)) =
                         arrow_type_parameter_bounds(&js_tokens[index..], ternary_depth, true)
                     {
@@ -656,6 +683,7 @@ impl SvelteUnits {
     }
 }
 
+#[allow(clippy::too_many_arguments)]
 fn emit_svelte_token(
     tok: &JsToken,
     machine: &mut TsMachine,
@@ -729,15 +757,15 @@ pub(crate) fn analyze_svelte_stream(
     // Flatten `<script ...>` and `</script>` tags into Switch markers + their internal newlines
     // so the lookahead slice matches Python's `SvelteReader.generate_tokens` stream exactly.
     let mut js_tokens: Vec<JsToken> = Vec::with_capacity(tokens.len() + 16);
-    for tok in &tokens {
+    for tok in tokens {
         if tok.text.starts_with("<script") || tok.text == "</script>" {
             let nl_count = tok.newline_count();
-            js_tokens.push(JsToken::from_token(tok));
+            js_tokens.push(JsToken::from_owned(tok));
             for _ in 0..nl_count {
-                js_tokens.push(JsToken::from_token(&Token::newline()));
+                js_tokens.push(JsToken::from_owned(Token::newline()));
             }
         } else {
-            js_tokens.push(JsToken::from_token(tok));
+            js_tokens.push(JsToken::from_owned(tok));
         }
     }
 
@@ -805,10 +833,10 @@ pub(crate) fn analyze_svelte_stream(
             continue;
         }
 
-        if let Some(alias) = type_alias.as_mut() {
-            if alias.step(&tok) {
-                type_alias = None;
-            }
+        if let Some(alias) = type_alias.as_mut()
+            && alias.step(&tok)
+        {
+            type_alias = None;
         }
 
         let class_field_annotations = machine.class_field_annotations;
@@ -837,7 +865,10 @@ pub(crate) fn analyze_svelte_stream(
                 }
             }
 
-            if tok.text == "new" && machine.last_token_text() == Some("*") && machine.active_as_class() {
+            if tok.text == "new"
+                && machine.last_token_text() == Some("*")
+                && machine.active_as_class()
+            {
                 line_start = false;
                 if is_generator_method(&js_tokens[index..], machine.active_ternary_depth()) {
                     tok.flags.member_name = true;
@@ -1041,77 +1072,76 @@ pub(crate) fn analyze_svelte_stream(
                 && machine.last_token_text() == Some("async")
                 && class_field_annotations
             {
-                if let Some(ternary_depth) = machine.generic_async_arrow_ternary() {
-                    if let Some((_, formal_open)) =
+                if let Some(ternary_depth) = machine.generic_async_arrow_ternary()
+                    && let Some((_, formal_open)) =
                         arrow_type_parameter_bounds(&js_tokens[index..], ternary_depth, false)
-                    {
-                        tok.flags.arrow_type_param = true;
-                        tok.flags.member_name = true;
-                        let mut stop = emit_svelte_token(
-                            &tok,
-                            &mut machine,
-                            &mut implied,
-                            &mut forced_semi,
-                            &mut units,
-                            &mut newlines,
-                            &mut first,
-                            &mut line,
-                            context,
-                        );
-                        for offset in 0..formal_open {
-                            if stop {
-                                break;
-                            }
-                            let mut item = js_tokens[index + offset].clone();
-                            if item.is_newline() || item.is_comment() {
-                                stop = emit_svelte_token(
-                                    &item,
-                                    &mut machine,
-                                    &mut implied,
-                                    &mut forced_semi,
-                                    &mut units,
-                                    &mut newlines,
-                                    &mut first,
-                                    &mut line,
-                                    context,
-                                );
-                            } else if !item.is_whitespace() {
-                                item.flags.arrow_type_param = true;
-                                item.flags.member_name = true;
-                                stop = emit_svelte_token(
-                                    &item,
-                                    &mut machine,
-                                    &mut implied,
-                                    &mut forced_semi,
-                                    &mut units,
-                                    &mut newlines,
-                                    &mut first,
-                                    &mut line,
-                                    context,
-                                );
-                            }
-                        }
+                {
+                    tok.flags.arrow_type_param = true;
+                    tok.flags.member_name = true;
+                    let mut stop = emit_svelte_token(
+                        &tok,
+                        &mut machine,
+                        &mut implied,
+                        &mut forced_semi,
+                        &mut units,
+                        &mut newlines,
+                        &mut first,
+                        &mut line,
+                        context,
+                    );
+                    for offset in 0..formal_open {
                         if stop {
                             break;
                         }
-                        let mut open_tok = js_tokens[index + formal_open].clone();
-                        open_tok.flags.arrow_param_open = true;
-                        if emit_svelte_token(
-                            &open_tok,
-                            &mut machine,
-                            &mut implied,
-                            &mut forced_semi,
-                            &mut units,
-                            &mut newlines,
-                            &mut first,
-                            &mut line,
-                            context,
-                        ) {
-                            break;
+                        let mut item = js_tokens[index + offset].clone();
+                        if item.is_newline() || item.is_comment() {
+                            stop = emit_svelte_token(
+                                &item,
+                                &mut machine,
+                                &mut implied,
+                                &mut forced_semi,
+                                &mut units,
+                                &mut newlines,
+                                &mut first,
+                                &mut line,
+                                context,
+                            );
+                        } else if !item.is_whitespace() {
+                            item.flags.arrow_type_param = true;
+                            item.flags.member_name = true;
+                            stop = emit_svelte_token(
+                                &item,
+                                &mut machine,
+                                &mut implied,
+                                &mut forced_semi,
+                                &mut units,
+                                &mut newlines,
+                                &mut first,
+                                &mut line,
+                                context,
+                            );
                         }
-                        index += formal_open + 1;
-                        continue;
                     }
+                    if stop {
+                        break;
+                    }
+                    let mut open_tok = js_tokens[index + formal_open].clone();
+                    open_tok.flags.arrow_param_open = true;
+                    if emit_svelte_token(
+                        &open_tok,
+                        &mut machine,
+                        &mut implied,
+                        &mut forced_semi,
+                        &mut units,
+                        &mut newlines,
+                        &mut first,
+                        &mut line,
+                        context,
+                    ) {
+                        break;
+                    }
+                    index += formal_open + 1;
+                    continue;
                 }
                 if emit_svelte_token(
                     &tok,
@@ -1128,10 +1158,7 @@ pub(crate) fn analyze_svelte_stream(
                 }
                 continue;
             } else if tok.text == "("
-                && matches!(
-                    machine.last_token_text(),
-                    Some(":" | "=" | "async" | ">")
-                )
+                && matches!(machine.last_token_text(), Some(":" | "=" | "async" | ">"))
             {
                 let previous = machine.last_token_text().unwrap_or("").to_owned();
                 let property_ternary = if matches!(previous.as_str(), ":" | "async") {
@@ -1198,7 +1225,8 @@ pub(crate) fn analyze_svelte_stream(
                     None
                 };
                 if init_ternary.is_some() || machine.active_is_global() {
-                    let ternary_depth = init_ternary.unwrap_or_else(|| machine.active_ternary_depth());
+                    let ternary_depth =
+                        init_ternary.unwrap_or_else(|| machine.active_ternary_depth());
                     if let Some((type_close, formal_open)) =
                         arrow_type_parameter_bounds(&js_tokens[index..], ternary_depth, true)
                     {
@@ -1330,28 +1358,23 @@ pub(crate) fn analyze_svelte_stream(
         }
     }
 
-    if !context.generated_code {
-        if let Some(kw) = keyword.take() {
-            let kw = apply_type_member_name(&machine, kw);
-            let _ = emit_svelte_token(
-                &kw,
-                &mut machine,
-                &mut implied,
-                &mut forced_semi,
-                &mut units,
-                &mut newlines,
-                &mut first,
-                &mut line,
-                context,
-            );
-        }
+    if !context.generated_code
+        && let Some(kw) = keyword.take()
+    {
+        let kw = apply_type_member_name(&machine, kw);
+        let _ = emit_svelte_token(
+            &kw,
+            &mut machine,
+            &mut implied,
+            &mut forced_semi,
+            &mut units,
+            &mut newlines,
+            &mut first,
+            &mut line,
+            context,
+        );
     }
 
-    units.finish(
-        context.current_line - newlines,
-        line,
-        &mut machine,
-        context,
-    );
+    units.finish(context.current_line - newlines, line, &mut machine, context);
     Ok(())
 }

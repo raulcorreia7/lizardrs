@@ -55,9 +55,10 @@ pub fn render_report(
         ReportFormat::Warnings => text::render_warnings(files, options, scheme, false),
         ReportFormat::Msvs => text::render_warnings(files, options, scheme, true),
         ReportFormat::Xml => RenderedReport::new(structured::xml(files, options.verbose), 0),
-        ReportFormat::Csv => {
-            RenderedReport::new(structured::csv_with_scheme(files, options.verbose, scheme), 0)
-        }
+        ReportFormat::Csv => RenderedReport::new(
+            structured::csv_with_scheme(files, options.verbose, scheme),
+            0,
+        ),
         ReportFormat::Html => RenderedReport::new(
             html::render(files, options),
             text::count_warnings(files, options),
@@ -65,11 +66,17 @@ pub fn render_report(
         ReportFormat::Checkstyle => RenderedReport::new(structured::checkstyle(files), 0),
         ReportFormat::Json => {
             let warn_count = count_config_warnings(files, config, cli_thresholds);
-            RenderedReport::new(modern::json_report(files, config, cli_thresholds), warn_count)
+            RenderedReport::new(
+                modern::json_report(files, config, cli_thresholds),
+                warn_count,
+            )
         }
         ReportFormat::Sarif => {
             let warn_count = count_config_warnings(files, config, cli_thresholds);
-            RenderedReport::new(modern::sarif_report(files, config, cli_thresholds), warn_count)
+            RenderedReport::new(
+                modern::sarif_report(files, config, cli_thresholds),
+                warn_count,
+            )
         }
     }
 }

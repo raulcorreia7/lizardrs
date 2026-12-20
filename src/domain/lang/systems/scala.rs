@@ -1,6 +1,6 @@
-use crate::domain::lang::let_item::fold_into_enclosing_function;
 use crate::domain::context::AnalysisContext;
 use crate::domain::lang::ReaderSpec;
+use crate::domain::lang::let_item::fold_into_enclosing_function;
 use crate::lex::{Token, TokenKind};
 
 pub static SPEC: ReaderSpec = ReaderSpec {
@@ -199,32 +199,28 @@ fn tokenize(source: &str) -> Vec<Token> {
         }
 
         // Scala 3 quoted macro argument `'ident` or `'{` / `'[`
-        if quoted_macro && b == b'\'' {
-            if i + 1 < len {
-                let next_b = bytes[i + 1];
-                if (next_b == b'{' || next_b == b'[')
-                    && (i + 2 >= len || bytes[i + 2] != b'\'')
-                {
-                    result.push(Token::new("'"));
-                    i += 1;
-                    continue;
+        if quoted_macro && b == b'\'' && i + 1 < len {
+            let next_b = bytes[i + 1];
+            if (next_b == b'{' || next_b == b'[') && (i + 2 >= len || bytes[i + 2] != b'\'') {
+                result.push(Token::new("'"));
+                i += 1;
+                continue;
+            }
+            let ch = source[i + 1..].chars().next().unwrap_or(' ');
+            if is_scala_ident_start(ch) {
+                let mut j = i + 1 + ch.len_utf8();
+                while j < len {
+                    let nc = source[j..].chars().next().unwrap_or(' ');
+                    if is_scala_ident_part(nc) {
+                        j += nc.len_utf8();
+                    } else {
+                        break;
+                    }
                 }
-                let ch = source[i + 1..].chars().next().unwrap_or(' ');
-                if is_scala_ident_start(ch) {
-                    let mut j = i + 1 + ch.len_utf8();
-                    while j < len {
-                        let nc = source[j..].chars().next().unwrap_or(' ');
-                        if is_scala_ident_part(nc) {
-                            j += nc.len_utf8();
-                        } else {
-                            break;
-                        }
-                    }
-                    if j >= len || bytes[j] != b'\'' {
-                        result.push(Token::new(&source[i..j]));
-                        i = j;
-                        continue;
-                    }
+                if j >= len || bytes[j] != b'\'' {
+                    result.push(Token::new(&source[i..j]));
+                    i = j;
+                    continue;
                 }
             }
         }
@@ -533,10 +529,11 @@ fn finish_parameter(frame: &mut Frame, context: &mut AnalysisContext) {
     }
     let joined = frame.parameter.join(" ");
     context.parameter(&joined, None);
-    if frame.using_clause && !frame.named_param {
-        if let Some(last) = context.current_function.full_parameters.last_mut() {
-            *last = "()".to_owned();
-        }
+    if frame.using_clause
+        && !frame.named_param
+        && let Some(last) = context.current_function.full_parameters.last_mut()
+    {
+        *last = "()".to_owned();
     }
     frame.named_param = false;
     frame.parameter.clear();
@@ -563,12 +560,10 @@ fn end_body_before_line(
                 abandon_bodyless(stack, None, context);
             }
         }
-        State::FuncBody => {
-            if !frame.continues_on(token, after_blank_line) {
-                context.end_of_function();
-                if let Some(f) = stack.last_mut() {
-                    f.state = State::Global;
-                }
+        State::FuncBody if !frame.continues_on(token, after_blank_line) => {
+            context.end_of_function();
+            if let Some(f) = stack.last_mut() {
+                f.state = State::Global;
             }
         }
         _ => {}
@@ -850,9 +845,9 @@ pub fn analyze(
             continue;
         }
         if token.is_comment() {
-            if line_start == 1 {
-                line_start = 3;
-            } else if line_start == 0 && token.text.starts_with("/*") && token.text.contains('\n') {
+            if line_start == 1
+                || (line_start == 0 && token.text.starts_with("/*") && token.text.contains('\n'))
+            {
                 line_start = 3;
             }
             let _ = context.process_token_ref(&token);
@@ -887,10 +882,10 @@ pub fn analyze(
         }
     }
 
-    if let Some(frame) = stack.last() {
-        if matches!(frame.state, State::ExpectFuncBody | State::FuncBody) {
-            context.end_of_function();
-        }
+    if let Some(frame) = stack.last()
+        && matches!(frame.state, State::ExpectFuncBody | State::FuncBody)
+    {
+        context.end_of_function();
     }
     Ok(())
 }

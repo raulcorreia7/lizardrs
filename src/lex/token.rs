@@ -1,15 +1,13 @@
 use crate::core::token_meta::TokenKind;
-use crate::lex::clike::{
-    c_family_digraph_end, cpp_raw_string_end, match_wildcard_type_arguments,
-};
+use crate::lex::clike::{c_family_digraph_end, cpp_raw_string_end, match_wildcard_type_arguments};
 use crate::lex::js::javascript_number_end;
 use crate::lex::ruby::{
     ruby_append_regex, ruby_documentation_end, ruby_heredoc_ranges, ruby_interpolation_marker,
     ruby_method_append, ruby_percent_literal_end, ruby_unbalanced_interpolation,
 };
 use crate::lex::types::{
-    is_identifier_continue, is_identifier_start, previous_code_index, regex_end, Token,
-    TokenizeOptions,
+    Token, TokenizeOptions, is_identifier_continue, is_identifier_start, previous_code_index,
+    regex_end,
 };
 
 pub fn tokenize_with_options(source: &str, options: TokenizeOptions) -> Vec<Token> {
@@ -54,14 +52,14 @@ fn tokenize_with_options_impl(
         }
         let character = rest.chars().next().expect("nonempty remainder");
 
-        if options.ruby_regex {
-            if let Some(end) = ruby_documentation_end(source, position, !fragment) {
-                for _ in 0..rest[..end - position].matches('\n').count() {
-                    tokens.push(Token::newline());
-                }
-                position = end;
-                continue;
+        if options.ruby_regex
+            && let Some(end) = ruby_documentation_end(source, position, !fragment)
+        {
+            for _ in 0..rest[..end - position].matches('\n').count() {
+                tokens.push(Token::newline());
             }
+            position = end;
+            continue;
         }
 
         if character == '\n' || character == '\r' {
@@ -170,7 +168,7 @@ fn tokenize_with_options_impl(
             let mut end = 0;
             for (index, next) in rest.char_indices() {
                 if next == '\n' {
-                    let continued = rest[..index].chars().next_back() == Some('\\');
+                    let continued = rest[..index].ends_with('\\');
                     if !continued {
                         break;
                     }
@@ -185,40 +183,41 @@ fn tokenize_with_options_impl(
             continue;
         }
 
-        if options.plsql {
-            if let Some(end) = plsql_alternative_quote_end(rest) {
-                tokens.push(Token::new(&rest[..end]));
-                position += end;
-                continue;
-            }
+        if options.plsql
+            && let Some(end) = plsql_alternative_quote_end(rest)
+        {
+            tokens.push(Token::new(&rest[..end]));
+            position += end;
+            continue;
         }
 
-        if options.cpp_raw_strings {
-            if let Some(end) = cpp_raw_string_end(rest) {
-                tokens.push(Token::new(&rest[..end]));
-                position += end;
-                continue;
-            }
+        if options.cpp_raw_strings
+            && let Some(end) = cpp_raw_string_end(rest)
+        {
+            tokens.push(Token::new(&rest[..end]));
+            position += end;
+            continue;
         }
 
-        if options.ruby_regex && character == '%' {
-            if let Some(end) = ruby_percent_literal_end(source, position) {
-                tokens.push(Token::new(&source[position..end]));
-                position = end;
-                continue;
-            }
+        if options.ruby_regex
+            && character == '%'
+            && let Some(end) = ruby_percent_literal_end(source, position)
+        {
+            tokens.push(Token::new(&source[position..end]));
+            position = end;
+            continue;
         }
 
-        if options.plain_templates && character == '`' {
-            if let Some(end) = delimited_string_end(rest, '`') {
-                if end > 1 {
-                    tokens.push(Token::new("`"));
-                    tokens.push(Token::new(&rest[..end]));
-                    tokens.push(Token::new("`"));
-                    position += end;
-                    continue;
-                }
-            }
+        if options.plain_templates
+            && character == '`'
+            && let Some(end) = delimited_string_end(rest, '`')
+            && end > 1
+        {
+            tokens.push(Token::new("`"));
+            tokens.push(Token::new(&rest[..end]));
+            tokens.push(Token::new("`"));
+            position += end;
+            continue;
         }
 
         if options.regex_literals && character == '/' {
@@ -226,26 +225,22 @@ fn tokenize_with_options_impl(
                 .iter()
                 .any(|(start, end)| position >= *start && position < *end);
             let allowed = !in_ruby_heredoc
-                && (regex_allowed(&tokens, options.jsx_regex, options.ruby_regex)
-                    || (regex_jump_scan && after_jump_statement(&tokens)));
-            if allowed {
-                if let Some(end) = regex_end(rest) {
-                    if options.jsx_regex && jsx_closing_tag_offset(&rest[..end]).is_some() {
-                        tokens.push(Token::new("/"));
-                        position += 1;
-                        continue;
-                    }
-                    if options.ruby_regex
-                        && ruby_unbalanced_interpolation(&rest[..end])
-                    {
-                        tokens.push(Token::new("/"));
-                        position += 1;
-                        continue;
-                    }
-                    tokens.push(Token::with_kind(&rest[..end], TokenKind::Regex));
-                    position += end;
+                && (regex_allowed(tokens, options.jsx_regex, options.ruby_regex)
+                    || (regex_jump_scan && after_jump_statement(tokens)));
+            if allowed && let Some(end) = regex_end(rest) {
+                if options.jsx_regex && jsx_closing_tag_offset(&rest[..end]).is_some() {
+                    tokens.push(Token::new("/"));
+                    position += 1;
                     continue;
                 }
+                if options.ruby_regex && ruby_unbalanced_interpolation(&rest[..end]) {
+                    tokens.push(Token::new("/"));
+                    position += 1;
+                    continue;
+                }
+                tokens.push(Token::with_kind(&rest[..end], TokenKind::Regex));
+                position += end;
+                continue;
             }
         }
 
@@ -300,8 +295,7 @@ fn tokenize_with_options_impl(
             } else if options.ruby_regex {
                 rest.char_indices()
                     .find_map(|(index, next)| {
-                        (!(next.is_alphanumeric() || matches!(next, '_' | '\'')))
-                            .then_some(index)
+                        (!(next.is_alphanumeric() || matches!(next, '_' | '\''))).then_some(index)
                     })
                     .unwrap_or(rest.len())
             } else {
@@ -329,20 +323,21 @@ fn tokenize_with_options_impl(
             continue;
         }
 
-        if options.wildcard_type_arguments && character == '<' {
-            if let Some(end) = match_wildcard_type_arguments(rest) {
-                tokens.push(Token::new(&rest[..end]));
-                position += end;
-                continue;
-            }
+        if options.wildcard_type_arguments
+            && character == '<'
+            && let Some(end) = match_wildcard_type_arguments(rest)
+        {
+            tokens.push(Token::new(&rest[..end]));
+            position += end;
+            continue;
         }
 
-        if options.c_family {
-            if let Some(end) = c_family_digraph_end(rest) {
-                tokens.push(Token::new(&rest[..end]));
-                position += end;
-                continue;
-            }
+        if options.c_family
+            && let Some(end) = c_family_digraph_end(rest)
+        {
+            tokens.push(Token::new(&rest[..end]));
+            position += end;
+            continue;
         }
 
         let operator = OPERATORS
@@ -426,18 +421,19 @@ fn emit_string_token(
     tokens: &mut Vec<Token>,
     ruby_interp_stack: &mut Vec<bool>,
 ) -> usize {
-    if ruby_interpolation && character == '"' {
-        if let Some(marker) = ruby_interpolation_marker(&rest[..end], 0) {
-            let mut prefix = String::with_capacity(marker + 1);
-            prefix.push_str(&rest[..marker]);
-            prefix.push('"');
-            let mut prefix_token = Token::new(prefix);
-            prefix_token.space_before = has_space_before(source, tok_start_pos);
-            tokens.push(prefix_token);
-            tokens.push(Token::new("${"));
-            ruby_interp_stack.push(true);
-            return marker + 2;
-        }
+    if ruby_interpolation
+        && character == '"'
+        && let Some(marker) = ruby_interpolation_marker(&rest[..end], 0)
+    {
+        let mut prefix = String::with_capacity(marker + 1);
+        prefix.push_str(&rest[..marker]);
+        prefix.push('"');
+        let mut prefix_token = Token::new(prefix);
+        prefix_token.space_before = has_space_before(source, tok_start_pos);
+        tokens.push(prefix_token);
+        tokens.push(Token::new("${"));
+        ruby_interp_stack.push(true);
+        return marker + 2;
     }
     let mut tok = Token::new(&rest[..end]);
     if ruby_interpolation {
@@ -533,11 +529,11 @@ fn operator_trivia_end(source: &str, position: usize) -> Option<usize> {
         return Some(position + character.len_utf8());
     }
     let rest = &source[position..];
-    if rest.starts_with("/*") {
-        return Some(position + 2 + rest[2..].find("*/")? + 2);
+    if let Some(stripped) = rest.strip_prefix("/*") {
+        return Some(position + 2 + stripped.find("*/")? + 2);
     }
-    if rest.starts_with("//") {
-        for (offset, character) in rest[2..].char_indices() {
+    if let Some(stripped) = rest.strip_prefix("//") {
+        for (offset, character) in stripped.char_indices() {
             if matches!(character, '\n' | '\r' | '\u{2028}' | '\u{2029}') {
                 return Some(position + 2 + offset + character.len_utf8());
             }
@@ -641,7 +637,6 @@ fn valid_jump_label(label: &str) -> bool {
     true
 }
 
-
 fn jsx_closing_tag_end(rest: &str) -> Option<usize> {
     let after = rest.strip_prefix('/')?;
     if after.starts_with('>') {
@@ -681,14 +676,9 @@ fn jsx_closing_tag_offset(text: &str) -> Option<usize> {
 }
 
 fn regex_allowed(tokens: &[Token], jsx: bool, ruby: bool) -> bool {
-    let Some((previous_index, previous)) = tokens
-        .iter()
-        .enumerate()
-        .rev()
-        .find(|(_, token)| {
-            token.is_code() && !token.text.trim().is_empty() && token.text != "\u{feff}"
-        })
-    else {
+    let Some((previous_index, previous)) = tokens.iter().enumerate().rev().find(|(_, token)| {
+        token.is_code() && !token.text.trim().is_empty() && token.text != "\u{feff}"
+    }) else {
         return true;
     };
     let previous_previous = previous_code_index(tokens, previous_index);
@@ -702,7 +692,8 @@ fn regex_allowed(tokens: &[Token], jsx: bool, ruby: bool) -> bool {
                 && !matches!(
                     tokens[index].text.as_str(),
                     "await" | "default" | "extends" | "yield"
-                )) || (tokens[index].text == ">" && has_matching_angle(tokens, index))
+                ))
+                || (tokens[index].text == ">" && has_matching_angle(tokens, index))
         });
     }
     if ruby
@@ -719,9 +710,15 @@ fn regex_allowed(tokens: &[Token], jsx: bool, ruby: bool) -> bool {
         || text.starts_with('"')
         || text.starts_with('\'')
         || text.starts_with('`')
-        || text.chars().next().is_some_and(|character| character.is_ascii_digit())
+        || text
+            .chars()
+            .next()
+            .is_some_and(|character| character.is_ascii_digit())
         || (text.starts_with('.')
-            && text.chars().nth(1).is_some_and(|character| character.is_ascii_digit()))
+            && text
+                .chars()
+                .nth(1)
+                .is_some_and(|character| character.is_ascii_digit()))
     {
         return false;
     }
@@ -750,9 +747,22 @@ fn regex_allowed(tokens: &[Token], jsx: bool, ruby: bool) -> bool {
         if ruby
             && matches!(
                 text,
-                "if" | "unless" | "while" | "until" | "for" | "case" | "when"
-                    | "and" | "or" | "not" | "then" | "else" | "elsif" | "do"
-                    | "begin" | "ensure" | "in"
+                "if" | "unless"
+                    | "while"
+                    | "until"
+                    | "for"
+                    | "case"
+                    | "when"
+                    | "and"
+                    | "or"
+                    | "not"
+                    | "then"
+                    | "else"
+                    | "elsif"
+                    | "do"
+                    | "begin"
+                    | "ensure"
+                    | "in"
             )
         {
             return true;
@@ -763,7 +773,9 @@ fn regex_allowed(tokens: &[Token], jsx: bool, ruby: bool) -> bool {
         if text == "of" {
             return inside_for_header(tokens, previous_index);
         }
-        if member_access_before(tokens, previous_index) || unicode_identifier_suffix(tokens, previous_index) {
+        if member_access_before(tokens, previous_index)
+            || unicode_identifier_suffix(tokens, previous_index)
+        {
             return false;
         }
         if text == "yield" {
@@ -782,9 +794,8 @@ fn regex_allowed(tokens: &[Token], jsx: bool, ruby: bool) -> bool {
             let type_close = previous_previous.is_some_and(|index| {
                 tokens[index].text == ">" && has_matching_angle(tokens, index)
             });
-            return !previous_previous.is_some_and(|index| {
-                is_binary_operator(&tokens[index].text) && !type_close
-            });
+            return !previous_previous
+                .is_some_and(|index| is_binary_operator(&tokens[index].text) && !type_close);
         }
         if text == "await" {
             if function_parameter_named(tokens, previous_index, text) {
@@ -794,8 +805,16 @@ fn regex_allowed(tokens: &[Token], jsx: bool, ruby: bool) -> bool {
         }
         return matches!(
             text,
-            "return" | "throw" | "case" | "delete" | "void" | "typeof" | "instanceof"
-                | "new" | "else" | "do"
+            "return"
+                | "throw"
+                | "case"
+                | "delete"
+                | "void"
+                | "typeof"
+                | "instanceof"
+                | "new"
+                | "else"
+                | "do"
         );
     }
     true
@@ -848,8 +867,7 @@ fn unicode_identifier_suffix(tokens: &[Token], before: usize) -> bool {
         if tokens[u].text != "u" {
             return false;
         }
-        return previous_code_index(tokens, u)
-            .is_some_and(|slash| tokens[slash].text == "\\");
+        return previous_code_index(tokens, u).is_some_and(|slash| tokens[slash].text == "\\");
     }
     if !is_hex_token(&tokens[close]) {
         return false;
@@ -903,7 +921,6 @@ fn async_context(tokens: &[Token], before: usize) -> bool {
     false
 }
 
-
 fn is_operand_end(token: &Token) -> bool {
     if token.text.starts_with('#') && token.text.len() > 1 {
         return true;
@@ -912,7 +929,11 @@ fn is_operand_end(token: &Token) -> bool {
         || token.text.starts_with('"')
         || token.text.starts_with('\'')
         || token.text.starts_with('`')
-        || token.text.chars().next().is_some_and(|character| character.is_ascii_digit())
+        || token
+            .text
+            .chars()
+            .next()
+            .is_some_and(|character| character.is_ascii_digit())
         || matches!(token.text.as_str(), ")" | "]" | "}" | "++" | "--")
     {
         return true;
@@ -920,16 +941,44 @@ fn is_operand_end(token: &Token) -> bool {
     token.text.chars().next().is_some_and(is_identifier_start)
         && !matches!(
             token.text.as_str(),
-            "return" | "throw" | "case" | "delete" | "void" | "typeof" | "instanceof"
-                | "in" | "of" | "new" | "yield" | "await" | "else" | "do"
+            "return"
+                | "throw"
+                | "case"
+                | "delete"
+                | "void"
+                | "typeof"
+                | "instanceof"
+                | "in"
+                | "of"
+                | "new"
+                | "yield"
+                | "await"
+                | "else"
+                | "do"
         )
 }
 
 fn is_binary_operator(text: &str) -> bool {
     matches!(
         text,
-        ">" | "<" | "/" | "*" | "%" | "+" | "-" | "&&" | "||" | "??" | "=="
-            | "===" | "!=" | "!==" | "<=" | ">=" | "in" | "instanceof" | "of"
+        ">" | "<"
+            | "/"
+            | "*"
+            | "%"
+            | "+"
+            | "-"
+            | "&&"
+            | "||"
+            | "??"
+            | "=="
+            | "==="
+            | "!="
+            | "!=="
+            | "<="
+            | ">="
+            | "in"
+            | "instanceof"
+            | "of"
     )
 }
 
@@ -1072,8 +1121,19 @@ fn method_parameters(tokens: &[Token], open: usize) -> bool {
     let text = tokens[name].text.as_str();
     if matches!(
         text,
-        "if" | "for" | "while" | "switch" | "catch" | "with" | "function" | "return"
-            | "typeof" | "new" | "await" | "yield" | "else" | "do"
+        "if" | "for"
+            | "while"
+            | "switch"
+            | "catch"
+            | "with"
+            | "function"
+            | "return"
+            | "typeof"
+            | "new"
+            | "await"
+            | "yield"
+            | "else"
+            | "do"
     ) {
         return false;
     }
@@ -1082,9 +1142,8 @@ fn method_parameters(tokens: &[Token], open: usize) -> bool {
     }) {
         return false;
     }
-    previous_code_index(tokens, name).is_some_and(|before| {
-        matches!(tokens[before].text.as_str(), "{" | "," | ";")
-    })
+    previous_code_index(tokens, name)
+        .is_some_and(|before| matches!(tokens[before].text.as_str(), "{" | "," | ";"))
 }
 
 fn function_parameter_named(tokens: &[Token], before: usize, name: &str) -> bool {
@@ -1141,7 +1200,8 @@ fn read_type_arguments_tokens(
         let text = tokens[idx].text.as_str();
         if text == "`" {
             // Skip backwards to matching template opening backtick (handling nested `${...}` templates).
-            if let Some(open_bt) = find_matching_template_backtick_rev(tokens, idx, track_templates) {
+            if let Some(open_bt) = find_matching_template_backtick_rev(tokens, idx, track_templates)
+            {
                 if track_templates && open_bt.1 {
                     requires_assertion = true;
                 }
@@ -1343,9 +1403,8 @@ fn inside_for_header(tokens: &[Token], before: usize) -> bool {
                             return true;
                         }
                         tokens[keyword].text == "await"
-                            && previous_code_index(tokens, keyword).is_some_and(|before| {
-                                tokens[before].text == "for"
-                            })
+                            && previous_code_index(tokens, keyword)
+                                .is_some_and(|before| tokens[before].text == "for")
                     });
                 }
                 depth -= 1;
@@ -1356,7 +1415,6 @@ fn inside_for_header(tokens: &[Token], before: usize) -> bool {
     }
     false
 }
-
 
 fn mark_token_spacing(source: &str, tokens: &mut [Token], javascript: bool) {
     let mut position = 0;
@@ -1373,8 +1431,20 @@ fn mark_token_spacing(source: &str, tokens: &mut [Token], javascript: bool) {
         let member_key = javascript
             && matches!(
                 token.text.as_str(),
-                "if" | "elseif" | "for" | "while" | "switch" | "catch" | "case"
-                    | "else" | "do" | "try" | "finally" | "break" | "continue" | "with" | "new"
+                "if" | "elseif"
+                    | "for"
+                    | "while"
+                    | "switch"
+                    | "catch"
+                    | "case"
+                    | "else"
+                    | "do"
+                    | "try"
+                    | "finally"
+                    | "break"
+                    | "continue"
+                    | "with"
+                    | "new"
             )
             && source[position..].trim_start().starts_with(':');
         if member_key {
@@ -1399,8 +1469,20 @@ fn mark_token_spacing(source: &str, tokens: &mut [Token], javascript: bool) {
         let text = token.text.clone();
         let member_keyword = matches!(
             text.as_str(),
-            "if" | "elseif" | "for" | "while" | "switch" | "catch" | "case"
-                | "else" | "do" | "try" | "finally" | "break" | "continue" | "with" | "new"
+            "if" | "elseif"
+                | "for"
+                | "while"
+                | "switch"
+                | "catch"
+                | "case"
+                | "else"
+                | "do"
+                | "try"
+                | "finally"
+                | "break"
+                | "continue"
+                | "with"
+                | "new"
         );
         if previous_was_dot && member_keyword && !(newline_since_code && dot_after_numeric) {
             *token = Token::member(text.clone());
@@ -1419,7 +1501,6 @@ fn mark_token_spacing(source: &str, tokens: &mut [Token], javascript: bool) {
         newline_since_code = false;
     }
 }
-
 
 fn block_comment_end(source: &str, nested: bool) -> usize {
     if !nested {
@@ -1444,7 +1525,6 @@ fn block_comment_end(source: &str, nested: bool) -> usize {
     }
     position
 }
-
 
 fn plsql_alternative_quote_end(source: &str) -> Option<usize> {
     let bytes = source.as_bytes();
@@ -1534,10 +1614,9 @@ fn delimited_string_body_end(source: &str, delimiter: char) -> Option<usize> {
     None
 }
 
-
 const OPERATORS: &[&str] = &[
-    "<<=", ">>=", "===", "!==", "...", "??=", "||", "&&", "??", "==", "!=", "<=", ">=",
-    "->", "=>", "++", "--", "+=", "-=", "*=", "/=", "^=", "&=", "|=", ":=", "::", "**",
-    "<<", ">>", "..", "+", "-", "*", "/", "%", "^", "&", "|", "<", ">", "=", "!", "?.", "?",
-    ":", ".", ",", ";", "(", ")", "[", "]", "{", "}", "@", "#", "\\", "~",
+    "<<=", ">>=", "===", "!==", "...", "??=", "||", "&&", "??", "==", "!=", "<=", ">=", "->", "=>",
+    "++", "--", "+=", "-=", "*=", "/=", "^=", "&=", "|=", ":=", "::", "**", "<<", ">>", "..", "+",
+    "-", "*", "/", "%", "^", "&", "|", "<", ">", "=", "!", "?.", "?", ":", ".", ",", ";", "(", ")",
+    "[", "]", "{", "}", "@", "#", "\\", "~",
 ];

@@ -1,6 +1,6 @@
 use std::collections::BTreeMap;
 #[cfg(unix)]
-use std::ffi::{c_char, c_int, c_void, CString};
+use std::ffi::{CString, c_char, c_int, c_void};
 use std::path::Path;
 #[cfg(not(unix))]
 use std::process::Command;
@@ -46,7 +46,10 @@ impl GitDiffSelection {
 
 /// Runs `git diff --unified=0 --no-color` against `base_ref` (or working tree vs HEAD when None)
 /// and parses changed files + added/modified line hunks.
-pub fn collect_git_diff(repo_dir: &Path, base_ref: Option<&str>) -> Result<GitDiffSelection, String> {
+pub fn collect_git_diff(
+    repo_dir: &Path,
+    base_ref: Option<&str>,
+) -> Result<GitDiffSelection, String> {
     let stdout = run_git_diff(repo_dir, base_ref)?;
     Ok(parse_unified_diff(&stdout, repo_dir))
 }
@@ -80,11 +83,11 @@ fn run_git_diff(repo_dir: &Path, base_ref: Option<&str>) -> Result<String, Strin
         "git -C {} diff --unified=0 --no-color --diff-filter=ACMRT",
         shell_quote(&dir_str)
     );
-    if let Some(reference) = base_ref {
-        if !reference.is_empty() {
-            cmd.push(' ');
-            cmd.push_str(&shell_quote(reference));
-        }
+    if let Some(reference) = base_ref
+        && !reference.is_empty()
+    {
+        cmd.push(' ');
+        cmd.push_str(&shell_quote(reference));
     }
     cmd.push_str(" 2>&1");
 
@@ -150,12 +153,15 @@ pub fn parse_unified_diff(diff_text: &str, base_dir: &Path) -> GitDiffSelection 
             current_file = Some(path);
         } else if line.starts_with("+++ /dev/null") {
             current_file = None;
-        } else if let Some(hunk) = line.strip_prefix("@@ ") {
-            if let Some(file) = &current_file {
-                if let Some((start, end)) = parse_hunk_new_range(hunk) {
-                    selection.files.entry(file.clone()).or_default().push((start, end));
-                }
-            }
+        } else if let Some(hunk) = line.strip_prefix("@@ ")
+            && let Some(file) = &current_file
+            && let Some((start, end)) = parse_hunk_new_range(hunk)
+        {
+            selection
+                .files
+                .entry(file.clone())
+                .or_default()
+                .push((start, end));
         }
     }
     selection

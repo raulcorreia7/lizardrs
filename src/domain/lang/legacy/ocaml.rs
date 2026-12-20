@@ -1,6 +1,6 @@
-use crate::domain::lang::let_item::{fold_into_enclosing_function, ArmTracker};
 use crate::domain::context::AnalysisContext;
 use crate::domain::lang::ReaderSpec;
+use crate::domain::lang::let_item::{ArmTracker, fold_into_enclosing_function};
 use crate::lex::{Token, TokenKind};
 
 pub static SPEC: ReaderSpec = ReaderSpec {
@@ -88,12 +88,12 @@ fn tokenize(source: &str) -> Vec<Token> {
         }
 
         // OCaml quoted string {id|...|id}
-        if b == b'{' {
-            if let Some(end) = match_ocaml_quoted_string(bytes, i) {
-                result.push(Token::new(&source[i..end]));
-                i = end;
-                continue;
-            }
+        if b == b'{'
+            && let Some(end) = match_ocaml_quoted_string(bytes, i)
+        {
+            result.push(Token::new(&source[i..end]));
+            i = end;
+            continue;
         }
 
         // Character literal 'a', '\n', '\x41', '\065' vs type variable 'a
@@ -369,10 +369,10 @@ impl OCamlMachine {
 
     fn end_function(&self, end_line: Option<i64>, context: &mut AnalysisContext) {
         if context.current_function.name != "*global*" {
-            if let Some(line) = end_line {
-                if line > 0 {
-                    context.current_function.end_line = line;
-                }
+            if let Some(line) = end_line
+                && line > 0
+            {
+                context.current_function.end_line = line;
             }
             context.end_of_function();
         }
@@ -449,9 +449,9 @@ impl OCamlMachine {
                         self.open(token);
                     } else if is_closer(token) {
                         self.close(context);
-                    } else if token == ";;" && self.depth == self.item_depth() {
-                        self.start_other_item(token, was_newline, context);
-                    } else if is_other_item(token) && self.in_heading_position() {
+                    } else if (token == ";;" && self.depth == self.item_depth())
+                        || (is_other_item(token) && self.in_heading_position())
+                    {
                         self.start_other_item(token, was_newline, context);
                     } else if token == "let" && self.in_heading_position() {
                         self.start_item(token, was_newline, context);
@@ -501,8 +501,7 @@ impl OCamlMachine {
                     }
                     self.add_param_token(token, context);
                     self.after_label =
-                        matches!(self.last_token.as_deref(), Some("~") | Some("?"))
-                            && token != "(";
+                        matches!(self.last_token.as_deref(), Some("~") | Some("?")) && token != "(";
                     self.continues_param = matches!(token, "~" | "?");
                     if token == "(" {
                         self.state = State::BracketedParam { param_depth: 1 };

@@ -102,10 +102,7 @@ impl ExtraMetrics {
 
     #[inline]
     pub fn get(&self, key: &str) -> Option<&MetricValue> {
-        self.entries
-            .iter()
-            .find(|(k, _)| k == key)
-            .map(|(_, v)| v)
+        self.entries.iter().find(|(k, _)| k == key).map(|(_, v)| v)
     }
 
     #[inline]

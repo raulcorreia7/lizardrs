@@ -1,13 +1,15 @@
 use crate::domain::context::{AnalysisContext, TokenHook};
-use crate::domain::lang::common::merge_suffixes;
 use crate::domain::lang::ReaderSpec;
-use crate::lex::{tokenize_with_options, Token, TokenKind, TokenizeOptions};
+use crate::domain::lang::common::merge_suffixes;
+use crate::lex::{Token, TokenKind, TokenizeOptions, tokenize_with_options};
 use std::sync::{Arc, Mutex};
 
 pub static SPEC: ReaderSpec = ReaderSpec {
     extensions: &["swift"],
     language_names: &["swift"],
-    conditions: &["if", "for", "while", "catch", "guard", "&&", "||", "case", "?"],
+    conditions: &[
+        "if", "for", "while", "catch", "guard", "&&", "||", "case", "?",
+    ],
     tokenize,
     tokenize_with_filename: None,
     conditions_case_insensitive: false,
@@ -20,8 +22,8 @@ fn tokenize(source: &str) -> Vec<Token> {
         if tokens[index].text != "?" || tokens[index].space_before || index == 0 {
             continue;
         }
-        let follows_closed_comment = tokens[index - 1].is_comment()
-            && tokens[index - 1].text.ends_with("*/");
+        let follows_closed_comment =
+            tokens[index - 1].is_comment() && tokens[index - 1].text.ends_with("*/");
         if !follows_closed_comment {
             tokens[index].optional = true;
         }
@@ -42,14 +44,14 @@ fn lex_swift(source: &str) -> Vec<Token> {
             continue;
         }
         let rest = &source[position..];
-        if rest.starts_with('#') {
-            if let Some(end) = swift_directive_or_macro_end(source, position) {
-                flush_swift_code(source, segment_start, position, &mut result);
-                result.push(Token::new(&source[position..end]));
-                position = end;
-                segment_start = position;
-                continue;
-            }
+        if rest.starts_with('#')
+            && let Some(end) = swift_directive_or_macro_end(source, position)
+        {
+            flush_swift_code(source, segment_start, position, &mut result);
+            result.push(Token::new(&source[position..end]));
+            position = end;
+            segment_start = position;
+            continue;
         }
         if rest.starts_with("//") {
             flush_swift_code(source, segment_start, position, &mut result);
@@ -75,17 +77,23 @@ fn lex_swift(source: &str) -> Vec<Token> {
 }
 
 fn flush_swift_code(source: &str, start: usize, end: usize, output: &mut Vec<Token>) {
-    crate::domain::lang::script::python::flush_code_with_tokenizer(source, start, end, output, |segment| {
-        tokenize_with_options(
-            segment,
-            TokenizeOptions {
-                nested_comments: true,
-                backtick_strings: true,
-                macros: false,
-                ..TokenizeOptions::default()
-            },
-        )
-    });
+    crate::domain::lang::script::python::flush_code_with_tokenizer(
+        source,
+        start,
+        end,
+        output,
+        |segment| {
+            tokenize_with_options(
+                segment,
+                TokenizeOptions {
+                    nested_comments: true,
+                    backtick_strings: true,
+                    macros: false,
+                    ..TokenizeOptions::default()
+                },
+            )
+        },
+    );
 }
 
 fn swift_directive_or_macro_end(source: &str, position: usize) -> Option<usize> {
@@ -260,7 +268,11 @@ fn preprocess_swift(mut tokens: Vec<Token>) -> Vec<Token> {
 fn split_swift_dot_dot(tokens: Vec<Token>) -> Vec<Token> {
     let mut result = Vec::with_capacity(tokens.len());
     for token in tokens {
-        if token.is_code() && !token.in_string && token.text.starts_with('$') && token.text.len() > 1 {
+        if token.is_code()
+            && !token.in_string
+            && token.text.starts_with('$')
+            && token.text.len() > 1
+        {
             let mut sigil = Token::new("$");
             sigil.space_before = token.space_before;
             let mut rest = Token::new(&token.text[1..]);
@@ -271,7 +283,11 @@ fn split_swift_dot_dot(tokens: Vec<Token>) -> Vec<Token> {
         }
         if token.is_code()
             && !token.in_string
-            && token.text.chars().next().is_some_and(|character| character.is_ascii_digit())
+            && token
+                .text
+                .chars()
+                .next()
+                .is_some_and(|character| character.is_ascii_digit())
             && token.text.contains('.')
         {
             split_swift_number(&token, &mut result);
@@ -302,7 +318,10 @@ fn split_swift_number(token: &Token, output: &mut Vec<Token>) {
         let rest = &text[position..];
         let character = rest.chars().next().expect("nonempty number remainder");
         if character == '.' {
-            let run = rest.chars().take_while(|character| *character == '.').count();
+            let run = rest
+                .chars()
+                .take_while(|character| *character == '.')
+                .count();
             if run >= 3 {
                 push_swift_number_token(output, "...", first, token.space_before);
                 position += 3;
@@ -342,7 +361,8 @@ fn blank_swift_generic_parameters(tokens: &mut [Token]) {
         if tokens[open].text != "<" {
             continue;
         }
-        let Some(close) = crate::domain::lang::common::matching_delimiter(tokens, open, "<", ">") else {
+        let Some(close) = crate::domain::lang::common::matching_delimiter(tokens, open, "<", ">")
+        else {
             continue;
         };
         let Some(parameters) = crate::domain::lang::common::next_code(tokens, close + 1) else {
@@ -367,7 +387,10 @@ fn blank_swift_accessor_headers(tokens: &mut [Token]) {
     let mut blank = Vec::new();
     for index in 0..tokens.len() {
         if tokens[index].member_name
-            || !matches!(tokens[index].text.as_str(), "get" | "set" | "willSet" | "didSet")
+            || !matches!(
+                tokens[index].text.as_str(),
+                "get" | "set" | "willSet" | "didSet"
+            )
         {
             continue;
         }
@@ -379,10 +402,10 @@ fn blank_swift_accessor_headers(tokens: &mut [Token]) {
         let Some(body) = swift_accessor_body(tokens, index) else {
             continue;
         };
-        if let Some(previous) = crate::domain::lang::common::previous_code(tokens, index) {
-            if matches!(tokens[previous].text.as_str(), "mutating" | "nonmutating") {
-                blank.push(previous);
-            }
+        if let Some(previous) = crate::domain::lang::common::previous_code(tokens, index)
+            && matches!(tokens[previous].text.as_str(), "mutating" | "nonmutating")
+        {
+            blank.push(previous);
         }
         blank.extend(index + 1..body);
     }
@@ -483,8 +506,24 @@ fn swift_operator_token(token: &Token) -> bool {
             !character.is_alphanumeric()
                 && !matches!(
                     character,
-                    ' ' | '\t' | '\n' | '(' | ')' | '[' | ']' | '{' | '}' | ',' | ';'
-                        | ':' | '\'' | '"' | '`' | '@' | '#' | '$' | '\\'
+                    ' ' | '\t'
+                        | '\n'
+                        | '('
+                        | ')'
+                        | '['
+                        | ']'
+                        | '{'
+                        | '}'
+                        | ','
+                        | ';'
+                        | ':'
+                        | '\''
+                        | '"'
+                        | '`'
+                        | '@'
+                        | '#'
+                        | '$'
+                        | '\\'
                 )
         })
 }
@@ -506,8 +545,7 @@ fn mask_swift_labels(tokens: &mut [Token]) {
         };
         if !matches!(
             tokens[label_position].text.as_str(),
-            "if" | "for" | "while" | "catch" | "guard" | "case" | "init" | "subscript"
-                | "deinit"
+            "if" | "for" | "while" | "catch" | "guard" | "case" | "init" | "subscript" | "deinit"
         ) {
             continue;
         }
@@ -546,9 +584,7 @@ fn suppress_swift_enum_cases(tokens: &mut [Token]) {
             "}" => {
                 enum_braces.pop();
             }
-            "case"
-                if enum_braces.last().copied() == Some(true) && !token.member_name =>
-            {
+            "case" if enum_braces.last().copied() == Some(true) && !token.member_name => {
                 tokens[index].member_name = true;
             }
             _ => {}
@@ -607,9 +643,7 @@ struct SyntheticAction {
     replacement: Option<String>,
 }
 
-fn swift_declaration_tokens(
-    tokens: Vec<Token>,
-) -> (Vec<Token>, SwiftPostprocess) {
+fn swift_declaration_tokens(tokens: Vec<Token>) -> (Vec<Token>, SwiftPostprocess) {
     let mut lines = Vec::with_capacity(tokens.len());
     let mut line = 1_i64;
     for token in &tokens {
@@ -642,7 +676,10 @@ fn swift_declaration_tokens(
         if token.member_name {
             continue;
         }
-        if matches!(token.text.as_str(), "init" | "init?" | "init!" | "subscript" | "deinit") {
+        if matches!(
+            token.text.as_str(),
+            "init" | "init?" | "init!" | "subscript" | "deinit"
+        ) {
             if crate::domain::lang::common::previous_code(&tokens, index)
                 .is_some_and(|previous| tokens[previous].text == "func")
             {
@@ -656,9 +693,7 @@ fn swift_declaration_tokens(
                     "init?" | "init!" if tokens[next].text == "(" => {
                         ("init".to_owned(), false, 1, Some("init".to_owned()))
                     }
-                    "deinit" if tokens[next].text == "{" => {
-                        ("deinit".to_owned(), true, 3, None)
-                    }
+                    "deinit" if tokens[next].text == "{" => ("deinit".to_owned(), true, 3, None),
                     _ => continue,
                 };
                 declarations.push(SyntheticDeclaration {
@@ -684,8 +719,17 @@ fn swift_declaration_tokens(
         if crate::domain::lang::common::previous_code(&tokens, index).is_some_and(|previous| {
             matches!(
                 tokens[previous].text.as_str(),
-                "if" | "guard" | "while" | "for" | "case" | "return" | "else" | "in" | "="
-                    | "(" | "[" | ","
+                "if" | "guard"
+                    | "while"
+                    | "for"
+                    | "case"
+                    | "return"
+                    | "else"
+                    | "in"
+                    | "="
+                    | "("
+                    | "["
+                    | ","
             )
         }) {
             continue;
@@ -767,7 +811,10 @@ fn swift_accessor_headers(tokens: &[Token], lines: &[i64]) -> Vec<AccessorHeader
     let mut result = Vec::new();
     for index in 0..tokens.len() {
         if tokens[index].member_name
-            || !matches!(tokens[index].text.as_str(), "get" | "set" | "willSet" | "didSet")
+            || !matches!(
+                tokens[index].text.as_str(),
+                "get" | "set" | "willSet" | "didSet"
+            )
         {
             continue;
         }
@@ -847,23 +894,21 @@ fn swift_function_braces(tokens: &[Token]) -> Vec<bool> {
                 }
             }
             "init" | "init?" | "init!" | "subscript" => {
-                if let Some(next) = crate::domain::lang::common::next_code(tokens, index + 1) {
-                    if tokens[next].text == "(" {
-                        if let Some(close) =
-                            crate::domain::lang::common::matching_delimiter(tokens, next, "(", ")")
-                        {
-                            if let Some(body) = crate::domain::lang::brace::function_body_open(tokens, close) {
-                                result[body] = true;
-                            }
-                        }
-                    }
+                if let Some(next) = crate::domain::lang::common::next_code(tokens, index + 1)
+                    && tokens[next].text == "("
+                    && let Some(close) =
+                        crate::domain::lang::common::matching_delimiter(tokens, next, "(", ")")
+                    && let Some(body) =
+                        crate::domain::lang::brace::function_body_open(tokens, close)
+                {
+                    result[body] = true;
                 }
             }
             "deinit" => {
-                if let Some(next) = crate::domain::lang::common::next_code(tokens, index + 1) {
-                    if tokens[next].text == "{" {
-                        result[next] = true;
-                    }
+                if let Some(next) = crate::domain::lang::common::next_code(tokens, index + 1)
+                    && tokens[next].text == "{"
+                {
+                    result[next] = true;
                 }
             }
             "get" | "set" | "willSet" | "didSet" => {
@@ -913,7 +958,10 @@ fn swift_property_body(tokens: &[Token], name: usize, lines: &[i64]) -> Option<u
         let root = parentheses == 0 && brackets == 0 && angles == 0;
         if root
             && lines[cursor] != previous_line
-            && !matches!(previous_text, ":" | "->" | "&" | "." | "<" | "(" | "[" | "," | "@")
+            && !matches!(
+                previous_text,
+                ":" | "->" | "&" | "." | "<" | "(" | "[" | "," | "@"
+            )
             && !matches!(text, "{" | "=" | "->" | "&" | "." | "?" | "!")
         {
             return None;
@@ -946,8 +994,17 @@ fn swift_accessor_block(tokens: &[Token], body: usize) -> bool {
     };
     matches!(
         tokens[first].text.as_str(),
-        "get" | "set" | "willSet" | "didSet" | "mutating" | "nonmutating" | "_read"
-            | "_modify" | "init" | "@" | "}"
+        "get"
+            | "set"
+            | "willSet"
+            | "didSet"
+            | "mutating"
+            | "nonmutating"
+            | "_read"
+            | "_modify"
+            | "init"
+            | "@"
+            | "}"
     )
 }
 
@@ -967,7 +1024,8 @@ fn normalize_swift_functions(context: &mut AnalysisContext, post: SwiftPostproce
                 && function.start_line == declaration.start_line
                 && function.name.rsplit('.').next() == Some(declaration.name.as_str())
         }) {
-            function.token_count -= (declaration.function_tokens + declaration.header_newlines) as i64;
+            function.token_count -=
+                (declaration.function_tokens + declaration.header_newlines) as i64;
         }
     }
     for header in &accessor_headers {
@@ -982,7 +1040,9 @@ fn normalize_swift_functions(context: &mut AnalysisContext, post: SwiftPostproce
             .fileinfo
             .function_list
             .iter()
-            .find(|function| function.name == header.name && function.start_line == header.start_line)
+            .find(|function| {
+                function.name == header.name && function.start_line == header.start_line
+            })
             .map(|function| function.end_line)
         else {
             continue;
@@ -1014,12 +1074,16 @@ fn normalize_swift_functions(context: &mut AnalysisContext, post: SwiftPostproce
         }
     }
     for (line, name) in backtick_names {
-        if let Some(function) = context.fileinfo.function_list.iter_mut().find(|function| {
-            function.start_line == line && function.name == name.trim_matches('`')
-        }) {
+        if let Some(function) =
+            context.fileinfo.function_list.iter_mut().find(|function| {
+                function.start_line == line && function.name == name.trim_matches('`')
+            })
+        {
             function.name = name.clone();
             if function.long_name.starts_with(name.trim_matches('`')) {
-                function.long_name.replace_range(..name.trim_matches('`').len(), &name);
+                function
+                    .long_name
+                    .replace_range(..name.trim_matches('`').len(), &name);
             }
         }
     }
@@ -1034,7 +1098,9 @@ fn normalize_swift_functions(context: &mut AnalysisContext, post: SwiftPostproce
             .unwrap_or(qualified.as_str())
             .to_owned();
         if function.long_name.starts_with(&qualified) {
-            function.long_name.replace_range(..qualified.len(), &unqualified);
+            function
+                .long_name
+                .replace_range(..qualified.len(), &unqualified);
         }
         function.name = unqualified;
         function.top_nesting_level = 0;
@@ -1062,11 +1128,12 @@ impl SwiftConditionKeyword {
     }
 }
 
-#[derive(Clone, Copy, PartialEq, Eq)]
+#[derive(Clone, Copy, PartialEq, Eq, Default)]
 enum SwiftPrevious {
     Dot,
     Repeat,
     RepeatMember,
+    #[default]
     Other,
 }
 
@@ -1081,12 +1148,6 @@ impl SwiftPrevious {
         } else {
             Self::Other
         }
-    }
-}
-
-impl Default for SwiftPrevious {
-    fn default() -> Self {
-        Self::Other
     }
 }
 
@@ -1132,11 +1193,11 @@ impl SwiftConditionState {
             }
             _ => {}
         }
-        if let Some(keyword) = SwiftConditionKeyword::from_text(&token.text) {
-            if previous != SwiftPrevious::Dot && !(keyword == SwiftConditionKeyword::While && repeat_while)
-            {
-                self.lists.push(SwiftConditionList::new(keyword));
-            }
+        if let Some(keyword) = SwiftConditionKeyword::from_text(&token.text)
+            && previous != SwiftPrevious::Dot
+            && !(keyword == SwiftConditionKeyword::While && repeat_while)
+        {
+            self.lists.push(SwiftConditionList::new(keyword));
         }
     }
 }
@@ -1166,12 +1227,7 @@ impl SwiftConditionList {
         }
     }
 
-    fn consume(
-        &mut self,
-        token: &Token,
-        line: i64,
-        context: &mut AnalysisContext,
-    ) -> bool {
+    fn consume(&mut self, token: &Token, line: i64, context: &mut AnalysisContext) -> bool {
         if self.awaiting_brace {
             self.awaiting_brace = false;
             if swift_brace_is_body(self.keyword, &token.text) {
@@ -1184,20 +1240,27 @@ impl SwiftConditionList {
         self.feed(token, line, context)
     }
 
-    fn feed(
-        &mut self,
-        token: &Token,
-        line: i64,
-        context: &mut AnalysisContext,
-    ) -> bool {
+    fn feed(&mut self, token: &Token, line: i64, context: &mut AnalysisContext) -> bool {
         let text = token.text.as_str();
         if self.angle_closed {
             self.angle_closed = false;
             self.resolve_angle(
                 !matches!(
                     text,
-                    "(" | ")" | "[" | "]" | "{" | "}" | "." | "," | ";" | ":" | "?" | "!"
-                        | "==" | "!=" | "else"
+                    "(" | ")"
+                        | "["
+                        | "]"
+                        | "{"
+                        | "}"
+                        | "."
+                        | ","
+                        | ";"
+                        | ":"
+                        | "?"
+                        | "!"
+                        | "=="
+                        | "!="
+                        | "else"
                 ),
                 context,
             );
@@ -1224,7 +1287,9 @@ impl SwiftConditionList {
             return self.depth >= 0;
         } else if self.depth == 0 {
             if text == ";"
-                || (text == "else" && self.keyword == SwiftConditionKeyword::Guard && !token.member_name)
+                || (text == "else"
+                    && self.keyword == SwiftConditionKeyword::Guard
+                    && !token.member_name)
             {
                 return false;
             }
@@ -1251,8 +1316,10 @@ impl SwiftConditionList {
                 return self.angle_depth >= 0;
             }
             _ => {
-                return matches!(token.text.as_str(), "." | ":" | "->" | "?" | "!" | "&" | "...")
-                    || is_swift_identifier(&token.text);
+                return matches!(
+                    token.text.as_str(),
+                    "." | ":" | "->" | "?" | "!" | "&" | "..."
+                ) || is_swift_identifier(&token.text);
             }
         }
         true
@@ -1293,8 +1360,33 @@ fn swift_brace_is_body(keyword: SwiftConditionKeyword, next: &str) -> bool {
     }
     !matches!(
         next,
-        "," | "{" | "." | "(" | "[" | "?" | "!" | "==" | "!=" | "<" | ">" | "<="
-            | ">=" | "&&" | "||" | "??" | "+" | "-" | "*" | "/" | "%" | "=" | "+="
-            | "-=" | "*=" | "/=" | "%=" | "..." | "..<"
+        "," | "{"
+            | "."
+            | "("
+            | "["
+            | "?"
+            | "!"
+            | "=="
+            | "!="
+            | "<"
+            | ">"
+            | "<="
+            | ">="
+            | "&&"
+            | "||"
+            | "??"
+            | "+"
+            | "-"
+            | "*"
+            | "/"
+            | "%"
+            | "="
+            | "+="
+            | "-="
+            | "*="
+            | "/="
+            | "%="
+            | "..."
+            | "..<"
     )
 }

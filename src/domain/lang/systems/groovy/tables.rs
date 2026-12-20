@@ -1,8 +1,6 @@
 use crate::lex::Token;
 
-const TABLE_TOKENS: &[&str] = &[
-    "\n", "{", "(", "[", "?[", "}", ")", "]", ":",
-];
+const TABLE_TOKENS: &[&str] = &["\n", "{", "(", "[", "?[", "}", ")", "]", ":"];
 const INFIX_WORDS: &[&str] = &["in", "instanceof", "as"];
 
 pub fn preprocess(tokens: Vec<Token>) -> Vec<Token> {
@@ -69,7 +67,8 @@ impl DataTables {
     fn outside_tables(&mut self, token: &Token) {
         let text = token.text.as_str();
         if matches!(text, "{" | "(" | "[" | "?[") {
-            self.brackets.push(text.chars().next_back().expect("nonempty token"));
+            self.brackets
+                .push(text.chars().next_back().expect("nonempty token"));
         } else if matches!(text, "}" | ")" | "]") {
             self.brackets.pop();
         } else if text == ":"
@@ -107,10 +106,14 @@ impl DataTables {
             return;
         }
         if matches!(text, "{" | "(" | "[" | "?[") {
-            self.brackets.push(text.chars().next_back().expect("nonempty token"));
+            self.brackets
+                .push(text.chars().next_back().expect("nonempty token"));
         } else if matches!(text, "}" | ")" | "]") {
             self.brackets.pop();
-            if self.where_depth.is_some_and(|depth| self.brackets.len() < depth) {
+            if self
+                .where_depth
+                .is_some_and(|depth| self.brackets.len() < depth)
+            {
                 self.where_depth = None;
                 return;
             }
@@ -149,9 +152,7 @@ impl DataTables {
             return;
         }
         self.in_statement = true;
-        if matches!(text, "=" | "<<")
-            || (matches!(text, "||" | "&&") && self.recent.1 == "\n")
-        {
+        if matches!(text, "=" | "<<") || (matches!(text, "||" | "&&") && self.recent.1 == "\n") {
             self.row = false;
         } else if text == "||" && self.row {
             self.columns.push(index);

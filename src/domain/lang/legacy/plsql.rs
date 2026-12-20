@@ -1,6 +1,6 @@
 use crate::domain::context::AnalysisContext;
 use crate::domain::lang::ReaderSpec;
-use crate::lex::{tokenize_with_options, Token, TokenizeOptions};
+use crate::lex::{Token, TokenizeOptions, tokenize_with_options};
 
 pub static SPEC: ReaderSpec = ReaderSpec {
     extensions: &["sql", "pks", "pkb", "pls", "plb", "pck"],
@@ -61,9 +61,7 @@ impl PlsqlReader {
             PlsqlState::Global => self.global(token),
             PlsqlState::ProcedureName => self.procedure_name(token, context),
             PlsqlState::ProcedureAfterName => self.procedure_after_name(token, context),
-            PlsqlState::ProcedureNameAfterDot => {
-                self.procedure_name_after_dot(token, context)
-            }
+            PlsqlState::ProcedureNameAfterDot => self.procedure_name_after_dot(token, context),
             PlsqlState::FunctionName => self.function_name(token, context),
             PlsqlState::FunctionAfterName => self.function_after_name(token, context),
             PlsqlState::FunctionNameAfterDot => self.function_name_after_dot(token, context),
@@ -383,17 +381,12 @@ fn normalize_plsql_tokens(tokens: Vec<Token>) -> Vec<Token> {
     while index < tokens.len() {
         if tokens[index].text.eq_ignore_ascii_case("end") {
             let mut next = index + 1;
-            while next < tokens.len()
-                && tokens[next].is_whitespace()
-                && !tokens[next].is_newline()
+            while next < tokens.len() && tokens[next].is_whitespace() && !tokens[next].is_newline()
             {
                 next += 1;
             }
             if next < tokens.len() && is_plsql_end_keyword(&tokens[next].text) {
-                let mut token = Token::new(format!(
-                    "END_{}",
-                    tokens[next].text.to_uppercase()
-                ));
+                let mut token = Token::new(format!("END_{}", tokens[next].text.to_uppercase()));
                 token.space_before = tokens[index].space_before;
                 merged.push(token);
                 index = next + 1;
@@ -402,9 +395,7 @@ fn normalize_plsql_tokens(tokens: Vec<Token>) -> Vec<Token> {
         }
         if tokens[index].text.eq_ignore_ascii_case("exit") {
             let mut next = index + 1;
-            while next < tokens.len()
-                && tokens[next].is_whitespace()
-                && !tokens[next].is_newline()
+            while next < tokens.len() && tokens[next].is_whitespace() && !tokens[next].is_newline()
             {
                 next += 1;
             }

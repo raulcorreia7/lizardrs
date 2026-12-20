@@ -6,7 +6,17 @@ pub static SPEC: ReaderSpec = ReaderSpec {
     extensions: &["ttcn", "ttcnpp"],
     language_names: &["ttcn", "ttcn3"],
     conditions: &[
-        "if", "for", "while", "altstep", "alt", "interleave", "goto", "and", "or", "xor", "case",
+        "if",
+        "for",
+        "while",
+        "altstep",
+        "alt",
+        "interleave",
+        "goto",
+        "and",
+        "or",
+        "xor",
+        "case",
     ],
     tokenize,
     tokenize_with_filename: None,
@@ -147,7 +157,10 @@ fn tokenize(source: &str) -> Vec<Token> {
             }
             result.push(Token::new(&source[start..i]));
         } else if ch.is_whitespace() {
-            result.push(Token::with_kind(&source[i..i + ch_len], TokenKind::Whitespace));
+            result.push(Token::with_kind(
+                &source[i..i + ch_len],
+                TokenKind::Whitespace,
+            ));
             i += ch_len;
         } else {
             result.push(Token::new(&source[i..i + ch_len]));
@@ -282,15 +295,14 @@ pub fn analyze(
                     if text == "{" {
                         // Body started: CLikeNestingStackStates already pushed Nesting::Function
                         // (Wait: if `{` was processed above BEFORE confirm_new_function, promote now!)
-                        if context.pending_function {
-                            if let Some(last) = context.nesting_stack.last_mut() {
-                                if matches!(last, crate::domain::context::Nesting::Bare) {
-                                    *last = crate::domain::context::Nesting::Function(
-                                        context.current_function.name.clone(),
-                                    );
-                                    context.pending_function = false;
-                                }
-                            }
+                        if context.pending_function
+                            && let Some(last) = context.nesting_stack.last_mut()
+                            && matches!(last, crate::domain::context::Nesting::Bare)
+                        {
+                            *last = crate::domain::context::Nesting::Function(
+                                context.current_function.name.clone(),
+                            );
+                            context.pending_function = false;
                         }
                         state = State::Global;
                     } else {

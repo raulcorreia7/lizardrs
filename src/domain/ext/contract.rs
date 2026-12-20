@@ -84,7 +84,10 @@ impl DuplicateReport {
 #[non_exhaustive]
 #[derive(Clone, Debug, PartialEq)]
 pub enum ExtensionArtifact {
-    StdoutText { extension: String, content: String },
+    StdoutText {
+        extension: String,
+        content: String,
+    },
     Duplicate(DuplicateReport),
     FileOutput {
         extension: String,

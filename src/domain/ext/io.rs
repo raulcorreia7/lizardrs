@@ -50,7 +50,7 @@ impl Extension for FanInOut {
 
             for identity in methods.values().copied() {
                 let tokens = &files[identity.0].function_list[identity.1].tokens;
-                let fan = metrics.entry(identity).or_insert(Fan::default());
+                let fan = metrics.entry(identity).or_default();
                 for name in &current_names {
                     if tokens.iter().any(|token| token.text == *name) {
                         fan.output += 1;
@@ -62,10 +62,10 @@ impl Extension for FanInOut {
                     .filter_map(|(index, token)| (token.text == "(").then_some(index))
                     .collect();
                 for index in brackets.into_iter().skip(1) {
-                    if let Some(previous) = index.checked_sub(1).and_then(|i| tokens.get(i)) {
-                        if !is_general_boundary(&previous.text) {
-                            fan.general += 1;
-                        }
+                    if let Some(previous) = index.checked_sub(1).and_then(|i| tokens.get(i))
+                        && !is_general_boundary(&previous.text)
+                    {
+                        fan.general += 1;
                     }
                 }
             }
@@ -73,7 +73,7 @@ impl Extension for FanInOut {
             for function in &file.function_list {
                 for token in &function.tokens {
                     if let Some(target) = methods.get(&token.text).copied() {
-                        metrics.entry(target).or_insert(Fan::default()).input += 1;
+                        metrics.entry(target).or_default().input += 1;
                     }
                 }
             }
@@ -111,7 +111,21 @@ impl Extension for FanInOut {
 fn is_general_boundary(text: &str) -> bool {
     matches!(
         text,
-        "if" | "else" | "elif" | "for" | "foreach" | "while" | "do" | "try" | "catch"
-            | "switch" | "finally" | "except" | "with" | "(" | ")" | "{" | "}"
+        "if" | "else"
+            | "elif"
+            | "for"
+            | "foreach"
+            | "while"
+            | "do"
+            | "try"
+            | "catch"
+            | "switch"
+            | "finally"
+            | "except"
+            | "with"
+            | "("
+            | ")"
+            | "{"
+            | "}"
     )
 }

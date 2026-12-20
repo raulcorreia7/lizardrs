@@ -209,9 +209,15 @@ pub fn sarif_report(
         ("lizard/nloc", "Function exceeds NLOC threshold"),
         ("lizard/parameter_count", "Too many function parameters"),
         ("lizard/length", "Function exceeds line length threshold"),
-        ("lizard/token_count", "Function exceeds token count threshold"),
+        (
+            "lizard/token_count",
+            "Function exceeds token count threshold",
+        ),
         ("lizard/max_nesting_depth", "Excessive nesting depth"),
-        ("lizard/max_nested_structures", "Excessive nested control structures"),
+        (
+            "lizard/max_nested_structures",
+            "Excessive nested control structures",
+        ),
         ("lizard/cognitive_complexity", "High cognitive complexity"),
     ];
     for (idx, (id, desc)) in rules.iter().enumerate() {
@@ -243,7 +249,9 @@ pub fn sarif_report(
                 );
                 out.push_str("\n        {\n          \"ruleId\": ");
                 push_json_escaped(&mut out, &rule_id);
-                out.push_str(",\n          \"level\": \"warning\",\n          \"message\": {\"text\": ");
+                out.push_str(
+                    ",\n          \"level\": \"warning\",\n          \"message\": {\"text\": ",
+                );
                 push_json_escaped(&mut out, &message);
                 out.push_str("},\n          \"locations\": [\n            {\n              \"physicalLocation\": {\n                \"artifactLocation\": {\"uri\": ");
                 push_json_escaped(&mut out, uri);

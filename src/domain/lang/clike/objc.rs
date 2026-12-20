@@ -1,9 +1,9 @@
+use crate::domain::context::AnalysisContext;
+use crate::domain::lang::ReaderSpec;
 use crate::domain::lang::common::{
     code_token_count, is_code, matching_delimiter, next_code, parameter_tokens, previous_code,
 };
-use crate::domain::context::AnalysisContext;
-use crate::domain::lang::ReaderSpec;
-use crate::lex::{tokenize_c_family, Token};
+use crate::lex::{Token, tokenize_c_family};
 
 pub static SPEC: ReaderSpec = ReaderSpec {
     extensions: &["m", "mm"],
@@ -160,16 +160,18 @@ pub fn analyze(
             });
         }
 
-        if let Some(active) = active_method.as_ref() {
-            if let Some(event) = active.events.iter().find(|event| event.index() == index) {
-                match event {
-                    MethodEvent::Name { name, long_name, .. } => {
-                        context.current_function.name = name.clone();
-                        context.current_function.long_name = long_name.clone();
-                    }
-                    MethodEvent::LongName { long_name, .. } => {
-                        context.current_function.long_name = long_name.clone();
-                    }
+        if let Some(active) = active_method.as_ref()
+            && let Some(event) = active.events.iter().find(|event| event.index() == index)
+        {
+            match event {
+                MethodEvent::Name {
+                    name, long_name, ..
+                } => {
+                    context.current_function.name = name.clone();
+                    context.current_function.long_name = long_name.clone();
+                }
+                MethodEvent::LongName { long_name, .. } => {
+                    context.current_function.long_name = long_name.clone();
                 }
             }
         }
@@ -183,9 +185,8 @@ pub fn analyze(
                     {
                         // The method's own brace closes its function nesting.
                     } else if let Some(declaration) = pending.take() {
-                        let declaration_tokens = code_token_count(
-                            &tokens[declaration.start_index..=index],
-                        );
+                        let declaration_tokens =
+                            code_token_count(&tokens[declaration.start_index..=index]);
                         context.current_line = declaration.start_line;
                         context.start_function_with_tokens(
                             &declaration.name,
@@ -195,9 +196,9 @@ pub fn analyze(
                         context.set_declaration_token_count(declaration_tokens);
                         context.current_line = actual_line;
                         context.add_to_long_name("(");
-                        for parameter in parameter_tokens(
-                            &tokens[declaration.open + 1..declaration.close],
-                        ) {
+                        for parameter in
+                            parameter_tokens(&tokens[declaration.open + 1..declaration.close])
+                        {
                             context.parameter(&parameter, None);
                         }
                         context.add_to_long_name(")");
@@ -233,11 +234,7 @@ impl MethodEvent {
     }
 }
 
-fn c_function(
-    tokens: &[Token],
-    open: usize,
-    start_line: i64,
-) -> Option<PendingDeclaration> {
+fn c_function(tokens: &[Token], open: usize, start_line: i64) -> Option<PendingDeclaration> {
     let close = matching_delimiter(tokens, open, "(", ")")?;
     let after = next_code(tokens, close + 1)?;
     if tokens[after].text != "{" && tokens[after].text != ";" {
@@ -259,11 +256,7 @@ fn c_function(
     })
 }
 
-fn objc_method(
-    tokens: &[Token],
-    sign: usize,
-    start_line: i64,
-) -> Option<PendingMethod> {
+fn objc_method(tokens: &[Token], sign: usize, start_line: i64) -> Option<PendingMethod> {
     let return_open = next_code(tokens, sign + 1)?;
     if tokens[return_open].text != "(" {
         return None;
@@ -355,7 +348,14 @@ fn is_identifier(token: &str) -> bool {
 fn is_control_keyword(token: &str) -> bool {
     matches!(
         token,
-        "if" | "for" | "while" | "switch" | "catch" | "return" | "sizeof" | "else" | "do"
+        "if" | "for"
+            | "while"
+            | "switch"
+            | "catch"
+            | "return"
+            | "sizeof"
+            | "else"
+            | "do"
             | "requires"
     )
 }

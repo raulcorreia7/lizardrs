@@ -1,6 +1,6 @@
 use crate::domain::context::AnalysisContext;
 use crate::domain::lang::ReaderSpec;
-use crate::lex::{tokenize_c_like, Token};
+use crate::lex::{Token, tokenize_c_like};
 
 pub static SPEC: ReaderSpec = ReaderSpec {
     extensions: &["sol"],
@@ -17,12 +17,22 @@ enum State {
     Global,
     TypeDef,
     AfterTypeName,
-    SkipBraces { depth: usize },
+    SkipBraces {
+        depth: usize,
+    },
     FuncName,
     ExpectFuncDec,
-    SkipTypeParams { open: &'static str, close: &'static str, depth: usize },
-    MemberFunc { depth: usize },
-    FuncDec { depth: usize },
+    SkipTypeParams {
+        open: &'static str,
+        close: &'static str,
+        depth: usize,
+    },
+    MemberFunc {
+        depth: usize,
+    },
+    FuncDec {
+        depth: usize,
+    },
     ExpectFuncImpl,
     SpecialFunc(String),
 }
@@ -178,7 +188,11 @@ fn step(stack: &mut Vec<Frame>, token: &str, context: &mut AnalysisContext) {
                 stack.last_mut().expect("frame").state = State::Global;
                 return;
             }
-            State::SkipTypeParams { open, close, mut depth } => {
+            State::SkipTypeParams {
+                open,
+                close,
+                mut depth,
+            } => {
                 if token == open {
                     depth += 1;
                 } else if token == close {

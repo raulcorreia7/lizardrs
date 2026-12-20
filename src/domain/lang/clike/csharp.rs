@@ -1,6 +1,6 @@
 use crate::domain::context::AnalysisContext;
 use crate::domain::lang::ReaderSpec;
-use crate::lex::{match_wildcard_type_arguments, Token, TokenKind};
+use crate::lex::{Token, TokenKind, match_wildcard_type_arguments};
 
 pub static SPEC: ReaderSpec = ReaderSpec {
     extensions: &["cs"],
@@ -13,15 +13,84 @@ pub static SPEC: ReaderSpec = ReaderSpec {
 };
 
 const CSHARP_KEYWORDS: &[&str] = &[
-    "abstract", "as", "base", "bool", "break", "byte", "case", "catch", "char", "checked",
-    "class", "const", "continue", "decimal", "default", "delegate", "do", "double", "else",
-    "enum", "event", "explicit", "extern", "false", "finally", "fixed", "float", "for",
-    "foreach", "goto", "if", "implicit", "in", "int", "interface", "internal", "is", "lock",
-    "long", "namespace", "new", "null", "object", "operator", "out", "override", "params",
-    "private", "protected", "public", "readonly", "record", "ref", "return", "sbyte", "sealed",
-    "short", "sizeof", "stackalloc", "static", "string", "struct", "switch", "this", "throw",
-    "true", "try", "typeof", "uint", "ulong", "unchecked", "unsafe", "ushort", "using",
-    "virtual", "void", "volatile", "while",
+    "abstract",
+    "as",
+    "base",
+    "bool",
+    "break",
+    "byte",
+    "case",
+    "catch",
+    "char",
+    "checked",
+    "class",
+    "const",
+    "continue",
+    "decimal",
+    "default",
+    "delegate",
+    "do",
+    "double",
+    "else",
+    "enum",
+    "event",
+    "explicit",
+    "extern",
+    "false",
+    "finally",
+    "fixed",
+    "float",
+    "for",
+    "foreach",
+    "goto",
+    "if",
+    "implicit",
+    "in",
+    "int",
+    "interface",
+    "internal",
+    "is",
+    "lock",
+    "long",
+    "namespace",
+    "new",
+    "null",
+    "object",
+    "operator",
+    "out",
+    "override",
+    "params",
+    "private",
+    "protected",
+    "public",
+    "readonly",
+    "record",
+    "ref",
+    "return",
+    "sbyte",
+    "sealed",
+    "short",
+    "sizeof",
+    "stackalloc",
+    "static",
+    "string",
+    "struct",
+    "switch",
+    "this",
+    "throw",
+    "true",
+    "try",
+    "typeof",
+    "uint",
+    "ulong",
+    "unchecked",
+    "unsafe",
+    "ushort",
+    "using",
+    "virtual",
+    "void",
+    "volatile",
+    "while",
 ];
 
 fn is_csharp_keyword(word: &str) -> bool {
@@ -29,14 +98,13 @@ fn is_csharp_keyword(word: &str) -> bool {
 }
 
 fn strip_verbatim_name(token: &str) -> &str {
-    if let Some(rest) = token.strip_prefix('@') {
-        if rest
+    if let Some(rest) = token.strip_prefix('@')
+        && rest
             .chars()
             .next()
             .is_some_and(|c| c.is_alphabetic() || c == '_')
-        {
-            return rest;
-        }
+    {
+        return rest;
     }
     token
 }
@@ -162,11 +230,11 @@ pub fn tokenize_csharp(source: &str) -> Vec<Token> {
             let word_start = i + 1;
             let mut j = word_start;
             while j < len {
-                if let Some(ch) = source[j..].chars().next() {
-                    if is_ident_continue(ch) {
-                        j += ch.len_utf8();
-                        continue;
-                    }
+                if let Some(ch) = source[j..].chars().next()
+                    && is_ident_continue(ch)
+                {
+                    j += ch.len_utf8();
+                    continue;
                 }
                 break;
             }
@@ -236,12 +304,12 @@ pub fn tokenize_csharp(source: &str) -> Vec<Token> {
         }
 
         // Wildcard / nullable generic type arguments <...>
-        if b == b'<' {
-            if let Some(end) = match_wildcard_type_arguments(rest) {
-                tokens.push(Token::new(&rest[..end]));
-                i += end;
-                continue;
-            }
+        if b == b'<'
+            && let Some(end) = match_wildcard_type_arguments(rest)
+        {
+            tokens.push(Token::new(&rest[..end]));
+            i += end;
+            continue;
         }
 
         // Numbers (including floats like .5, 1.5e-2, 0xFF)
@@ -304,28 +372,28 @@ pub fn tokenize_csharp(source: &str) -> Vec<Token> {
         }
 
         // Identifiers
-        if let Some(ch) = rest.chars().next() {
-            if is_ident_start(ch) {
-                let start = i;
-                i += ch.len_utf8();
-                while i < len {
-                    if let Some(next_ch) = source[i..].chars().next() {
-                        if is_ident_continue(next_ch) {
-                            i += next_ch.len_utf8();
-                            continue;
-                        }
-                    }
-                    break;
+        if let Some(ch) = rest.chars().next()
+            && is_ident_start(ch)
+        {
+            let start = i;
+            i += ch.len_utf8();
+            while i < len {
+                if let Some(next_ch) = source[i..].chars().next()
+                    && is_ident_continue(next_ch)
+                {
+                    i += next_ch.len_utf8();
+                    continue;
                 }
-                tokens.push(Token::new(&source[start..i]));
-                continue;
+                break;
             }
+            tokens.push(Token::new(&source[start..i]));
+            continue;
         }
 
         // Multi-char operators matching token_pattern.py + ??
         let multi = [
-            "===", "!==", ">>>", "...", "&&", "||", "??", "==", "!=", "<=", ">=", "=>", "->",
-            "::", "+=", "-=", "*=", "/=", "%=", "&=", "|=", "^=", "++", "--", ".*", "->*",
+            "===", "!==", ">>>", "...", "&&", "||", "??", "==", "!=", "<=", ">=", "=>", "->", "::",
+            "+=", "-=", "*=", "/=", "%=", "&=", "|=", "^=", "++", "--", ".*", "->*",
         ]
         .iter()
         .find(|op| rest.starts_with(**op))
@@ -383,7 +451,8 @@ impl CSharpNesting {
                 if token == "." {
                     self.state = NestingState::Dot;
                 } else if matches!(token, "struct" | "class" | "namespace" | "union") {
-                    if matches!(token, "class" | "struct") && self.last_token.as_deref() == Some(":")
+                    if matches!(token, "class" | "struct")
+                        && self.last_token.as_deref() == Some(":")
                     {
                         return;
                     }
@@ -442,26 +511,47 @@ impl CSharpNesting {
 enum CSharpState {
     Global,
     ClassDecl,
-    PrimaryCtor { depth: usize },
+    PrimaryCtor {
+        depth: usize,
+    },
     Function,
-    TemplateInName { depth: usize },
+    TemplateInName {
+        depth: usize,
+    },
     Operator,
     OperatorNext,
     NameWithSpace,
-    Dec { paren_depth: usize, bracket_stack: Vec<char> },
+    Dec {
+        paren_depth: usize,
+        bracket_stack: Vec<char>,
+    },
     DecToImp,
-    Constraints { tokens: Vec<String> },
-    Throw { depth: usize },
+    Constraints {
+        tokens: Vec<String>,
+    },
+    Throw {
+        depth: usize,
+    },
     Throws,
     Noexcept,
     TrailingReturn,
-    OldCParams { saved: Vec<String> },
+    OldCParams {
+        saved: Vec<String>,
+    },
     InitList,
     OneInit,
-    InitValParen { depth: usize },
-    InitValBrace { depth: usize },
-    Attribute { depth: usize },
-    Imp { depth: usize },
+    InitValParen {
+        depth: usize,
+    },
+    InitValBrace {
+        depth: usize,
+    },
+    Attribute {
+        depth: usize,
+    },
+    Imp {
+        depth: usize,
+    },
     ExpressionBody,
 }
 
@@ -874,7 +964,12 @@ impl CSharpMachine {
                     } else if tok == "}" && self.expression.depth > 0 {
                         self.expression.depth -= 1;
                     } else if tok == ";" && self.expression.depth == 0 {
-                        if self.expression.branches.iter().any(|b| matches!(b, Some(d) if *d > 0)) {
+                        if self
+                            .expression
+                            .branches
+                            .iter()
+                            .any(|b| matches!(b, Some(d) if *d > 0))
+                        {
                             self.expression.pending_end = true;
                         } else {
                             self.end_expression(None, context);

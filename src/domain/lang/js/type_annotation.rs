@@ -1,8 +1,7 @@
 use crate::domain::context::AnalysisContext;
 
 use super::expression::{
-    is_identifier_loose, is_operand_word, is_python_identifier_or_dollar, starts_statement,
-    JsToken,
+    JsToken, is_identifier_loose, is_operand_word, is_python_identifier_or_dollar, starts_statement,
 };
 
 pub fn is_type_expression_prefix(token: &str) -> bool {
@@ -55,10 +54,7 @@ fn is_type_separator(token: &str) -> bool {
 }
 
 fn is_type_prefix(token: &str) -> bool {
-    matches!(
-        token,
-        "<" | "," | "." | "|" | "&" | "keyof" | "readonly"
-    )
+    matches!(token, "<" | "," | "." | "|" | "&" | "keyof" | "readonly")
 }
 
 fn is_statements_only(token: &str) -> bool {
@@ -357,13 +353,13 @@ impl TypeAnnotationState {
     }
 
     /// Process one token; returns `true` when this type annotation state machine returns.
-    pub fn step(&mut self, tok: &JsToken, mut context: Option<&mut AnalysisContext>) -> bool {
-        let finished = self.step_inner(tok, context.as_deref_mut());
+    pub fn step(&mut self, tok: &JsToken, context: Option<&mut AnalysisContext>) -> bool {
+        let finished = self.step_inner(tok, context);
         self.last_token = Some(tok.text.clone());
         finished
     }
 
-    fn step_inner(&mut self, tok: &JsToken, mut context: Option<&mut AnalysisContext>) -> bool {
+    fn step_inner(&mut self, tok: &JsToken, context: Option<&mut AnalysisContext>) -> bool {
         let text = tok.text.as_str();
         if tok.is_whitespace() {
             self.line_break |= tok.has_newline();
@@ -394,16 +390,15 @@ impl TypeAnnotationState {
         if text == "?"
             && context.is_some()
             && (tok.flags.optional
-                || (self.return_annotation
-                    && (!self.brackets.is_empty() || self.conditional_type)))
+                || (self.return_annotation && (!self.brackets.is_empty() || self.conditional_type)))
             && !tok.flags.member_name
         {
-            let already_skipped_by_context =
-                tok.flags.optional || tok.raw_optional || tok.flags.member_name || tok.ignored_condition;
-            if !already_skipped_by_context {
-                if let Some(ctx) = context.as_deref_mut() {
-                    ctx.add_condition(-1);
-                }
+            let already_skipped_by_context = tok.flags.optional
+                || tok.raw_optional
+                || tok.flags.member_name
+                || tok.ignored_condition;
+            if !already_skipped_by_context && let Some(ctx) = context {
+                ctx.add_condition(-1);
             }
         }
 
@@ -425,7 +420,8 @@ impl TypeAnnotationState {
             if self.brackets.len() == 1 {
                 if self.parenthesis_first.is_none() {
                     let first = text.chars().next();
-                    if first.is_some_and(|c| matches!(c, '"' | '\'' | '`' | '<') || c.is_ascii_digit())
+                    if first
+                        .is_some_and(|c| matches!(c, '"' | '\'' | '`' | '<') || c.is_ascii_digit())
                         || matches!(text, "-" | "true" | "false" | "null")
                     {
                         self.parenthesis_first = Some("(".to_owned());
@@ -644,12 +640,9 @@ impl TypeAliasContext {
             self.br_count = 1;
             self.phase = AliasPhase::TypeParameters;
             false
-        } else if tok.is_whitespace()
-            || (text.starts_with('<') && packed_type_arguments(text, tok.flags.jsx_markup))
-        {
-            false
         } else {
-            true
+            !(tok.is_whitespace()
+                || (text.starts_with('<') && packed_type_arguments(text, tok.flags.jsx_markup)))
         }
     }
 }
