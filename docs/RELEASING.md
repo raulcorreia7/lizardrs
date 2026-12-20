@@ -52,7 +52,7 @@ publisher was skipped.
    publishes the GitHub release. Optional publish jobs run when the secrets
    above are present.
 
-## What the release workflow produces
+## Release workflow outputs
 
 - Archives:
   - `lizardrs-v<version>-x86_64-unknown-linux-gnu.tar.gz`

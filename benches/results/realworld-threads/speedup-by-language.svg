@@ -1,0 +1,54 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1080" height="384" viewBox="0 0 1080 384" role="img" aria-labelledby="title desc">
+<title id="title">Geometric mean wall speedup by language</title>
+<desc id="desc">Hyperfine summary means for lizardrs compared with Python lizard across the real-world benchmark corpus.</desc>
+<rect width="1080" height="384" fill="#ffffff"/>
+<g style="font-family: system-ui, -apple-system, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif; background: #ffffff; color: #111827;">
+<text x="28.0" y="34.0" font-size="22" fill="#111827" text-anchor="start" font-weight="700">Geometric mean wall speedup by language</text>
+<text x="28.0" y="58.0" font-size="13" fill="#4b5563" text-anchor="start" font-weight="400">Hyperfine 2.0.0 summary means | 10 projects | 10 languages | threads 1, 2, 4, 8, 16</text>
+<line x1="136.0" y1="88" x2="136.0" y2="326.0" stroke="#e5e7eb" stroke-width="1"/>
+<text x="136.0" y="346.0" font-size="12" fill="#4b5563" text-anchor="middle" font-weight="400">0x</text>
+<line x1="278.3" y1="88" x2="278.3" y2="326.0" stroke="#e5e7eb" stroke-width="1"/>
+<text x="278.3" y="346.0" font-size="12" fill="#4b5563" text-anchor="middle" font-weight="400">10x</text>
+<line x1="420.7" y1="88" x2="420.7" y2="326.0" stroke="#e5e7eb" stroke-width="1"/>
+<text x="420.7" y="346.0" font-size="12" fill="#4b5563" text-anchor="middle" font-weight="400">20x</text>
+<line x1="563.0" y1="88" x2="563.0" y2="326.0" stroke="#e5e7eb" stroke-width="1"/>
+<text x="563.0" y="346.0" font-size="12" fill="#4b5563" text-anchor="middle" font-weight="400">30x</text>
+<line x1="705.3" y1="88" x2="705.3" y2="326.0" stroke="#e5e7eb" stroke-width="1"/>
+<text x="705.3" y="346.0" font-size="12" fill="#4b5563" text-anchor="middle" font-weight="400">40x</text>
+<line x1="847.7" y1="88" x2="847.7" y2="326.0" stroke="#e5e7eb" stroke-width="1"/>
+<text x="847.7" y="346.0" font-size="12" fill="#4b5563" text-anchor="middle" font-weight="400">50x</text>
+<line x1="990.0" y1="88" x2="990.0" y2="326.0" stroke="#e5e7eb" stroke-width="1"/>
+<text x="990.0" y="346.0" font-size="12" fill="#4b5563" text-anchor="middle" font-weight="400">60x</text>
+<text x="126.0" y="111.0" font-size="13" fill="#374151" text-anchor="end" font-weight="400">rust</text>
+<rect x="136" y="100" width="770.9" height="14" rx="2" fill="#2563eb"/>
+<text x="913.9" y="111.0" font-size="12" fill="#111827" text-anchor="start" font-weight="600">54.16x</text>
+<text x="126.0" y="134.0" font-size="13" fill="#374151" text-anchor="end" font-weight="400">cpp</text>
+<rect x="136" y="123" width="664.0" height="14" rx="2" fill="#2563eb"/>
+<text x="807.0" y="134.0" font-size="12" fill="#111827" text-anchor="start" font-weight="600">46.65x</text>
+<text x="126.0" y="157.0" font-size="13" fill="#374151" text-anchor="end" font-weight="400">c</text>
+<rect x="136" y="146" width="607.2" height="14" rx="2" fill="#2563eb"/>
+<text x="750.2" y="157.0" font-size="12" fill="#111827" text-anchor="start" font-weight="600">42.66x</text>
+<text x="126.0" y="180.0" font-size="13" fill="#374151" text-anchor="end" font-weight="400">ruby</text>
+<rect x="136" y="169" width="425.7" height="14" rx="2" fill="#2563eb"/>
+<text x="568.7" y="180.0" font-size="12" fill="#111827" text-anchor="start" font-weight="600">29.91x</text>
+<text x="126.0" y="203.0" font-size="13" fill="#374151" text-anchor="end" font-weight="400">go</text>
+<rect x="136" y="192" width="412.5" height="14" rx="2" fill="#2563eb"/>
+<text x="555.5" y="203.0" font-size="12" fill="#111827" text-anchor="start" font-weight="600">28.98x</text>
+<text x="126.0" y="226.0" font-size="13" fill="#374151" text-anchor="end" font-weight="400">javascript</text>
+<rect x="136" y="215" width="249.7" height="14" rx="2" fill="#2563eb"/>
+<text x="392.7" y="226.0" font-size="12" fill="#111827" text-anchor="start" font-weight="600">17.54x</text>
+<text x="126.0" y="249.0" font-size="13" fill="#374151" text-anchor="end" font-weight="400">typescript</text>
+<rect x="136" y="238" width="196.3" height="14" rx="2" fill="#2563eb"/>
+<text x="339.3" y="249.0" font-size="12" fill="#111827" text-anchor="start" font-weight="600">13.79x</text>
+<text x="126.0" y="272.0" font-size="13" fill="#374151" text-anchor="end" font-weight="400">tsx</text>
+<rect x="136" y="261" width="192.6" height="14" rx="2" fill="#2563eb"/>
+<text x="335.6" y="272.0" font-size="12" fill="#111827" text-anchor="start" font-weight="600">13.53x</text>
+<text x="126.0" y="295.0" font-size="13" fill="#374151" text-anchor="end" font-weight="400">python</text>
+<rect x="136" y="284" width="105.7" height="14" rx="2" fill="#2563eb"/>
+<text x="248.7" y="295.0" font-size="12" fill="#111827" text-anchor="start" font-weight="600">7.42x</text>
+<text x="126.0" y="318.0" font-size="13" fill="#374151" text-anchor="end" font-weight="400">kotlin</text>
+<rect x="136" y="307" width="69.5" height="14" rx="2" fill="#2563eb"/>
+<text x="212.5" y="318.0" font-size="12" fill="#111827" text-anchor="start" font-weight="600">4.88x</text>
+<text x="540.0" y="370.0" font-size="12" fill="#4b5563" text-anchor="middle" font-weight="400">Wall-clock speedup vs Python lizard (higher is better)</text>
+</g>
+</svg>

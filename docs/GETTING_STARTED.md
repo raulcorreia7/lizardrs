@@ -65,7 +65,7 @@ Total nloc   Avg.NLOC  AvgCCN  Avg.token   Fun Cnt  Warning cnt   Fun Rt   nloc 
         28       4.2     1.8       49.4        5            0      0.00    0.00
 ```
 
-### What the columns mean
+### Column definitions
 
 | Column | Meaning |
 | --- | --- |

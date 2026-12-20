@@ -75,8 +75,11 @@ git so the benchmark data does not bloat the repository.
 
 `benches/realworld.py` runs `hyperfine` (wall time, CPU/user/system time, and
 peak RSS) for `lizardrs` and the original Python reference on every selected
-corpus, across configured thread counts, and writes raw JSON plus organized
-`summary.md`, `summary.csv`, and `summary.json` reports:
+corpus, across configured thread counts. It reads figures from the hyperfine
+JSON summary and writes raw JSON plus `summary.md`, `summary.csv`,
+`summary.json`, `projects.md`, `projects.csv`, and SVG charts. Case rows show
+hyperfine means and standard deviations; failed commands are excluded from
+timing figures and speedup:
 
 ```sh
 # Full corpus matrix, threads 1/2/4/8/16.

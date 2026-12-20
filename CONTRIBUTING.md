@@ -34,6 +34,7 @@ cargo test --all-targets
 cargo test --all-targets --features ffi
 python3 benches/corpora.py check
 python3 scripts/check_release.py
+python3 scripts/check_docs.py
 cargo run --release --bin original_suite
 ```
 
@@ -76,6 +77,11 @@ just verify-corpora
 - Follow conventional commit subjects when practical, for example
   `fix(cli): reject empty exclude pattern` or
   `docs(install): clarify npm package scope`.
+- Keep documentation in sentence case, without em dashes or en dashes. Link
+  generated benchmark reports instead of copying full tables. Run
+  `python3 scripts/check_docs.py` before opening a pull request; it checks
+  relative links, anchors, code fences, whitespace, and generated report
+  provenance.
 
 ## Design and architecture
 

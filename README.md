@@ -50,7 +50,7 @@ archives include `lizardrs`, `lizardrs-bench`, `liblizardrs.a` (or
 Full channel details and environment overrides are in
 [INSTALL.md](docs/INSTALL.md).
 
-## What it measures
+## Measured metrics
 
 For every function, `lizardrs` reports:
 
@@ -204,34 +204,38 @@ excerpts on widely used upstream projects:
 | Express | JavaScript | Single-threshold CI failure |
 | Redis | C | Large-file warnings and totals |
 
-The full benchmark suite covers 108 pinned upstream projects across 36 language
-categories. Commands:
+## Benchmarks
+
+The benchmark suite covers 108 pinned upstream projects across 36 language
+categories and compares against original Python lizard with hyperfine 2.0.0:
 
 ```sh
-just check-corpora
 just fetch-corpora
-just verify-corpora
-just bench-cli
 just bench-realworld
+just bench-cli
 ```
 
-Verified benchmark snapshot (2026-12-20, Linux release LTO build):
+Latest verified snapshot (2026-12-20, Linux x86_64 release LTO build; the
+generated files under `benches/results/` are authoritative):
 
-| Benchmark (vs original Python lizard) | Result |
+| Benchmark (vs Python lizard) | Hyperfine result |
 | --- | --- |
-| Full 108-project suite, threads 1 + 16, 1 run (213 valid / 216 cases) | **21.97x** geomean wall; 22.28x median; 7.90x geomean CPU; 0.59x mean RSS ratio |
-| Representative 10-project sweep, threads 1/2/4/8/16, 3 runs + warmup | **20.16x** geomean wall across 50 valid cases |
-| `c/nginx/src` `-t 1` (10 runs + 2 warmup) | **28.44 ms / 7.42 MiB** vs 1,554.30 ms / 28.02 MiB (**54.65x**) |
-| `c/nginx/src` `-t 16` (10 runs + 2 warmup) | **5.13 ms / 7.72 MiB** vs 286.56 ms / 30.55 MiB (**55.86x**) |
+| Full suite, threads 1 and 16, 1 run (213/216 valid cases) | **21.97x** geometric mean wall speedup; 22.28x median; 7.90x geometric mean CPU speedup; 0.59x mean RSS ratio |
+| Representative 10-project sweep, threads 1/2/4/8/16, 3 runs + 1 warmup (50/50 cases) | **20.16x** geometric mean wall speedup |
+| `c/nginx/src`, `-t 1`, 10 runs + 2 warmup | **28.44 ± 0.66 ms** vs Python 1,554.30 ± 25.70 ms (**54.65x**) |
+| `c/nginx/src`, `-t 16`, 10 runs + 2 warmup | **5.13 ± 0.21 ms** vs Python 286.56 ± 3.69 ms (**55.86x**) |
 
- Per-project tables: [all 108 projects](benches/results/realworld/projects.md)
- and [thread sweep](benches/results/realworld-threads/projects.md), with CSV
- copies alongside them. Full reports:
- [benches/results/realworld/summary.md](benches/results/realworld/summary.md),
- [benches/results/realworld-threads/summary.md](benches/results/realworld-threads/summary.md),
- and [benches/results/cli.md](benches/results/cli.md). Methodology and
- reproduction commands are in [BENCHMARKING.md](BENCHMARKING.md) and
- [CORPORA.md](docs/CORPORA.md).
+![Geometric mean wall speedup by language](benches/results/realworld/speedup-by-language.svg)
+
+![Thread scaling on real-world projects](benches/results/realworld-threads/thread-scaling.svg)
+
+Reports: [full summary](benches/results/realworld/summary.md),
+[per-project table](benches/results/realworld/projects.md),
+[thread sweep](benches/results/realworld-threads/summary.md),
+[per-project thread sweep](benches/results/realworld-threads/projects.md), and
+[single-corpus hyperfine export](benches/results/cli.md). CSV and JSON copies
+sit beside each report. Methodology and reproduction commands are in
+[BENCHMARKING.md](BENCHMARKING.md) and [CORPORA.md](docs/CORPORA.md).
 
 ## Documentation
 
@@ -262,6 +266,7 @@ cargo test --all-targets
 cargo test --all-targets --features ffi
 cargo run --release --bin original_suite
 python3 scripts/check_release.py
+python3 scripts/check_docs.py
 ```
 
 Golden parity, benchmark, and corpus helpers:

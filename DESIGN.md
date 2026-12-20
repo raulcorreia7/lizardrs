@@ -3,7 +3,7 @@
 ## Goal and compatibility boundary
 
 `lizardrs` is a zero-dependency Rust reimplementation and extension of
-[lizard 1.26.2](../lizard). It preserves the reference command-line surface,
+[lizard 1.26.2](https://github.com/terryyin/lizard). It preserves the reference command-line surface,
 language registry, token metrics, function identity, extensions, report
 formats, warnings, and exit statuses while adding deterministic multi-threaded
 execution, incremental caching, JSON/SARIF output, git-diff filtering,

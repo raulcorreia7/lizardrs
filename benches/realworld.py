@@ -17,6 +17,11 @@ import sys
 import tomllib
 from pathlib import Path
 
+try:
+    from .charts import write_charts
+except ImportError:
+    from charts import write_charts
+
 ROOT = Path(__file__).resolve().parent.parent
 DEFAULT_MANIFEST = ROOT / "benches" / "corpora.toml"
 DEFAULT_LOCK = ROOT / "benches" / "corpora.lock"
@@ -24,6 +29,59 @@ DEFAULT_CORPORA = ROOT / "benches" / "corpora"
 DEFAULT_OUT = ROOT / "benches" / "results" / "realworld"
 METRICS = "time_wall_clock:ms,time_cpu:ms,time_user:ms,time_system:ms,memory_peak_resident:MiB"
 ALIASES = {"c": "cpp", "objc": "objectivec"}
+SUMMARY_STATS = ("mean", "stddev", "median", "min", "max")
+SECONDS_PER_UNIT = {
+    "nanosecond": 1e-9,
+    "microsecond": 1e-6,
+    "millisecond": 1e-3,
+    "second": 1.0,
+    "minute": 60.0,
+}
+BYTES_PER_UNIT = {
+    "byte": 1.0,
+    "kilobyte": 1e3,
+    "kibibyte": 1024.0,
+    "megabyte": 1e6,
+    "mebibyte": 1024.0**2,
+    "gigabyte": 1e9,
+    "gibibyte": 1024.0**3,
+    "terabyte": 1e12,
+    "tebibyte": 1024.0**4,
+}
+RECORD_FIELDS = [
+    "language",
+    "corpus",
+    "threads",
+    "rust_wall_ms",
+    "rust_wall_stddev_ms",
+    "rust_wall_median_ms",
+    "rust_wall_min_ms",
+    "rust_wall_max_ms",
+    "rust_cpu_ms",
+    "rust_cpu_stddev_ms",
+    "rust_user_ms",
+    "rust_user_stddev_ms",
+    "rust_system_ms",
+    "rust_system_stddev_ms",
+    "rust_rss_mib",
+    "rust_rss_stddev_mib",
+    "python_wall_ms",
+    "python_wall_stddev_ms",
+    "python_wall_median_ms",
+    "python_wall_min_ms",
+    "python_wall_max_ms",
+    "python_cpu_ms",
+    "python_cpu_stddev_ms",
+    "python_user_ms",
+    "python_user_stddev_ms",
+    "python_system_ms",
+    "python_system_stddev_ms",
+    "python_rss_mib",
+    "python_rss_stddev_mib",
+    "rust_failed",
+    "python_failed",
+    "speedup_wall",
+]
 
 
 def parse_threads(value: str) -> list[int]:
@@ -146,28 +204,103 @@ def hyperfine_command(
     ]
 
 
-def summarize_result(result: dict) -> dict[str, float | int]:
+def metric_scale(metric: str, unit: str | None) -> float:
+    table = BYTES_PER_UNIT if metric == "memory_peak_resident" else SECONDS_PER_UNIT
+    if unit not in table:
+        raise ValueError(f"unsupported hyperfine unit {unit!r} for {metric}")
+    return table[unit]
+
+
+def summarize_result(result: dict) -> dict[str, float | int | None]:
     measurements = result.get("measurements", [])
-    valid = [item for item in measurements if item.get("exit_code", 0) == 0]
+    failed = sum(1 for item in measurements if item.get("exit_code", 0) != 0)
+    summary = result.get("summary")
+    if not isinstance(summary, dict):
+        raise ValueError("hyperfine JSON result is missing its summary object")
 
-    def mean(metric: str) -> float:
-        values = [item[metric]["value"] for item in valid if metric in item]
-        return sum(values) / len(values) if values else 0.0
+    def stats(metric: str, scale: float) -> dict[str, float | None]:
+        entry = summary.get(metric)
+        if not isinstance(entry, dict):
+            raise ValueError(f"hyperfine summary is missing metric {metric}")
+        factor = metric_scale(metric, entry.get("unit")) * scale
+        if failed:
+            return {name: 0.0 for name in SUMMARY_STATS}
+        return {
+            name: None if entry.get(name) is None else float(entry[name]) * factor
+            for name in SUMMARY_STATS
+        }
 
+    wall = stats("time_wall_clock", 1000.0)
+    cpu = stats("time_cpu", 1000.0)
+    user = stats("time_user", 1000.0)
+    system = stats("time_system", 1000.0)
+    rss = stats("memory_peak_resident", 1.0 / (1024.0 * 1024.0))
     return {
-        "wall_ms": mean("time_wall_clock") * 1000.0,
-        "cpu_ms": mean("time_cpu") * 1000.0,
-        "user_ms": mean("time_user") * 1000.0,
-        "system_ms": mean("time_system") * 1000.0,
-        "rss_mib": mean("memory_peak_resident") / (1024.0 * 1024.0),
-        "failed": len(measurements) - len(valid),
+        "wall_ms": wall["mean"],
+        "wall_stddev_ms": wall["stddev"],
+        "wall_median_ms": wall["median"],
+        "wall_min_ms": wall["min"],
+        "wall_max_ms": wall["max"],
+        "cpu_ms": cpu["mean"],
+        "cpu_stddev_ms": cpu["stddev"],
+        "user_ms": user["mean"],
+        "user_stddev_ms": user["stddev"],
+        "system_ms": system["mean"],
+        "system_stddev_ms": system["stddev"],
+        "rss_mib": rss["mean"],
+        "rss_stddev_mib": rss["stddev"],
+        "failed": failed,
     }
 
 
-def parse_hyperfine_output(path: Path) -> dict[str, dict]:
+def parse_hyperfine_output(path: Path) -> tuple[dict[str, dict], str | None]:
     with path.open(encoding="utf-8") as handle:
         data = json.load(handle)
-    return {result.get("name"): result for result in data.get("results", [])}
+    metadata = data.get("metadata", {})
+    results = {result.get("name"): result for result in data.get("results", [])}
+    return results, metadata.get("hyperfine_version")
+
+
+def make_record(language: str, name: str, threads: int, rust: dict, python: dict) -> dict:
+    speedup = (
+        python["wall_ms"] / rust["wall_ms"]
+        if rust["wall_ms"] and python["wall_ms"] and not rust["failed"] and not python["failed"]
+        else 0.0
+    )
+    return {
+        "language": language,
+        "corpus": f"{language}/{name}",
+        "threads": threads,
+        "rust_wall_ms": rust["wall_ms"],
+        "rust_wall_stddev_ms": rust["wall_stddev_ms"],
+        "rust_wall_median_ms": rust["wall_median_ms"],
+        "rust_wall_min_ms": rust["wall_min_ms"],
+        "rust_wall_max_ms": rust["wall_max_ms"],
+        "rust_cpu_ms": rust["cpu_ms"],
+        "rust_cpu_stddev_ms": rust["cpu_stddev_ms"],
+        "rust_user_ms": rust["user_ms"],
+        "rust_user_stddev_ms": rust["user_stddev_ms"],
+        "rust_system_ms": rust["system_ms"],
+        "rust_system_stddev_ms": rust["system_stddev_ms"],
+        "rust_rss_mib": rust["rss_mib"],
+        "rust_rss_stddev_mib": rust["rss_stddev_mib"],
+        "python_wall_ms": python["wall_ms"],
+        "python_wall_stddev_ms": python["wall_stddev_ms"],
+        "python_wall_median_ms": python["wall_median_ms"],
+        "python_wall_min_ms": python["wall_min_ms"],
+        "python_wall_max_ms": python["wall_max_ms"],
+        "python_cpu_ms": python["cpu_ms"],
+        "python_cpu_stddev_ms": python["cpu_stddev_ms"],
+        "python_user_ms": python["user_ms"],
+        "python_user_stddev_ms": python["user_stddev_ms"],
+        "python_system_ms": python["system_ms"],
+        "python_system_stddev_ms": python["system_stddev_ms"],
+        "python_rss_mib": python["rss_mib"],
+        "python_rss_stddev_mib": python["rss_stddev_mib"],
+        "rust_failed": rust["failed"],
+        "python_failed": python["failed"],
+        "speedup_wall": speedup,
+    }
 
 
 def canonical_rows(csv_text: str) -> collections.Counter:
@@ -211,6 +344,12 @@ def check_parity(
     if only_rust or only_python:
         return False, f"rust_only={sum(only_rust.values())} python_only={sum(only_python.values())}"
     return True, "identical canonical rows"
+
+
+def format_mean_sd(mean: float, stddev: float | None, digits: int = 3) -> str:
+    if stddev is None:
+        return f"{mean:.{digits}f}"
+    return f"{mean:.{digits}f} ± {stddev:.{digits}f}"
 
 
 def table(headers: list[str], rows: list[list[str]]) -> str:
@@ -284,7 +423,7 @@ def write_projects(out: Path, records: list[dict], metadata: dict) -> None:
         "python_failed",
     ]
     with (out / "projects.csv").open("w", encoding="utf-8", newline="") as handle:
-        writer = csv.DictWriter(handle, fieldnames=fields)
+        writer = csv.DictWriter(handle, fieldnames=fields, lineterminator="\n")
         writer.writeheader()
         writer.writerows(rows)
 
@@ -298,20 +437,24 @@ def write_projects(out: Path, records: list[dict], metadata: dict) -> None:
         "",
         "| Setting | Value |",
         "| --- | --- |",
+        f"| Hyperfine | {metadata.get('hyperfine_version', 'unknown')} |",
         f"| Corpora | {metadata.get('corpora', len(grouped))} projects / {len({row['language'] for row in rows})} languages |",
         f"| Threads | {', '.join(str(value) for value in metadata.get('threads', []))} |",
         f"| Runs / warmup | {metadata.get('runs', 0)} / {metadata.get('warmup', 0)} |",
         f"| Command timeout | {metadata.get('timeout', 0)} s |",
         f"| Valid cases | {valid_cases} / {len(records)} |",
         f"| Failed command samples (rust/python) | {failed_rust} / {failed_python} |",
-        f"| Overall geometric mean wall speedup | {overall_geomean:.2f}x |",
+        f"| Geometric mean wall speedup | {overall_geomean:.2f}x |",
         "",
-        "One row per project. Wall times are arithmetic means over valid thread cases; "
-        "CPU ratio is mean Python CPU divided by mean lizardrs CPU; RSS ratio is mean "
-        "lizardrs RSS divided by mean Python RSS. Per-case details remain in "
+        "One row per project. Values aggregate hyperfine summary means over valid thread "
+        "cases; CPU ratio is mean Python CPU divided by mean lizardrs CPU, and RSS ratio "
+        "is mean lizardrs RSS divided by mean Python RSS. Per-case hyperfine mean, "
+        "standard deviation, median, minimum, and maximum remain in "
         "[summary.md](summary.md), [summary.csv](summary.csv), and [summary.json](summary.json).",
         "",
-        "| Language | Project | Threads | Valid | lizardrs wall (ms) | Python wall (ms) | Geomean speedup | Speedup by thread | CPU ratio | RSS ratio | Failed (R/P) |",
+        "![Geometric mean wall speedup by language](speedup-by-language.svg)",
+        "",
+        "| Language | Project | Threads | Valid | lizardrs wall mean (ms) | Python wall mean (ms) | Geomean speedup | Speedup by thread | CPU ratio | RSS ratio | Failed (R/P) |",
         "| --- | --- | --- | ---: | ---: | ---: | ---: | --- | ---: | ---: | ---: |",
     ]
     for row in rows:
@@ -325,29 +468,12 @@ def write_projects(out: Path, records: list[dict], metadata: dict) -> None:
 
 
 def write_reports(out: Path, records: list[dict], metadata: dict) -> None:
-    fields = [
-        "language",
-        "corpus",
-        "threads",
-        "rust_wall_ms",
-        "rust_cpu_ms",
-        "rust_user_ms",
-        "rust_system_ms",
-        "rust_rss_mib",
-        "python_wall_ms",
-        "python_cpu_ms",
-        "python_user_ms",
-        "python_system_ms",
-        "python_rss_mib",
-        "rust_failed",
-        "python_failed",
-        "speedup_wall",
-    ]
+    fields = RECORD_FIELDS
     with (out / "summary.json").open("w", encoding="utf-8") as handle:
         json.dump({"metadata": metadata, "records": records}, handle, indent=2, sort_keys=True)
         handle.write("\n")
     with (out / "summary.csv").open("w", encoding="utf-8", newline="") as handle:
-        writer = csv.DictWriter(handle, fieldnames=fields)
+        writer = csv.DictWriter(handle, fieldnames=fields, lineterminator="\n")
         writer.writeheader()
         writer.writerows({field: record[field] for field in fields} for record in records)
 
@@ -369,19 +495,26 @@ def write_reports(out: Path, records: list[dict], metadata: dict) -> None:
         "",
         "| Setting | Value |",
         "| --- | --- |",
+        f"| Hyperfine | {metadata.get('hyperfine_version', 'unknown')} |",
         f"| Corpora | {metadata['corpora']} projects / {len(by_lang)} languages |",
         f"| Threads | {', '.join(str(value) for value in metadata['threads'])} |",
         f"| Runs / warmup | {metadata['runs']} / {metadata['warmup']} |",
         f"| Command timeout | {metadata['timeout']} s |",
         f"| Valid cases | {valid_cases} / {len(records)} |",
         f"| Failed command samples (rust/python) | {failed_rust} / {failed_python} |",
-        f"| Overall geometric mean wall speedup | {overall_geomean:.2f}x |",
+        f"| Geometric mean wall speedup | {overall_geomean:.2f}x |",
         "",
         "Per-project results: [projects.md](projects.md) ([projects.csv](projects.csv))",
         "",
+        "Timing, CPU, and memory figures come from hyperfine summary statistics. Case rows "
+        "show hyperfine mean ± standard deviation; single-run cases have no standard deviation. "
+        "Failed commands are excluded from timing figures and speedup.",
+        "",
+        "![Geometric mean wall speedup by language](speedup-by-language.svg)",
+        "",
         "## By language",
         "",
-        "| Language | Projects | Cases | Geomean speedup | Min | Max | lizardrs wall (ms) | Python wall (ms) | CPU ratio | RSS ratio |",
+        "| Language | Projects | Cases | Geomean speedup | Min | Max | lizardrs wall mean (ms) | Python wall mean (ms) | CPU ratio | RSS ratio |",
         "| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |",
     ]
     for lang in sorted(by_lang):
@@ -428,21 +561,33 @@ def write_reports(out: Path, records: list[dict], metadata: dict) -> None:
             "",
             "## Case results",
             "",
-            "| Language | Corpus | Threads | lizardrs wall (ms) | Python wall (ms) | Speedup | lizardrs CPU (ms) | Python CPU (ms) | lizardrs RSS (MiB) | Python RSS (MiB) | Failed (R/P) |",
+            "| Language | Corpus | Threads | lizardrs wall (ms, mean ± sd) | Python wall (ms, mean ± sd) | Speedup | lizardrs CPU (ms, mean ± sd) | Python CPU (ms, mean ± sd) | lizardrs RSS (MiB, mean ± sd) | Python RSS (MiB, mean ± sd) | Failed (R/P) |",
             "| --- | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |",
         ]
     )
+
+    def metric_cell(record: dict, failed: str, value: str, stddev: str, digits: int) -> str:
+        if record[failed]:
+            return "n/a"
+        return format_mean_sd(record[value], record[stddev], digits)
+
     for record in records:
         speedup = f"{record['speedup_wall']:.2f}x" if record["speedup_wall"] > 0 else "n/a"
         markdown.append(
             f"| {record['language']} | {record['corpus']} | {record['threads']} | "
-            f"{record['rust_wall_ms']:.3f} | {record['python_wall_ms']:.3f} | {speedup} | "
-            f"{record['rust_cpu_ms']:.3f} | {record['python_cpu_ms']:.3f} | "
-            f"{record['rust_rss_mib']:.2f} | {record['python_rss_mib']:.2f} | "
+            f"{metric_cell(record, 'rust_failed', 'rust_wall_ms', 'rust_wall_stddev_ms', 3)} | "
+            f"{metric_cell(record, 'python_failed', 'python_wall_ms', 'python_wall_stddev_ms', 3)} | {speedup} | "
+            f"{metric_cell(record, 'rust_failed', 'rust_cpu_ms', 'rust_cpu_stddev_ms', 3)} | "
+            f"{metric_cell(record, 'python_failed', 'python_cpu_ms', 'python_cpu_stddev_ms', 3)} | "
+            f"{metric_cell(record, 'rust_failed', 'rust_rss_mib', 'rust_rss_stddev_mib', 2)} | "
+            f"{metric_cell(record, 'python_failed', 'python_rss_mib', 'python_rss_stddev_mib', 2)} | "
             f"{record['rust_failed']}/{record['python_failed']} |"
         )
+    if len(metadata["threads"]) > 2:
+        markdown.extend(["", "![Thread scaling](thread-scaling.svg)"])
     (out / "summary.md").write_text("\n".join(markdown) + "\n", encoding="utf-8")
     write_projects(out, records, metadata)
+    write_charts(out, records, metadata)
 
     terminal_rows = []
     for lang in sorted(by_lang):
@@ -466,10 +611,13 @@ def write_reports(out: Path, records: list[dict], metadata: dict) -> None:
         ["Language", "Projects", "Geomean", "Min", "Max", "lizardrs ms", "python ms"],
         terminal_rows,
     ))
-    print(f"\nOverall geometric mean wall speedup: {overall_geomean:.2f}x ({valid_cases}/{len(records)} valid cases)")
+    print(f"\nGeometric mean wall speedup: {overall_geomean:.2f}x ({valid_cases}/{len(records)} valid cases)")
+    charts = f"{out}/speedup-by-language.svg"
+    if len(metadata["threads"]) > 2:
+        charts += f", {out}/thread-scaling.svg"
     print(
         f"Reports: {out}/summary.md, {out}/summary.csv, {out}/summary.json, "
-        f"{out}/projects.md, {out}/projects.csv"
+        f"{out}/projects.md, {out}/projects.csv, {charts}"
     )
 
 
@@ -543,6 +691,7 @@ def main() -> int:
     timeout_bin = shutil.which("timeout")
     parity_failures = 0
     records: list[dict] = []
+    hyperfine_version: str | None = None
     total_cases = len(selected) * len(threads)
     case_index = 0
 
@@ -599,51 +748,36 @@ def main() -> int:
                 print(result.stdout, file=sys.stderr)
                 print(result.stderr, file=sys.stderr)
                 return 1
-            by_name = parse_hyperfine_output(output_json)
+            by_name, version = parse_hyperfine_output(output_json)
+            if version:
+                if hyperfine_version is None:
+                    hyperfine_version = version
+                elif version != hyperfine_version:
+                    print(
+                        f"error: mixed hyperfine versions: {hyperfine_version} and {version}",
+                        file=sys.stderr,
+                    )
+                    return 1
             rust = summarize_result(by_name["lizardrs"])
             python = summarize_result(by_name["python-lizard"])
-            speedup = (
-                python["wall_ms"] / rust["wall_ms"]
-                if rust["wall_ms"] and python["wall_ms"] and not rust["failed"] and not python["failed"]
-                else 0.0
-            )
-            records.append(
-                {
-                    "language": lang,
-                    "corpus": f"{lang}/{name}",
-                    "threads": thread,
-                    "rust_wall_ms": rust["wall_ms"],
-                    "rust_cpu_ms": rust["cpu_ms"],
-                    "rust_user_ms": rust["user_ms"],
-                    "rust_system_ms": rust["system_ms"],
-                    "rust_rss_mib": rust["rss_mib"],
-                    "python_wall_ms": python["wall_ms"],
-                    "python_cpu_ms": python["cpu_ms"],
-                    "python_user_ms": python["user_ms"],
-                    "python_system_ms": python["system_ms"],
-                    "python_rss_mib": python["rss_mib"],
-                    "rust_failed": rust["failed"],
-                    "python_failed": python["failed"],
-                    "speedup_wall": speedup,
-                }
-            )
+            record = make_record(lang, name, thread, rust, python)
+            records.append(record)
+            speedup = record["speedup_wall"]
             status = f"{speedup:.2f}x" if speedup > 0 else "n/a"
             print(
                 f"[{case_index:>3}/{total_cases}] {lang}/{name} t={thread} "
                 f"rust={rust['wall_ms']:.1f}ms python={python['wall_ms']:.1f}ms speedup={status}"
             )
 
-    write_reports(
-        out,
-        records,
-        {
-            "corpora": len(selected),
-            "threads": threads,
-            "runs": args.runs,
-            "warmup": args.warmup,
-            "timeout": args.timeout,
-        },
-    )
+    metadata = {
+        "corpora": len(selected),
+        "threads": threads,
+        "runs": args.runs,
+        "warmup": args.warmup,
+        "timeout": args.timeout,
+        "hyperfine_version": hyperfine_version,
+    }
+    write_reports(out, records, metadata)
     if parity_failures:
         print(f"error: {parity_failures} corpus(es) failed the parity gate", file=sys.stderr)
         return 1

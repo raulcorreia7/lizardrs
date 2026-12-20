@@ -2,19 +2,24 @@
 
 | Setting | Value |
 | --- | --- |
+| Hyperfine | 2.0.0 |
 | Corpora | 108 projects / 36 languages |
 | Threads | 1, 16 |
 | Runs / warmup | 1 / 0 |
 | Command timeout | 60 s |
 | Valid cases | 213 / 216 |
 | Failed command samples (rust/python) | 0 / 3 |
-| Overall geometric mean wall speedup | 21.97x |
+| Geometric mean wall speedup | 21.97x |
 
 Per-project results: [projects.md](projects.md) ([projects.csv](projects.csv))
 
+Timing, CPU, and memory figures come from hyperfine summary statistics. Case rows show hyperfine mean ± standard deviation; single-run cases have no standard deviation. Failed commands are excluded from timing figures and speedup.
+
+![Geometric mean wall speedup by language](speedup-by-language.svg)
+
 ## By language
 
-| Language | Projects | Cases | Geomean speedup | Min | Max | lizardrs wall (ms) | Python wall (ms) | CPU ratio | RSS ratio |
+| Language | Projects | Cases | Geomean speedup | Min | Max | lizardrs wall mean (ms) | Python wall mean (ms) | CPU ratio | RSS ratio |
 | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
 | c | 3 | 6 | 46.47x | 35.18x | 55.66x | 18.88 | 909.74 | 23.31x | 0.29x |
 | cobol | 3 | 6 | 25.88x | 8.43x | 70.08x | 6.25 | 116.79 | 7.07x | 0.33x |
@@ -96,7 +101,7 @@ Per-project results: [projects.md](projects.md) ([projects.csv](projects.csv))
 
 ## Case results
 
-| Language | Corpus | Threads | lizardrs wall (ms) | Python wall (ms) | Speedup | lizardrs CPU (ms) | Python CPU (ms) | lizardrs RSS (MiB) | Python RSS (MiB) | Failed (R/P) |
+| Language | Corpus | Threads | lizardrs wall (ms, mean ± sd) | Python wall (ms, mean ± sd) | Speedup | lizardrs CPU (ms, mean ± sd) | Python CPU (ms, mean ± sd) | lizardrs RSS (MiB, mean ± sd) | Python RSS (MiB, mean ± sd) | Failed (R/P) |
 | --- | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
 | c | c/redis | 1 | 36.983 | 1738.267 | 47.00x | 36.851 | 1733.879 | 10.59 | 32.29 | 0/0 |
 | c | c/redis | 16 | 9.222 | 324.409 | 35.18x | 53.474 | 169.284 | 10.98 | 35.36 | 0/0 |
@@ -285,11 +290,11 @@ Per-project results: [projects.md](projects.md) ([projects.csv](projects.csv))
 | ocaml | ocaml/ocamlformat | 1 | 11.871 | 332.849 | 28.04x | 11.827 | 331.839 | 9.76 | 25.68 | 0/0 |
 | ocaml | ocaml/ocamlformat | 16 | 6.913 | 214.367 | 31.01x | 23.705 | 71.924 | 15.71 | 28.38 | 0/0 |
 | fsharp | fsharp/fsharp | 1 | 166.977 | 6461.673 | 38.70x | 166.547 | 6442.804 | 36.96 | 43.06 | 0/0 |
-| fsharp | fsharp/fsharp | 16 | 34.535 | 0.000 | n/a | 249.901 | 0.000 | 124.57 | 0.00 | 0/1 |
+| fsharp | fsharp/fsharp | 16 | 34.535 | n/a | n/a | 249.901 | n/a | 124.57 | n/a | 0/1 |
 | fsharp | fsharp/FSharp.Data | 1 | 11.804 | 422.942 | 35.83x | 11.767 | 421.614 | 6.96 | 26.96 | 0/0 |
-| fsharp | fsharp/FSharp.Data | 16 | 3.468 | 0.000 | n/a | 21.507 | 0.000 | 17.60 | 0.00 | 0/1 |
+| fsharp | fsharp/FSharp.Data | 16 | 3.468 | n/a | n/a | 21.507 | n/a | 17.60 | n/a | 0/1 |
 | fsharp | fsharp/Fantomas | 1 | 68.849 | 1914.504 | 27.81x | 68.638 | 1908.864 | 13.02 | 33.49 | 0/0 |
-| fsharp | fsharp/Fantomas | 16 | 21.067 | 0.000 | n/a | 100.341 | 0.000 | 29.25 | 0.00 | 0/1 |
+| fsharp | fsharp/Fantomas | 16 | 21.067 | n/a | n/a | 100.341 | n/a | 29.25 | n/a | 0/1 |
 | gherkin | gherkin/gherkin | 1 | 1.653 | 50.439 | 30.51x | 1.863 | 50.219 | 5.85 | 24.16 | 0/0 |
 | gherkin | gherkin/gherkin | 16 | 2.172 | 114.550 | 52.73x | 3.882 | 65.861 | 5.84 | 27.92 | 0/0 |
 | gherkin | gherkin/cucumber-js | 1 | 2.001 | 52.564 | 26.27x | 2.002 | 52.368 | 5.78 | 24.36 | 0/0 |

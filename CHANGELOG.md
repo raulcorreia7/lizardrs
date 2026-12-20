@@ -6,6 +6,16 @@ All notable changes to this project are documented here. The format follows
 
 ## [Unreleased]
 
+### Added
+
+- Per-project benchmark reports, SVG speedup and thread-scaling charts, and a
+  documentation validation gate.
+
+### Changed
+
+- Real-world benchmark reports now read means, standard deviations, medians,
+  minima, and maxima from hyperfine JSON summaries.
+
 ## [0.1.0] - 2026-12-20
 
 ### Added

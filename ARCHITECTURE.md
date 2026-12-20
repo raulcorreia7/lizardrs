@@ -20,7 +20,7 @@ Weights: cold resource ceiling across all languages (20%), strict modularity and
 | Testability and benchmarkability (5%) | 7.5 | 6.0 | 9.0 | 5.5 | 8.5 | **9.0** |
 | **Weighted score (of 10.00)** | **7.00** | **6.35** | **6.90** | **5.88** | **7.95** | **9.18** |
 
-### Why alternatives were rejected
+### Rejected alternatives
 
 - **Architecture 1 (Layered + `Cow<'a, str>`):** fails on readers that pre-normalize or flatten source buffers into local `String` values (Rust nested comment flattening, Python line splicing, COBOL area stripping, Groovy), forcing owned clones back into hot paths. `Token<'a>` remains non-`Copy` (~56 B inline) and propagates `'a` lifetimes across every reader and extension while preventing safe cross-file buffer reuse.
 - **Architecture 2 (Tokenless Push/Pull Event Bus):** incompatible with unbounded lookahead and speculative rollback proven necessary by the 6,661-vector parity suite (JSX speculative element rollback, JS/TS arrow parameter lookahead, Ruby heredoc/delimiter lookahead, and 7 extensions requiring materialized per-function or cross-file token slices).

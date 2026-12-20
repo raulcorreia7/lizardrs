@@ -62,8 +62,8 @@ jobs:
           if [ "${FETCH_LANGS}" = "all" ]; then
             python3 benches/corpora.py fetch
           else
-            # Word splitting is intentional for space-separated language arguments.
-            python3 benches/corpora.py fetch ${FETCH_LANGS}
+            read -r -a languages <<< "${FETCH_LANGS}"
+            python3 benches/corpora.py fetch "${languages[@]}"
           fi
 
       - name: Run real-world benchmarks across thread counts
@@ -87,4 +87,5 @@ jobs:
             benches/results/**/*.md
             benches/results/**/*.json
             benches/results/**/*.csv
+            benches/results/**/*.svg
           if-no-files-found: warn

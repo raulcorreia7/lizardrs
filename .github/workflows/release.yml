@@ -70,6 +70,9 @@ jobs:
       - name: Validate benchmark corpus manifest and pins
         run: python benches/corpora.py check
 
+      - name: Validate documentation and generated reports
+        run: python scripts/check_docs.py
+
       - name: Check formatting
         run: cargo fmt --check
 

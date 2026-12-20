@@ -2,17 +2,20 @@
 
 | Setting | Value |
 | --- | --- |
+| Hyperfine | 2.0.0 |
 | Corpora | 108 projects / 36 languages |
 | Threads | 1, 16 |
 | Runs / warmup | 1 / 0 |
 | Command timeout | 60 s |
 | Valid cases | 213 / 216 |
 | Failed command samples (rust/python) | 0 / 3 |
-| Overall geometric mean wall speedup | 21.97x |
+| Geometric mean wall speedup | 21.97x |
 
-One row per project. Wall times are arithmetic means over valid thread cases; CPU ratio is mean Python CPU divided by mean lizardrs CPU; RSS ratio is mean lizardrs RSS divided by mean Python RSS. Per-case details remain in [summary.md](summary.md), [summary.csv](summary.csv), and [summary.json](summary.json).
+One row per project. Values aggregate hyperfine summary means over valid thread cases; CPU ratio is mean Python CPU divided by mean lizardrs CPU, and RSS ratio is mean lizardrs RSS divided by mean Python RSS. Per-case hyperfine mean, standard deviation, median, minimum, and maximum remain in [summary.md](summary.md), [summary.csv](summary.csv), and [summary.json](summary.json).
 
-| Language | Project | Threads | Valid | lizardrs wall (ms) | Python wall (ms) | Geomean speedup | Speedup by thread | CPU ratio | RSS ratio | Failed (R/P) |
+![Geometric mean wall speedup by language](speedup-by-language.svg)
+
+| Language | Project | Threads | Valid | lizardrs wall mean (ms) | Python wall mean (ms) | Geomean speedup | Speedup by thread | CPU ratio | RSS ratio | Failed (R/P) |
 | --- | --- | --- | ---: | ---: | ---: | ---: | --- | ---: | ---: | ---: |
 | c | c/nginx | 1,16 | 2/2 | 16.300 | 891.520 | 52.71x | t=1 55.66x; t=16 49.92x | 26.73x | 0.27x | 0/0 |
 | c | c/redis | 1,16 | 2/2 | 23.102 | 1031.338 | 40.66x | t=1 47.00x; t=16 35.18x | 21.07x | 0.32x | 0/0 |

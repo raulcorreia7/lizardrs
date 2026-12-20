@@ -13,8 +13,8 @@ out     := env_var_or_default("OUT", "benches/results")
 default:
     @just --list
 
-# Run formatting, Clippy, tests, layer boundaries, corpus integrity, and parity.
-check: check-release fmt-check clippy test test-ffi test-layers check-corpora parity
+# Run formatting, Clippy, tests, layer boundaries, corpus integrity, docs, and parity.
+check: check-release check-docs fmt-check clippy test test-ffi test-layers check-corpora parity
 
 # Format all Rust sources in place.
 fmt:
@@ -44,6 +44,10 @@ test-layers:
 # Validate Cargo, CHANGELOG, and npm release metadata consistency.
 check-release:
     python3 scripts/check_release.py
+
+# Validate documentation links, formatting, and generated benchmark reports.
+check-docs:
+    python3 scripts/check_docs.py
 
 # Run the 6,661-vector upstream parity suite in release mode.
 parity:

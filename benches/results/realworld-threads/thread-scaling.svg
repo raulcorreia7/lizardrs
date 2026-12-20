@@ -1,0 +1,118 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1120" height="620" viewBox="0 0 1120 620" role="img" aria-labelledby="title desc">
+<title id="title">Thread scaling across real-world projects</title>
+<desc id="desc">Wall-clock speedup versus Python lizard at several thread counts using hyperfine summary means.</desc>
+<rect width="1120" height="620" fill="#ffffff"/>
+<g style="font-family: system-ui, -apple-system, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif; background: #ffffff; color: #111827;">
+<text x="28.0" y="34.0" font-size="22" fill="#111827" text-anchor="start" font-weight="700">Thread scaling on real-world projects</text>
+<text x="28.0" y="58.0" font-size="13" fill="#4b5563" text-anchor="start" font-weight="400">Hyperfine 2.0.0 summary means | 10 projects | 3 runs + 1 warmup | wall-clock speedup vs Python lizard</text>
+<line x1="74" y1="556.0" x2="810" y2="556.0" stroke="#e5e7eb" stroke-width="1"/>
+<text x="64.0" y="560.0" font-size="12" fill="#4b5563" text-anchor="end" font-weight="400">0x</text>
+<line x1="74" y1="446.5" x2="810" y2="446.5" stroke="#e5e7eb" stroke-width="1"/>
+<text x="64.0" y="450.5" font-size="12" fill="#4b5563" text-anchor="end" font-weight="400">20x</text>
+<line x1="74" y1="337.0" x2="810" y2="337.0" stroke="#e5e7eb" stroke-width="1"/>
+<text x="64.0" y="341.0" font-size="12" fill="#4b5563" text-anchor="end" font-weight="400">40x</text>
+<line x1="74" y1="227.5" x2="810" y2="227.5" stroke="#e5e7eb" stroke-width="1"/>
+<text x="64.0" y="231.5" font-size="12" fill="#4b5563" text-anchor="end" font-weight="400">60x</text>
+<line x1="74" y1="118.0" x2="810" y2="118.0" stroke="#e5e7eb" stroke-width="1"/>
+<text x="64.0" y="122.0" font-size="12" fill="#4b5563" text-anchor="end" font-weight="400">80x</text>
+<line x1="116.0" y1="118" x2="116.0" y2="556" stroke="#e5e7eb" stroke-width="1"/>
+<text x="116.0" y="580.0" font-size="12" fill="#4b5563" text-anchor="middle" font-weight="400">t=1</text>
+<line x1="279.0" y1="118" x2="279.0" y2="556" stroke="#e5e7eb" stroke-width="1"/>
+<text x="279.0" y="580.0" font-size="12" fill="#4b5563" text-anchor="middle" font-weight="400">t=2</text>
+<line x1="442.0" y1="118" x2="442.0" y2="556" stroke="#e5e7eb" stroke-width="1"/>
+<text x="442.0" y="580.0" font-size="12" fill="#4b5563" text-anchor="middle" font-weight="400">t=4</text>
+<line x1="605.0" y1="118" x2="605.0" y2="556" stroke="#e5e7eb" stroke-width="1"/>
+<text x="605.0" y="580.0" font-size="12" fill="#4b5563" text-anchor="middle" font-weight="400">t=8</text>
+<line x1="768.0" y1="118" x2="768.0" y2="556" stroke="#e5e7eb" stroke-width="1"/>
+<text x="768.0" y="580.0" font-size="12" fill="#4b5563" text-anchor="middle" font-weight="400">t=16</text>
+<polyline points="116.0,341.3 279.0,320.6 442.0,306.3 605.0,315.9 768.0,326.5" fill="none" stroke="#2563eb" stroke-width="2" stroke-linejoin="round" stroke-linecap="round" opacity="0.9"/>
+<circle cx="116.0" cy="341.3" r="3.4" fill="#2563eb" stroke="#ffffff" stroke-width="1"><title>c/redis at t=1: 39.21x</title></circle>
+<circle cx="279.0" cy="320.6" r="3.4" fill="#2563eb" stroke="#ffffff" stroke-width="1"><title>c/redis at t=2: 42.99x</title></circle>
+<circle cx="442.0" cy="306.3" r="3.4" fill="#2563eb" stroke="#ffffff" stroke-width="1"><title>c/redis at t=4: 45.60x</title></circle>
+<circle cx="605.0" cy="315.9" r="3.4" fill="#2563eb" stroke="#ffffff" stroke-width="1"><title>c/redis at t=8: 43.86x</title></circle>
+<circle cx="768.0" cy="326.5" r="3.4" fill="#2563eb" stroke="#ffffff" stroke-width="1"><title>c/redis at t=16: 41.92x</title></circle>
+<polyline points="116.0,307.5 279.0,281.1 442.0,302.0 605.0,295.4 768.0,315.7" fill="none" stroke="#dc2626" stroke-width="2" stroke-linejoin="round" stroke-linecap="round" opacity="0.9"/>
+<circle cx="116.0" cy="307.5" r="3.4" fill="#dc2626" stroke="#ffffff" stroke-width="1"><title>cpp/fmt at t=1: 45.39x</title></circle>
+<circle cx="279.0" cy="281.1" r="3.4" fill="#dc2626" stroke="#ffffff" stroke-width="1"><title>cpp/fmt at t=2: 50.20x</title></circle>
+<circle cx="442.0" cy="302.0" r="3.4" fill="#dc2626" stroke="#ffffff" stroke-width="1"><title>cpp/fmt at t=4: 46.40x</title></circle>
+<circle cx="605.0" cy="295.4" r="3.4" fill="#dc2626" stroke="#ffffff" stroke-width="1"><title>cpp/fmt at t=8: 47.60x</title></circle>
+<circle cx="768.0" cy="315.7" r="3.4" fill="#dc2626" stroke="#ffffff" stroke-width="1"><title>cpp/fmt at t=16: 43.89x</title></circle>
+<polyline points="116.0,461.1 279.0,405.7 442.0,377.0 605.0,351.4 768.0,363.5" fill="none" stroke="#16a34a" stroke-width="2" stroke-linejoin="round" stroke-linecap="round" opacity="0.9"/>
+<circle cx="116.0" cy="461.1" r="3.4" fill="#16a34a" stroke="#ffffff" stroke-width="1"><title>go/cobra at t=1: 17.34x</title></circle>
+<circle cx="279.0" cy="405.7" r="3.4" fill="#16a34a" stroke="#ffffff" stroke-width="1"><title>go/cobra at t=2: 27.45x</title></circle>
+<circle cx="442.0" cy="377.0" r="3.4" fill="#16a34a" stroke="#ffffff" stroke-width="1"><title>go/cobra at t=4: 32.69x</title></circle>
+<circle cx="605.0" cy="351.4" r="3.4" fill="#16a34a" stroke="#ffffff" stroke-width="1"><title>go/cobra at t=8: 37.37x</title></circle>
+<circle cx="768.0" cy="363.5" r="3.4" fill="#16a34a" stroke="#ffffff" stroke-width="1"><title>go/cobra at t=16: 35.15x</title></circle>
+<polyline points="116.0,494.0 279.0,471.3 442.0,458.4 605.0,439.9 768.0,418.7" fill="none" stroke="#d97706" stroke-width="2" stroke-linejoin="round" stroke-linecap="round" opacity="0.9"/>
+<circle cx="116.0" cy="494.0" r="3.4" fill="#d97706" stroke="#ffffff" stroke-width="1"><title>javascript/express at t=1: 11.33x</title></circle>
+<circle cx="279.0" cy="471.3" r="3.4" fill="#d97706" stroke="#ffffff" stroke-width="1"><title>javascript/express at t=2: 15.47x</title></circle>
+<circle cx="442.0" cy="458.4" r="3.4" fill="#d97706" stroke="#ffffff" stroke-width="1"><title>javascript/express at t=4: 17.83x</title></circle>
+<circle cx="605.0" cy="439.9" r="3.4" fill="#d97706" stroke="#ffffff" stroke-width="1"><title>javascript/express at t=8: 21.20x</title></circle>
+<circle cx="768.0" cy="418.7" r="3.4" fill="#d97706" stroke="#ffffff" stroke-width="1"><title>javascript/express at t=16: 25.08x</title></circle>
+<polyline points="116.0,535.4 279.0,539.2 442.0,528.3 605.0,521.8 768.0,514.4" fill="none" stroke="#7c3aed" stroke-width="2" stroke-linejoin="round" stroke-linecap="round" opacity="0.9"/>
+<circle cx="116.0" cy="535.4" r="3.4" fill="#7c3aed" stroke="#ffffff" stroke-width="1"><title>kotlin/okhttp at t=1: 3.77x</title></circle>
+<circle cx="279.0" cy="539.2" r="3.4" fill="#7c3aed" stroke="#ffffff" stroke-width="1"><title>kotlin/okhttp at t=2: 3.07x</title></circle>
+<circle cx="442.0" cy="528.3" r="3.4" fill="#7c3aed" stroke="#ffffff" stroke-width="1"><title>kotlin/okhttp at t=4: 5.06x</title></circle>
+<circle cx="605.0" cy="521.8" r="3.4" fill="#7c3aed" stroke="#ffffff" stroke-width="1"><title>kotlin/okhttp at t=8: 6.24x</title></circle>
+<circle cx="768.0" cy="514.4" r="3.4" fill="#7c3aed" stroke="#ffffff" stroke-width="1"><title>kotlin/okhttp at t=16: 7.60x</title></circle>
+<polyline points="116.0,524.7 279.0,521.3 442.0,516.3 605.0,510.8 768.0,499.2" fill="none" stroke="#0891b2" stroke-width="2" stroke-linejoin="round" stroke-linecap="round" opacity="0.9"/>
+<circle cx="116.0" cy="524.7" r="3.4" fill="#0891b2" stroke="#ffffff" stroke-width="1"><title>python/django at t=1: 5.73x</title></circle>
+<circle cx="279.0" cy="521.3" r="3.4" fill="#0891b2" stroke="#ffffff" stroke-width="1"><title>python/django at t=2: 6.34x</title></circle>
+<circle cx="442.0" cy="516.3" r="3.4" fill="#0891b2" stroke="#ffffff" stroke-width="1"><title>python/django at t=4: 7.26x</title></circle>
+<circle cx="605.0" cy="510.8" r="3.4" fill="#0891b2" stroke="#ffffff" stroke-width="1"><title>python/django at t=8: 8.26x</title></circle>
+<circle cx="768.0" cy="499.2" r="3.4" fill="#0891b2" stroke="#ffffff" stroke-width="1"><title>python/django at t=16: 10.37x</title></circle>
+<polyline points="116.0,400.5 279.0,393.5 442.0,391.8 605.0,388.9 768.0,386.4" fill="none" stroke="#db2777" stroke-width="2" stroke-linejoin="round" stroke-linecap="round" opacity="0.9"/>
+<circle cx="116.0" cy="400.5" r="3.4" fill="#db2777" stroke="#ffffff" stroke-width="1"><title>ruby/rails at t=1: 28.41x</title></circle>
+<circle cx="279.0" cy="393.5" r="3.4" fill="#db2777" stroke="#ffffff" stroke-width="1"><title>ruby/rails at t=2: 29.69x</title></circle>
+<circle cx="442.0" cy="391.8" r="3.4" fill="#db2777" stroke="#ffffff" stroke-width="1"><title>ruby/rails at t=4: 30.00x</title></circle>
+<circle cx="605.0" cy="388.9" r="3.4" fill="#db2777" stroke="#ffffff" stroke-width="1"><title>ruby/rails at t=8: 30.53x</title></circle>
+<circle cx="768.0" cy="386.4" r="3.4" fill="#db2777" stroke="#ffffff" stroke-width="1"><title>ruby/rails at t=16: 30.98x</title></circle>
+<polyline points="116.0,327.8 279.0,284.1 442.0,243.7 605.0,182.9 768.0,238.9" fill="none" stroke="#4d7c0f" stroke-width="2" stroke-linejoin="round" stroke-linecap="round" opacity="0.9"/>
+<circle cx="116.0" cy="327.8" r="3.4" fill="#4d7c0f" stroke="#ffffff" stroke-width="1"><title>rust/ripgrep at t=1: 41.68x</title></circle>
+<circle cx="279.0" cy="284.1" r="3.4" fill="#4d7c0f" stroke="#ffffff" stroke-width="1"><title>rust/ripgrep at t=2: 49.67x</title></circle>
+<circle cx="442.0" cy="243.7" r="3.4" fill="#4d7c0f" stroke="#ffffff" stroke-width="1"><title>rust/ripgrep at t=4: 57.04x</title></circle>
+<circle cx="605.0" cy="182.9" r="3.4" fill="#4d7c0f" stroke="#ffffff" stroke-width="1"><title>rust/ripgrep at t=8: 68.15x</title></circle>
+<circle cx="768.0" cy="238.9" r="3.4" fill="#4d7c0f" stroke="#ffffff" stroke-width="1"><title>rust/ripgrep at t=16: 57.92x</title></circle>
+<polyline points="116.0,492.6 279.0,488.8 442.0,485.1 605.0,473.2 768.0,466.7" fill="none" stroke="#475569" stroke-width="2" stroke-linejoin="round" stroke-linecap="round" opacity="0.9"/>
+<circle cx="116.0" cy="492.6" r="3.4" fill="#475569" stroke="#ffffff" stroke-width="1"><title>tsx/material-ui at t=1: 11.59x</title></circle>
+<circle cx="279.0" cy="488.8" r="3.4" fill="#475569" stroke="#ffffff" stroke-width="1"><title>tsx/material-ui at t=2: 12.27x</title></circle>
+<circle cx="442.0" cy="485.1" r="3.4" fill="#475569" stroke="#ffffff" stroke-width="1"><title>tsx/material-ui at t=4: 12.94x</title></circle>
+<circle cx="605.0" cy="473.2" r="3.4" fill="#475569" stroke="#ffffff" stroke-width="1"><title>tsx/material-ui at t=8: 15.12x</title></circle>
+<circle cx="768.0" cy="466.7" r="3.4" fill="#475569" stroke="#ffffff" stroke-width="1"><title>tsx/material-ui at t=16: 16.31x</title></circle>
+<polyline points="116.0,492.5 279.0,487.4 442.0,480.4 605.0,467.4 768.0,471.9" fill="none" stroke="#0f766e" stroke-width="2" stroke-linejoin="round" stroke-linecap="round" opacity="0.9"/>
+<circle cx="116.0" cy="492.5" r="3.4" fill="#0f766e" stroke="#ffffff" stroke-width="1"><title>typescript/zod at t=1: 11.59x</title></circle>
+<circle cx="279.0" cy="487.4" r="3.4" fill="#0f766e" stroke="#ffffff" stroke-width="1"><title>typescript/zod at t=2: 12.54x</title></circle>
+<circle cx="442.0" cy="480.4" r="3.4" fill="#0f766e" stroke="#ffffff" stroke-width="1"><title>typescript/zod at t=4: 13.80x</title></circle>
+<circle cx="605.0" cy="467.4" r="3.4" fill="#0f766e" stroke="#ffffff" stroke-width="1"><title>typescript/zod at t=8: 16.18x</title></circle>
+<circle cx="768.0" cy="471.9" r="3.4" fill="#0f766e" stroke="#ffffff" stroke-width="1"><title>typescript/zod at t=16: 15.37x</title></circle>
+<polyline points="116.0,467.6 279.0,456.2 442.0,443.1 605.0,429.5 768.0,425.9" fill="none" stroke="#111827" stroke-width="3.5" stroke-linejoin="round" stroke-linecap="round"/>
+<circle cx="116.0" cy="467.6" r="4.3" fill="#111827" stroke="#ffffff" stroke-width="1.5"><title>Geometric mean at t=1: 16.14x</title></circle>
+<circle cx="279.0" cy="456.2" r="4.3" fill="#111827" stroke="#ffffff" stroke-width="1.5"><title>Geometric mean at t=2: 18.22x</title></circle>
+<circle cx="442.0" cy="443.1" r="4.3" fill="#111827" stroke="#ffffff" stroke-width="1.5"><title>Geometric mean at t=4: 20.61x</title></circle>
+<circle cx="605.0" cy="429.5" r="4.3" fill="#111827" stroke="#ffffff" stroke-width="1.5"><title>Geometric mean at t=8: 23.11x</title></circle>
+<circle cx="768.0" cy="425.9" r="4.3" fill="#111827" stroke="#ffffff" stroke-width="1.5"><title>Geometric mean at t=16: 23.77x</title></circle>
+<line x1="838" y1="120" x2="856" y2="120" stroke="#2563eb" stroke-width="2.5"/>
+<text x="864.0" y="124.0" font-size="12" fill="#111827" text-anchor="start" font-weight="400">c/redis</text>
+<line x1="838" y1="141" x2="856" y2="141" stroke="#dc2626" stroke-width="2.5"/>
+<text x="864.0" y="145.0" font-size="12" fill="#111827" text-anchor="start" font-weight="400">cpp/fmt</text>
+<line x1="838" y1="162" x2="856" y2="162" stroke="#16a34a" stroke-width="2.5"/>
+<text x="864.0" y="166.0" font-size="12" fill="#111827" text-anchor="start" font-weight="400">go/cobra</text>
+<line x1="838" y1="183" x2="856" y2="183" stroke="#d97706" stroke-width="2.5"/>
+<text x="864.0" y="187.0" font-size="12" fill="#111827" text-anchor="start" font-weight="400">javascript/express</text>
+<line x1="838" y1="204" x2="856" y2="204" stroke="#7c3aed" stroke-width="2.5"/>
+<text x="864.0" y="208.0" font-size="12" fill="#111827" text-anchor="start" font-weight="400">kotlin/okhttp</text>
+<line x1="838" y1="225" x2="856" y2="225" stroke="#0891b2" stroke-width="2.5"/>
+<text x="864.0" y="229.0" font-size="12" fill="#111827" text-anchor="start" font-weight="400">python/django</text>
+<line x1="838" y1="246" x2="856" y2="246" stroke="#db2777" stroke-width="2.5"/>
+<text x="864.0" y="250.0" font-size="12" fill="#111827" text-anchor="start" font-weight="400">ruby/rails</text>
+<line x1="838" y1="267" x2="856" y2="267" stroke="#4d7c0f" stroke-width="2.5"/>
+<text x="864.0" y="271.0" font-size="12" fill="#111827" text-anchor="start" font-weight="400">rust/ripgrep</text>
+<line x1="838" y1="288" x2="856" y2="288" stroke="#475569" stroke-width="2.5"/>
+<text x="864.0" y="292.0" font-size="12" fill="#111827" text-anchor="start" font-weight="400">tsx/material-ui</text>
+<line x1="838" y1="309" x2="856" y2="309" stroke="#0f766e" stroke-width="2.5"/>
+<text x="864.0" y="313.0" font-size="12" fill="#111827" text-anchor="start" font-weight="400">typescript/zod</text>
+<line x1="838" y1="330" x2="856" y2="330" stroke="#111827" stroke-width="3.5"/>
+<text x="864.0" y="334.0" font-size="12" fill="#111827" text-anchor="start" font-weight="600">Geomean (10 projects)</text>
+<text x="442.0" y="604.0" font-size="12" fill="#4b5563" text-anchor="middle" font-weight="400">Worker threads (-t)</text>
+</g>
+</svg>
