@@ -1,3 +1,4 @@
+use super::cognitive_profile::CognitiveProfile;
 use crate::extension::{Column, Extension};
 use crate::model::{FileInformation, MetricValue, SourceToken};
 use std::collections::BTreeMap;
@@ -19,9 +20,6 @@ impl Extension for Cognitive {
             .language_names
             .iter()
             .any(|name| matches!(name.as_str(), "python" | "GDScript"));
-        let match_language = indented_language
-            || file.language_names.iter().any(|name| name == "rust");
-        let when_language = file.language_names.iter().any(|name| name == "kotlin");
         let gated = file.language_names.iter().any(|name| {
             matches!(
                 name.as_str(),
@@ -29,14 +27,7 @@ impl Extension for Cognitive {
                     | "swift"
             )
         });
-        let goto_language = file.language_names.iter().any(|name| {
-            matches!(
-                name.as_str(),
-                "c" | "cpp" | "objectivec" | "objective-c" | "objc" | "java" | "csharp"
-                    | "php" | "ttcn" | "solidity" | "go" | "groovy" | "perl" | "lua"
-                    | "fortran" | "plsql"
-            )
-        });
+        let profile = CognitiveProfile::for_languages(&file.language_names);
         let c_family = file.language_names.first().is_some_and(|name| {
             matches!(name.as_str(), "cpp" | "objectivec" | "objective-c" | "objc")
         });
@@ -51,12 +42,10 @@ impl Extension for Cognitive {
                 function.unqualified_name(),
                 brace_language,
                 indented_language,
-                match_language,
-                when_language,
-                goto_language,
                 gated,
                 c_family,
                 super_ternary,
+                profile,
             )
             .run(&function.tokens);
             function.extra.insert(
@@ -91,6 +80,7 @@ enum Phase {
 struct Frame {
     kind: FrameKind,
     phase: Phase,
+    guard: bool,
     brace_depth: i64,
     paren_depth: i64,
     bracket_depth: i64,
@@ -108,6 +98,7 @@ impl Frame {
             } else {
                 Phase::Head
             },
+            guard: false,
             brace_depth: counter.brace_depth,
             paren_depth: counter.paren_depth,
             bracket_depth: counter.bracket_depth,
@@ -122,9 +113,7 @@ struct CognitiveCounter<'a> {
     function_name: &'a str,
     brace_language: bool,
     indented_language: bool,
-    match_language: bool,
-    when_language: bool,
-    goto_language: bool,
+    profile: CognitiveProfile,
     c_family: bool,
     super_ternary: bool,
     complexity: i64,
@@ -137,6 +126,7 @@ struct CognitiveCounter<'a> {
     logical: BTreeMap<i64, String>,
     previous: Option<String>,
     previous2: Option<String>,
+    previous_line: i64,
     body_started: bool,
     pending_else_if: bool,
     do_tail: bool,
@@ -153,20 +143,16 @@ impl<'a> CognitiveCounter<'a> {
         function_name: &'a str,
         brace_language: bool,
         indented_language: bool,
-        match_language: bool,
-        when_language: bool,
-        goto_language: bool,
         gated: bool,
         c_family: bool,
         super_ternary: bool,
+        profile: CognitiveProfile,
     ) -> Self {
         Self {
             function_name,
             brace_language,
             indented_language,
-            match_language,
-            when_language,
-            goto_language,
+            profile,
             c_family,
             super_ternary,
             complexity: 0,
@@ -179,6 +165,7 @@ impl<'a> CognitiveCounter<'a> {
             logical: BTreeMap::new(),
             previous: None,
             previous2: None,
+            previous_line: 0,
             body_started: indented_language || !gated,
             pending_else_if: false,
             do_tail: false,
@@ -211,6 +198,15 @@ impl<'a> CognitiveCounter<'a> {
                 continue;
             }
 
+            if self.profile.is_go()
+                && token.line != self.previous_line
+                && self.logical_depth() == 0
+                && self.previous.as_deref().is_some_and(|previous| {
+                    go_inserts_semicolon(previous, self.previous2.as_deref())
+                })
+            {
+                self.logical.remove(&self.logical_depth());
+            }
             if self.c_family && self.resolve_c_family_logical(token) {
                 self.remember(token);
                 continue;
@@ -229,27 +225,38 @@ impl<'a> CognitiveCounter<'a> {
             if text == "while" && self.do_tail {
                 self.do_tail = false;
             } else if text == "else" && !token.member_name {
-                self.hybrid();
-                self.pending_else_if = true;
+                if !self
+                    .frames
+                    .last()
+                    .is_some_and(|frame| frame.guard && frame.phase == Phase::Head)
+                {
+                    self.hybrid();
+                    self.pending_else_if = true;
+                }
             } else if text == "if" && self.pending_else_if {
                 self.pending_else_if = false;
-            } else if is_structural(text)
+            } else if self.profile.is_else_if(text) && !token.member_name {
+                self.hybrid();
+            } else if self.profile.is_structure(text)
                 && !token.member_name
                 && !token.optional
-                && (text != "match" || self.match_language)
-                && (text != "when" || self.when_language)
                 && !self.is_recursion(tokens, index, token)
             {
-                self.structural(if text == "do" {
+                self.structural(if self.profile.is_do_like(text) {
                     FrameKind::Do
                 } else {
                     FrameKind::Control
                 });
-            } else if text == "?" && self.is_ternary(tokens, index, token) {
+                if text == "guard" {
+                    if let Some(frame) = self.frames.last_mut() {
+                        frame.guard = true;
+                    }
+                }
+            } else if text == "?" && self.profile.ternary() && self.is_ternary(tokens, index, token) {
                 self.structural(FrameKind::Ternary);
-            } else if text == "goto" && self.goto_language && !token.member_name {
+            } else if self.profile.is_goto(text) && !token.member_name {
                 self.complexity += 1;
-            } else if matches!(text, "break" | "continue")
+            } else if self.profile.is_jump(text)
                 && !token.member_name
                 && labeled_jump(tokens, index, token.line)
             {
@@ -416,7 +423,7 @@ impl<'a> CognitiveCounter<'a> {
                 self.comprehension = None;
             }
         }
-        if text == "if" && !token.member_name {
+        if self.profile.is_if(text) && !token.member_name {
             if self.comprehension.is_some() {
                 return;
             }
@@ -427,8 +434,10 @@ impl<'a> CognitiveCounter<'a> {
             });
             return;
         }
-        if matches!(text, "for" | "while" | "except" | "match") && statement_start {
-            if text == "match"
+        if (self.profile.is_loop(text) || self.profile.is_catch(text) || self.profile.is_switch(text))
+            && statement_start
+        {
+            if self.profile.is_switch(text)
                 && next_code(tokens, index + 1).is_some_and(|next| {
                     matches!(next.text.as_str(), "=" | "(" | "." | "[")
                 })
@@ -438,13 +447,13 @@ impl<'a> CognitiveCounter<'a> {
             self.structural(FrameKind::Control);
             return;
         }
-        if matches!(text, "elif" | "else") && statement_start {
+        if (self.profile.is_else_if(text) || text == "else") && statement_start {
             self.hybrid();
             return;
         }
-        if text == "goto" && self.goto_language && !token.member_name {
+        if self.profile.is_goto(text) && !token.member_name {
             self.complexity += 1;
-        } else if matches!(text, "break" | "continue")
+        } else if self.profile.is_jump(text)
             && !token.member_name
             && labeled_jump(tokens, index, token.line)
         {
@@ -494,6 +503,7 @@ impl<'a> CognitiveCounter<'a> {
 
     fn is_recursion(&self, tokens: &[SourceToken], index: usize, token: &SourceToken) -> bool {
         if self.recursed
+            || self.previous.is_none()
             || token.member_name
             || token.text != self.function_name
             || next_code(tokens, index + 1).is_none_or(|next| next.text != "(")
@@ -574,7 +584,8 @@ impl<'a> CognitiveCounter<'a> {
     fn statement_end(&mut self) {
         while self.frames.last().is_some_and(|frame| {
             ((matches!(frame.kind, FrameKind::Control | FrameKind::Do)
-                && frame.phase == Phase::Head)
+                && frame.phase == Phase::Head
+                && self.profile.paren_heads())
                 || frame.kind == FrameKind::Ternary)
                 && frame.brace_depth == self.brace_depth
                 && frame.paren_depth == self.paren_depth
@@ -617,7 +628,27 @@ impl<'a> CognitiveCounter<'a> {
     fn remember(&mut self, token: &SourceToken) {
         self.previous2 = self.previous.replace(token.text.clone());
         self.previous = Some(token.text.clone());
+        self.previous_line = token.line;
     }
+}
+
+fn go_inserts_semicolon(previous: &str, previous2: Option<&str>) -> bool {
+    if matches!(
+        previous,
+        "case" | "chan" | "const" | "default" | "defer" | "else" | "for" | "func"
+            | "go" | "goto" | "if" | "import" | "interface" | "map" | "package" | "range"
+            | "select" | "struct" | "switch" | "type" | "var"
+    ) {
+        return false;
+    }
+    if previous == "." {
+        return previous2.is_some_and(|token| {
+            token.chars().next().is_some_and(|character| character.is_ascii_digit())
+        });
+    }
+    previous.chars().next().is_some_and(|character| {
+        character.is_alphanumeric() || matches!(character, '_' | '\'' | '"' | '`')
+    }) || matches!(previous, "break" | "continue" | "fallthrough" | "return" | "++" | "--" | ")" | "]" | "}")
 }
 
 fn next_code(tokens: &[SourceToken], mut index: usize) -> Option<&SourceToken> {
@@ -765,13 +796,6 @@ fn is_word(text: &str) -> bool {
 fn labeled_jump(tokens: &[SourceToken], index: usize, line: i64) -> bool {
     next_code(tokens, index + 1)
         .is_some_and(|next| next.text != ";" && next.text != "}" && next.line == line)
-}
-
-fn is_structural(text: &str) -> bool {
-    matches!(
-        text,
-        "if" | "for" | "foreach" | "while" | "do" | "switch" | "catch" | "match" | "when"
-    )
 }
 
 fn is_type_name(text: &str) -> bool {

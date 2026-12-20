@@ -5,6 +5,7 @@ use std::sync::Arc;
 
 pub mod boolcount;
 pub mod cognitive;
+mod cognitive_profile;
 pub mod complextags;
 pub mod cpre;
 pub mod dependencycount;
