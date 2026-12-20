@@ -22,12 +22,12 @@ struct PendingDeclaration {
 }
 
 pub fn analyze(
-    _filename: &str,
+    filename: &str,
     tokens: Vec<Token>,
     context: &mut AnalysisContext,
 ) -> Result<(), String> {
     let tokens = preprocess_c_like(tokens, context);
-    analyze_impl(&[], tokens, context)
+    analyze_impl(&[], tokens, context, !filename.ends_with(".java"))
 }
 
 fn preprocess_c_like(mut tokens: Vec<Token>, context: &mut AnalysisContext) -> Vec<Token> {
@@ -80,6 +80,16 @@ fn mark_rvalue_references(tokens: &mut [Token]) {
             tokens[index].ignored_condition = true;
             continue;
         }
+        if next.is_some_and(|next| tokens[next].text == ">")
+            && previous.is_some_and(|previous| {
+                tokens[previous].text.chars().next().is_some_and(|character| {
+                    character.is_alphabetic() || matches!(character, '_' | '$')
+                }) || matches!(tokens[previous].text.as_str(), ">" | ")" | "]")
+            })
+        {
+            tokens[index].ignored_condition = true;
+            continue;
+        }
         if tokens[index].space_before {
             continue;
         }
@@ -127,13 +137,14 @@ pub(crate) fn analyze_keywords(
     tokens: Vec<Token>,
     context: &mut AnalysisContext,
 ) -> Result<(), String> {
-    analyze_impl(keywords, tokens, context)
+    analyze_impl(keywords, tokens, context, false)
 }
 
 fn analyze_impl(
     keywords: &[&str],
     tokens: Vec<Token>,
     context: &mut AnalysisContext,
+    allow_initializer_list: bool,
 ) -> Result<(), String> {
     let mut pending: Option<PendingDeclaration> = None;
     let mut pending_namespace = false;
@@ -143,8 +154,15 @@ fn analyze_impl(
     while index < tokens.len() {
         let token = tokens[index].clone();
         if pending.is_none() && context.current_function.name == "*global*" {
-            if keywords.is_empty() && token.text == "(" {
-                pending = function_declaration(&tokens, index).map(|(name, end, start_index)| {
+            if keywords.is_empty() && token.text == "operator" {
+                pending = operator_declaration(
+                    &tokens,
+                    index,
+                    context.current_line,
+                    allow_initializer_list,
+                );
+            } else if keywords.is_empty() && token.text == "(" {
+                pending = function_declaration(&tokens, index, allow_initializer_list).map(|(name, end, start_index)| {
                     PendingDeclaration {
                         name,
                         parameters: c_like_parameter_tokens(&tokens[index + 1..end]),
@@ -229,7 +247,11 @@ fn analyze_impl(
     Ok(())
 }
 
-fn function_declaration(tokens: &[Token], open: usize) -> Option<(String, usize, usize)> {
+fn function_declaration(
+    tokens: &[Token],
+    open: usize,
+    allow_initializer_list: bool,
+) -> Option<(String, usize, usize)> {
     let close = matching_delimiter(tokens, open, "(", ")")?;
     let after = next_code(tokens, close + 1)?;
     let mut name_index = previous_code(tokens, open)?;
@@ -239,6 +261,7 @@ fn function_declaration(tokens: &[Token], open: usize) -> Option<(String, usize,
         "{" | ";" | "=" | "const" | "noexcept" | "->" | "throw" | "throws" | "override"
             | "final" | "requires" | "&" | "&&"
     ) && !(generic && tokens[after].text == "where")
+        && !(allow_initializer_list && tokens[after].text == ":")
     {
         return None;
     }
@@ -263,14 +286,99 @@ fn function_declaration(tokens: &[Token], open: usize) -> Option<(String, usize,
         }
         name_index = previous_code(tokens, generic_open?)?;
     }
-    let name = &tokens[name_index].text;
-    if is_control_keyword(name)
-        || !is_valid_function_name(name)
+    let base_name = &tokens[name_index].text;
+    if is_control_keyword(base_name)
+        || !is_valid_function_name(base_name)
         || !is_code(&tokens[name_index])
     {
         return None;
     }
-    Some((name.clone(), close, name_index))
+    let mut start_index = name_index;
+    let mut name = base_name.clone();
+    while let Some(scope) = previous_code(tokens, start_index) {
+        if tokens[scope].text != "::" {
+            break;
+        }
+        let Some(before_scope) = previous_code(tokens, scope) else {
+            break;
+        };
+        if !is_code(&tokens[before_scope])
+            || !is_valid_function_name(&tokens[before_scope].text)
+        {
+            break;
+        }
+        start_index = before_scope;
+        name = format!("{}::{name}", tokens[before_scope].text);
+    }
+    Some((name, close, start_index))
+}
+
+fn operator_declaration(
+    tokens: &[Token],
+    operator: usize,
+    start_line: i64,
+    allow_initializer_list: bool,
+) -> Option<PendingDeclaration> {
+    let mut cursor = next_code(tokens, operator + 1)?;
+    let open = if tokens[cursor].text == "(" {
+        let name_close = matching_delimiter(tokens, cursor, "(", ")")?;
+        let actual_open = next_code(tokens, name_close + 1)?;
+        if tokens[actual_open].text != "(" {
+            return None;
+        }
+        actual_open
+    } else {
+        loop {
+            if tokens[cursor].text == "(" {
+                break;
+            }
+            if matches!(tokens[cursor].text.as_str(), ";" | "{" | "}") {
+                return None;
+            }
+            cursor = next_code(tokens, cursor + 1)?;
+        }
+        cursor
+    };
+    let close = matching_delimiter(tokens, open, "(", ")")?;
+    let after = next_code(tokens, close + 1)?;
+    if !matches!(
+        tokens[after].text.as_str(),
+        "{" | ";" | "=" | "const" | "noexcept" | "->" | "throw" | "throws" | "override"
+            | "final" | "requires" | "&" | "&&"
+    ) && !(allow_initializer_list && tokens[after].text == ":") {
+        return None;
+    }
+    let mut start_index = operator;
+    while let Some(scope) = previous_code(tokens, start_index) {
+        if tokens[scope].text != "::" {
+            break;
+        }
+        let Some(before_scope) = previous_code(tokens, scope) else {
+            break;
+        };
+        if !is_code(&tokens[before_scope])
+            || !is_valid_function_name(&tokens[before_scope].text)
+        {
+            break;
+        }
+        start_index = before_scope;
+    }
+    let mut name = String::new();
+    for token in tokens[start_index..operator].iter().filter(|token| is_code(token)) {
+        name.push_str(&token.text);
+    }
+    name.push_str("operator");
+    for token in tokens[operator + 1..open].iter().filter(|token| is_code(token)) {
+        name.push(' ');
+        name.push_str(&token.text);
+    }
+    Some(PendingDeclaration {
+        name,
+        parameters: c_like_parameter_tokens(&tokens[open + 1..close]),
+        start_line,
+        start_index,
+        suffix: ref_qualifier_suffix(tokens, close),
+    })
 }
 
 fn keyword_declaration(tokens: &[Token], keyword: usize) -> Option<(String, usize, usize, usize)> {
