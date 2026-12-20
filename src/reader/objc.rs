@@ -1,4 +1,3 @@
-use super::clike_rvalue;
 use super::common::{
     code_token_count, is_code, matching_delimiter, next_code, parameter_tokens, previous_code,
 };
@@ -59,7 +58,6 @@ pub fn analyze(
     let mut pending: Option<PendingDeclaration> = None;
     let mut pending_method: Option<PendingMethod> = None;
     let mut active_method: Option<ActiveMethod> = None;
-    let mut rvalue = clike_rvalue::ReferenceClassifier::new(true, context.conditions.contains("&&"));
     #[derive(Clone, Copy, PartialEq, Eq)]
     enum ObjcSkip {
         None,
@@ -144,12 +142,6 @@ pub fn analyze(
         }
 
         let processed = context.process_token(token);
-        if let Some(processed_tok) = &processed {
-            let adj = rvalue.process(processed_tok);
-            if adj != 0 {
-                context.add_condition(adj);
-            }
-        }
         let actual_line = context.current_line;
 
         if pending_method

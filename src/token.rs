@@ -1719,7 +1719,23 @@ fn tokenize_with_options_impl(
         }
 
         if options.c_comments && rest.starts_with("//") {
-            let end = rest.find('\n').unwrap_or(rest.len());
+            let end = if options.c_family {
+                let bytes = rest.as_bytes();
+                let mut i = 2;
+                while i < bytes.len() {
+                    if bytes[i] == b'\\' && i + 1 < bytes.len() && bytes[i + 1] == b'\n' {
+                        i += 2;
+                        continue;
+                    }
+                    if bytes[i] == b'\n' {
+                        break;
+                    }
+                    i += 1;
+                }
+                i
+            } else {
+                rest.find('\n').unwrap_or(rest.len())
+            };
             tokens.push(Token::with_kind(&rest[..end], TokenKind::Comment));
             position += end;
             continue;
