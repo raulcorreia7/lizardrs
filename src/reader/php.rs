@@ -76,6 +76,8 @@ impl<'a> PhpAnalyzer<'a> {
         let hash_comment = token.is_comment() && token.text.starts_with('#');
         let processed = self.context.process_token_ref(&token);
         if hash_comment && processed.is_none() && !self.context.generated_code {
+            self.context.add_nloc(i64::from(self.context.newline));
+            self.context.newline = false;
             self.context.fileinfo.token_count += 1;
             self.context.current_function.token_count += 1;
         }
@@ -211,7 +213,7 @@ impl<'a> PhpAnalyzer<'a> {
         };
         match processed.text.as_str() {
             "{" => self.finish_body(index),
-            "}" => self.context.pop_nesting(),
+            "}" => self.finish_brace(),
             ";" => self.finish_semicolon(),
             _ => {}
         }
@@ -222,6 +224,19 @@ impl<'a> PhpAnalyzer<'a> {
             self.awaiting_body = None;
         } else {
             self.context.add_bare_nesting();
+        }
+    }
+
+    fn finish_brace(&mut self) {
+        if matches!(
+            self.context.nesting_stack.last(),
+            Some(crate::analysis::Nesting::Function(_))
+        ) {
+            self.context.pending_function = false;
+            self.context.nesting_stack.pop();
+            self.context.end_of_function();
+        } else {
+            self.context.pop_nesting();
         }
     }
 

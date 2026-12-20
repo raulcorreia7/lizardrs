@@ -254,14 +254,22 @@ fn nesting_depth(
         profile,
         ..Default::default()
     };
-    for (index, token) in tokens.iter().enumerate() {
+        for (index, token) in tokens.iter().enumerate() {
         if javascript
             && (js_line_end(tokens, index)
                 || (machine.do_tail && js_do_tail_end(tokens, index)))
         {
             end_nd_statement(&mut machine.depth, &mut machine.awaiting);
         }
-        machine.process(token);
+        if javascript
+            && token.text == "function"
+            && !token.member_name
+            && machine.conditions == 0
+        {
+            end_nd_statement(&mut machine.depth, &mut machine.awaiting);
+        }
+        let count_condition = !javascript || !is_declaration_parameter_open(tokens, index);
+        machine.process(token, count_condition);
     }
     machine.maximum
 }
@@ -310,6 +318,30 @@ fn js_line_end_impl(tokens: &[SourceToken], index: usize, allow_closer: bool) ->
             && matches!(tokens[previous_index - 1].text.as_str(), "." | "?.");
     }
     js_value_end(previous)
+}
+
+fn is_declaration_parameter_open(tokens: &[SourceToken], index: usize) -> bool {
+    if tokens[index].text != "(" || index == 0 {
+        return false;
+    }
+    let previous = index - 1;
+    if tokens[previous].member_name {
+        return false;
+    }
+    let previous_text = tokens[previous].text.as_str();
+    if previous_text == "function" {
+        return true;
+    }
+    if previous > 0
+        && tokens[previous - 1].text == "function"
+        && !tokens[previous - 1].member_name
+    {
+        return true;
+    }
+    previous_text == "="
+        && previous > 0
+        && is_identifier(tokens[previous - 1].text.as_str())
+        && tokens.get(index + 1).is_some_and(|next| next.text == ";")
 }
 
 fn js_value_end(text: &str) -> bool {
@@ -800,13 +832,13 @@ struct NdMachine<'a> {
 }
 
 impl<'a> NdMachine<'a> {
-    fn process(&mut self, token: &'a SourceToken) {
+    fn process(&mut self, token: &'a SourceToken, count_condition: bool) {
         let text = token.text.as_str();
         let line_changed = self.previous_line != Some(token.line);
         if line_changed {
             self.do_tail = false;
         }
-        self.update_conditions(text);
+        self.update_conditions(text, count_condition);
         let expression_brace = self.expression_brace(text);
         self.start_do_body(text, token.member_name);
         let closed_do = self.finish_do_body(text);
@@ -820,17 +852,19 @@ impl<'a> NdMachine<'a> {
         self.previous_line = Some(token.line);
     }
 
-    fn update_conditions(&mut self, text: &str) {
+    fn update_conditions(&mut self, text: &str, count_condition: bool) {
         match text {
             "(" => {
-                self.conditions += 1;
-                if self.profile.is_else_if(self.previous_text)
-                    && self.before_word.is_some_and(|word| {
-                        self.profile.else_if_prefixes.contains(&word)
-                    })
-                    && self.awaiting == 0
-                {
-                    open_level(&mut self.depth, &mut self.awaiting, &mut self.maximum);
+                if count_condition {
+                    self.conditions += 1;
+                    if self.profile.is_else_if(self.previous_text)
+                        && self.before_word.is_some_and(|word| {
+                            self.profile.else_if_prefixes.contains(&word)
+                        })
+                        && self.awaiting == 0
+                    {
+                        open_level(&mut self.depth, &mut self.awaiting, &mut self.maximum);
+                    }
                 }
             }
             ")" => self.conditions = (self.conditions - 1).max(0),
