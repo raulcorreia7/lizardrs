@@ -57,6 +57,9 @@ pub fn analyze(
             context.current_line = actual_line;
             if function.open.is_some() {
                 active_declaration = Some(function);
+            } else {
+                context.add_to_long_name("(");
+                context.add_to_long_name(" )");
             }
         }
 
