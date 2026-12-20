@@ -2126,9 +2126,9 @@ fn arrow_after_parameters(tokens: &[Token], close: usize) -> Option<usize> {
                     index = matching_delimiter(tokens, index, "{", "}")? + 1;
                     continue;
                 }
-                ";" | "{" | "}" if depth == 0 => break,
-                "(" | "[" | "<" => depth += 1,
-                ")" | "]" | ">" => depth = depth.saturating_sub(1),
+                ";" | "}" if depth == 0 => break,
+                "(" | "[" | "{" | "<" | "${" => depth += 1,
+                ")" | "]" | "}" | ">" => depth = depth.saturating_sub(1),
                 _ => {}
             }
             index += 1;
