@@ -247,7 +247,35 @@ fn finish_scala_tokens(tokens: Vec<Token>) -> Vec<Token> {
             index += 1;
         }
     }
+    mark_scala_member_names(&mut result);
     result
+}
+
+fn mark_scala_member_names(tokens: &mut [Token]) {
+    let mut after_def = false;
+    for token in tokens {
+        if !token.is_code() {
+            continue;
+        }
+        if token.text == "def" {
+            after_def = true;
+            continue;
+        }
+        if after_def {
+            if token.text == "?" || scala_member_name(&token.text) {
+                token.member_name = true;
+            }
+            after_def = false;
+        }
+    }
+}
+
+fn scala_member_name(text: &str) -> bool {
+    matches!(text, "&&" | "||" | "?" | "if" | "for" | "while" | "catch" | "do" | "case")
+        || (!text.is_empty()
+            && text.chars().all(|character| {
+                "!#%&*+-/:<=>?@\\^|~".contains(character)
+            }))
 }
 
 fn scala_signature_end(tokens: &[Token], start: usize) -> Option<usize> {

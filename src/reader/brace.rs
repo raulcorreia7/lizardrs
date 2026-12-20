@@ -39,6 +39,34 @@ struct PendingExpression {
     end: usize,
 }
 
+fn start_brace_function(
+    context: &mut AnalysisContext,
+    scala: bool,
+    name: &str,
+    tokens: &[Token],
+    start_line: i64,
+) {
+    let declaration_tokens = tokens.iter().filter(|token| token.is_code()).count() as i64;
+    let declaration_conditions = tokens
+        .iter()
+        .filter(|token| {
+            token.is_code()
+                && context.conditions.contains(&token.text)
+                && !token.member_name
+                && !token.optional
+                && !token.ignored_condition
+        })
+        .count() as i64;
+    context.current_function.token_count -= declaration_tokens;
+    context.current_function.cyclomatic_complexity -= declaration_conditions;
+    if scala {
+        context.start_function_with_tokens_unqualified(name, tokens, start_line);
+    } else {
+        context.start_function_with_tokens(name, tokens, start_line);
+    }
+    context.current_function.cyclomatic_complexity += declaration_conditions;
+}
+
 #[derive(Default)]
 struct KotlinWhenConditions {
     pending_block: bool,
@@ -162,7 +190,9 @@ pub fn analyze(
                 &tokens[declaration.start_index..=index],
             );
             context.current_line = declaration.start_line;
-            context.start_function_with_tokens(
+            start_brace_function(
+                context,
+                scala,
                 &declaration.name,
                 &tokens[declaration.capture_index..=index],
                 declaration.start_line,
@@ -198,7 +228,9 @@ pub fn analyze(
                         );
                         let actual_line = context.current_line;
                         context.current_line = declaration.start_line;
-                        context.start_function_with_tokens(
+                        start_brace_function(
+                            context,
+                            scala,
                             &declaration.name,
                             &tokens[declaration.capture_index..=index],
                             declaration.start_line,

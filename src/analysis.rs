@@ -353,6 +353,20 @@ impl AnalysisContext {
         start_line: i64,
     ) {
         self.start_function(name);
+        self.capture_function_tokens(tokens, start_line);
+    }
+
+    pub fn start_function_with_tokens_unqualified(
+        &mut self,
+        name: &str,
+        tokens: &[Token],
+        start_line: i64,
+    ) {
+        self.start_function_unqualified(name);
+        self.capture_function_tokens(tokens, start_line);
+    }
+
+    fn capture_function_tokens(&mut self, tokens: &[Token], start_line: i64) {
         let mut line = start_line;
         let mut captured = Vec::new();
         for token in tokens {
