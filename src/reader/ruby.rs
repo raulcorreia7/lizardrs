@@ -52,6 +52,9 @@ pub fn analyze(
         }
 
         if let Some(processed) = processed {
+            if processed.member_name {
+                continue;
+            }
             match processed.text.as_str() {
                 "if" | "unless" | "while" | "until" | "for" | "case" | "begin" => {
                     if starts_line {
@@ -73,9 +76,25 @@ fn ruby_method(tokens: &[Token], keyword: usize, start_line: i64) -> Option<Pend
     if !is_code(&tokens[name_index]) {
         return None;
     }
-    let name = tokens[name_index].text.clone();
-    let after_name = next_code(tokens, name_index + 1);
-    let (parameters, has_parentheses) = if after_name.is_some_and(|index| tokens[index].text == "(") {
+    let mut name = tokens[name_index].text.clone();
+    let mut last_name_index = name_index;
+    if tokens[name_index].text != "[" {
+        while let Some(dot) = next_code(tokens, last_name_index + 1) {
+            if tokens[dot].text != "." {
+                break;
+            }
+            let Some(part) = next_code(tokens, dot + 1) else {
+                break;
+            };
+            name.push('.');
+            name.push_str(&tokens[part].text);
+            last_name_index = part;
+        }
+    }
+    let after_name = next_code(tokens, last_name_index + 1);
+    let (parameters, has_parentheses) = if after_name.is_some_and(|index| {
+        tokens[index].text == "(" && ruby_parameters_on_same_line(tokens, last_name_index, index)
+    }) {
         let open = after_name.expect("Ruby parameter open");
         let close = matching_delimiter(tokens, open, "(", ")")?;
         (
@@ -95,5 +114,11 @@ fn ruby_method(tokens: &[Token], keyword: usize, start_line: i64) -> Option<Pend
         parameters,
         has_parentheses,
         start_line,
+    })
+}
+
+fn ruby_parameters_on_same_line(tokens: &[Token], name: usize, open: usize) -> bool {
+    !tokens[name + 1..open].iter().any(|token| {
+        token.is_newline() || token.newline_count() > 0 || token.text == ";"
     })
 }

@@ -369,7 +369,37 @@ fn tokenize_ruby_impl(source: &str, fragment: bool) -> Vec<Token> {
         },
         fragment,
     );
-    merge_ruby_symbols(split_ruby_interpolations(tokens))
+    let mut tokens = normalize_ruby_tokens(split_ruby_interpolations(tokens));
+    mark_ruby_member_names(&mut tokens);
+    tokens
+}
+
+fn mark_ruby_member_names(tokens: &mut [Token]) {
+    let mut name_follows = false;
+    for token in tokens {
+        if token.is_whitespace() && !token.is_newline() {
+            continue;
+        }
+        if token.is_newline() {
+            name_follows = false;
+            continue;
+        }
+        if name_follows && is_ruby_keyword(&token.text) {
+            token.member_name = true;
+        }
+        name_follows = matches!(token.text.as_str(), "." | "def");
+    }
+}
+
+fn is_ruby_keyword(text: &str) -> bool {
+    matches!(
+        text,
+        "begin" | "end" | "do" | "then" | "def" | "class" | "module" | "it"
+            | "not" | "in" | "if" | "unless" | "else" | "elsif" | "elseif"
+            | "elif" | "case" | "when" | "while" | "until" | "for" | "foreach"
+            | "and" | "or" | "rescue" | "ensure" | "try" | "catch" | "finally"
+            | "except" | "switch" | "with" | "return" | "yield"
+    )
 }
 
 fn split_ruby_interpolations(tokens: Vec<Token>) -> Vec<Token> {
@@ -478,27 +508,171 @@ fn ruby_interpolation_end(source: &str, start: usize) -> Option<usize> {
     None
 }
 
-fn merge_ruby_symbols(tokens: Vec<Token>) -> Vec<Token> {
-    let mut result: Vec<Token> = Vec::with_capacity(tokens.len());
-    let mut tokens = tokens.into_iter().peekable();
-    while let Some(token) = tokens.next() {
-        if token.text == ":" {
-            if let Some(next) = tokens.peek() {
-                if next.is_code()
-                    && !next.space_before
-                    && next.text.chars().next().is_some_and(is_identifier_start)
-                    && !next.text.starts_with('$')
+fn normalize_ruby_tokens(tokens: Vec<Token>) -> Vec<Token> {
+    let tokens = split_ruby_operators(tokens);
+    let mut result = Vec::with_capacity(tokens.len());
+    let mut index = 0;
+    while index < tokens.len() {
+        let mut token = tokens[index].clone();
+
+        if token.text == "@" {
+            let mut cursor = index + 1;
+            while cursor < tokens.len() && tokens[cursor].text == "@" {
+                cursor += 1;
+            }
+            if cursor < tokens.len()
+                && tokens[cursor].is_code()
+                && is_ruby_name_start(&tokens[cursor].text)
+            {
+                for part in &tokens[index..=cursor] {
+                    token.text.push_str(&part.text);
+                }
+                index = cursor;
+            }
+        }
+        absorb_ruby_suffixes(&tokens, &mut index, &mut token);
+
+        if ruby_label_base(&token)
+            && index + 1 < tokens.len()
+            && tokens[index + 1].is_code()
+            && tokens[index + 1].text == ":"
+        {
+            token.text.push(':');
+            index += 1;
+            result.push(token);
+            index += 1;
+            continue;
+        }
+
+        if token.text == ":" && index + 1 < tokens.len() && tokens[index + 1].is_code() {
+            let next = &tokens[index + 1];
+            if next.text.starts_with('@') || is_ruby_name_start(&next.text) {
+                let mut cursor = index + 1;
+                let mut symbol = token.text.clone();
+                while cursor < tokens.len() && tokens[cursor].text == "@" {
+                    symbol.push('@');
+                    cursor += 1;
+                }
+                if cursor < tokens.len()
+                    && tokens[cursor].is_code()
+                    && is_ruby_name_start(&tokens[cursor].text)
                 {
-                    let mut symbol = token;
-                    symbol.text.push_str(&tokens.next().expect("peeked symbol").text);
-                    result.push(symbol);
+                    symbol.push_str(&tokens[cursor].text);
+                    token.text = symbol;
+                    index = cursor;
+                    absorb_ruby_suffixes(&tokens, &mut index, &mut token);
+                    result.push(token);
+                    index += 1;
                     continue;
                 }
+            } else if matches!(next.text.as_str(), "*" | "**")
+                && ruby_operator_colon_allowed(&tokens, index)
+            {
+                token.text.push_str(&next.text);
+                index += 1;
+                result.push(token);
+                index += 1;
+                continue;
             }
         }
         result.push(token);
+        index += 1;
     }
     result
+}
+
+fn split_ruby_operators(tokens: Vec<Token>) -> Vec<Token> {
+    let mut result = Vec::with_capacity(tokens.len());
+    for (index, token) in tokens.iter().enumerate() {
+        if token.text == "::"
+            && index > 0
+            && ruby_label_base(&tokens[index - 1])
+        {
+            let mut first = Token::new(":");
+            first.space_before = token.space_before;
+            result.push(first);
+            result.push(Token::new(":"));
+        } else if token.text == "?."
+            && index > 0
+            && ruby_label_base(&tokens[index - 1])
+        {
+            let mut question = Token::new("?");
+            question.space_before = token.space_before;
+            result.push(question);
+            result.push(Token::new("."));
+        } else if token.text == "!="
+            && index > 0
+            && ruby_label_base(&tokens[index - 1])
+        {
+            let mut bang = Token::new("!");
+            bang.space_before = token.space_before;
+            result.push(bang);
+            result.push(Token::new("="));
+        } else {
+            result.push(token.clone());
+        }
+    }
+    result
+}
+
+fn absorb_ruby_suffixes(tokens: &[Token], index: &mut usize, token: &mut Token) {
+    while *index + 1 < tokens.len()
+        && tokens[*index + 1].is_code()
+        && ruby_suffix_allowed(token)
+    {
+        let suffix = &tokens[*index + 1].text;
+        let allowed = (suffix == "?"
+            && !token.text.ends_with('?')
+            && !token.text.ends_with('!'))
+            || (suffix == "!" && !token.text.ends_with('!'));
+        if !allowed {
+            break;
+        }
+        token.text.push_str(suffix);
+        *index += 1;
+    }
+}
+
+fn ruby_suffix_allowed(token: &Token) -> bool {
+    token.is_code()
+        && !token.text.starts_with('$')
+        && token.text != ":"
+        && token.text != "::"
+        && token
+            .text
+            .chars()
+            .next()
+            .is_some_and(|character| character.is_alphabetic() || matches!(character, '_' | '@' | ':'))
+}
+
+fn ruby_label_base(token: &Token) -> bool {
+    token.is_code()
+        && token
+            .text
+            .chars()
+            .next()
+            .is_some_and(|character| character.is_alphabetic() || character == '_')
+        && token
+            .text
+            .chars()
+            .all(|character| character.is_alphanumeric() || character == '_')
+}
+
+fn is_ruby_name_start(text: &str) -> bool {
+    text.chars()
+        .next()
+        .is_some_and(|character| character.is_alphabetic() || character == '_')
+}
+
+fn ruby_operator_colon_allowed(tokens: &[Token], index: usize) -> bool {
+    if index == 0 {
+        return true;
+    }
+    match tokens[index - 1].text.as_str() {
+        "?" | "$" => false,
+        "\\" if index > 1 && tokens[index - 2].text == "?" => false,
+        _ => true,
+    }
 }
 
 struct RubyHeredocHeader<'a> {
