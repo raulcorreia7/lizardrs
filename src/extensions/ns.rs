@@ -677,7 +677,7 @@ impl JsNsMachine {
         if text == "while"
             && self.do_scopes.last() == Some(&self.piles.len())
             && index > 0
-            && matches!(tokens[index - 1].text.as_str(), "}" | ";")
+            && matches!(tokens[index - 1].text.as_str(), "}" | ";" | "function" | "=>")
         {
             self.do_scopes.pop();
             self.do_tail = true;
@@ -720,6 +720,7 @@ impl JsNsMachine {
         }
         let boundary = index > 0 && matches!(tokens[index - 1].text.as_str(), ";" | "}");
         let value_end = super::nd::js_line_end(tokens, index)
+            || assignment_boundary(tokens, index)
             || (index > 0 && matches!(tokens[index - 1].text.as_str(), ")" | "]"));
         if !boundary && !value_end {
             return;
@@ -776,6 +777,12 @@ impl JsNsMachine {
             _ => {}
         }
     }
+}
+
+fn assignment_boundary(tokens: &[SourceToken], index: usize) -> bool {
+    index > 0
+        && matches!(tokens[index - 1].text.as_str(), "=" | "=>")
+        && tokens[index].line != tokens[index - 1].line
 }
 
 fn js_nested_structures(tokens: &[SourceToken]) -> i64 {
