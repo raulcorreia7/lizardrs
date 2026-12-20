@@ -282,6 +282,11 @@ pub fn analyze(
             context.record_implied_semicolon();
         }
         let token = &tokens[index];
+        if matches!(token.text.as_str(), "const" | "let" | "var" | "catch" | "for") {
+            if let Some(defaults) = declaration_binding_defaults(&tokens, index) {
+                context.add_condition(defaults);
+            }
+        }
         let followed_by_jsx_attribute_end = token.is_code()
             && next_code(&tokens, index + 1).is_some_and(|next| {
                 tokens[next].kind == TokenKind::JsxAttributeEnd
@@ -2443,6 +2448,22 @@ fn binding_parameter_tokens(tokens: &[Token]) -> ParameterList {
         conditions: parser.conditions,
         legacy: None,
     }
+}
+
+fn declaration_binding_defaults(tokens: &[Token], keyword: usize) -> Option<i64> {
+    let mut open = next_code(tokens, keyword + 1)?;
+    if matches!(tokens[keyword].text.as_str(), "catch" | "for") && tokens[open].text == "(" {
+        open = next_code(tokens, open + 1)?;
+        if matches!(tokens[open].text.as_str(), "const" | "let" | "var") {
+            return None;
+        }
+    }
+    if !matches!(tokens[open].text.as_str(), "{" | "[") {
+        return None;
+    }
+    let (opening, closing) = if tokens[open].text == "{" { ("{", "}") } else { ("[", "]") };
+    let close = matching_delimiter(tokens, open, opening, closing)?;
+    Some(binding_parameter_tokens(&tokens[open..=close]).defaults)
 }
 
 fn javascript_parameter_tokens(tokens: &[Token]) -> ParameterList {
