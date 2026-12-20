@@ -1,6 +1,6 @@
 use super::common::merge_suffixes;
 use crate::reader::ReaderSpec;
-use crate::token::{tokenize_c_like, Token};
+use crate::token::{tokenize_with_options, Token, TokenizeOptions};
 
 pub static SPEC: ReaderSpec = ReaderSpec {
     extensions: &["swift"],
@@ -11,7 +11,16 @@ pub static SPEC: ReaderSpec = ReaderSpec {
 };
 
 fn tokenize(source: &str) -> Vec<Token> {
-    merge_suffixes(tokenize_c_like(source), &["?", "!"])
+    merge_suffixes(
+        tokenize_with_options(
+            source,
+            TokenizeOptions {
+                nested_comments: true,
+                ..TokenizeOptions::default()
+            },
+        ),
+        &["?", "!"],
+    )
 }
 
 pub fn analyze(
