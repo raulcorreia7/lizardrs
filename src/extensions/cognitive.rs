@@ -40,6 +40,12 @@ impl Extension for Cognitive {
         let c_family = file.language_names.first().is_some_and(|name| {
             matches!(name.as_str(), "cpp" | "objectivec" | "objective-c" | "objc")
         });
+        let super_ternary = file.language_names.iter().any(|name| {
+            matches!(
+                name.as_str(),
+                "javascript" | "js" | "typescript" | "ts" | "tsx" | "jsx" | "vue" | "svelte"
+            )
+        });
         for function in &mut file.function_list {
             let value = CognitiveCounter::new(
                 function.unqualified_name(),
@@ -50,6 +56,7 @@ impl Extension for Cognitive {
                 goto_language,
                 gated,
                 c_family,
+                super_ternary,
             )
             .run(&function.tokens);
             function.extra.insert(
@@ -119,6 +126,7 @@ struct CognitiveCounter<'a> {
     when_language: bool,
     goto_language: bool,
     c_family: bool,
+    super_ternary: bool,
     complexity: i64,
     frames: Vec<Frame>,
     brace_depth: i64,
@@ -150,6 +158,7 @@ impl<'a> CognitiveCounter<'a> {
         goto_language: bool,
         gated: bool,
         c_family: bool,
+        super_ternary: bool,
     ) -> Self {
         Self {
             function_name,
@@ -159,6 +168,7 @@ impl<'a> CognitiveCounter<'a> {
             when_language,
             goto_language,
             c_family,
+            super_ternary,
             complexity: 0,
             frames: Vec::new(),
             brace_depth: 0,
@@ -473,11 +483,12 @@ impl<'a> CognitiveCounter<'a> {
             return false;
         }
         !next.is_some_and(|next| {
+            let text = next.text.as_str();
             matches!(
-                next.text.as_str(),
+                text,
                 "?" | "." | ":" | ")" | "]" | "}" | "," | ";" | "=" | ">" | "<" | "&&"
-                    | "||" | "extends" | "super"
-            )
+                    | "||" | "extends"
+            ) || (text == "super" && !self.super_ternary)
         })
     }
 
