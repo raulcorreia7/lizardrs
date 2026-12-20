@@ -180,6 +180,7 @@ pub fn analyze(
                                         &tokens[open + 1..parameters_close],
                                         kotlin,
                                         scala,
+                                        swift,
                                     ),
                                     start_line: context.current_line,
                                     start_index: index,
@@ -357,9 +358,12 @@ impl KotlinWhenConditions {
     }
 }
 
-fn parameters_for_language(tokens: &[Token], kotlin: bool, scala: bool) -> Parameters {
+fn parameters_for_language(tokens: &[Token], kotlin: bool, scala: bool, swift: bool) -> Parameters {
     if scala {
         return scala_parameters(tokens);
+    }
+    if swift {
+        return swift_parameters(tokens);
     }
     if !kotlin {
         return Parameters {
@@ -374,6 +378,56 @@ fn parameters_for_language(tokens: &[Token], kotlin: bool, scala: bool) -> Param
         };
     }
     kotlin_parameters(tokens)
+}
+
+fn swift_parameters(tokens: &[Token]) -> Parameters {
+    let mut remove = vec![false; tokens.len()];
+    let mut parentheses = 0_usize;
+    let mut brackets = 0_usize;
+    let mut braces = 0_usize;
+    let mut angles = 0_usize;
+    let mut in_type = false;
+    for (index, token) in tokens.iter().enumerate() {
+        if !is_code(token) {
+            continue;
+        }
+        let text = token.text.as_str();
+        let root = parentheses == 0 && brackets == 0 && braces == 0 && angles == 0;
+        if root {
+            match text {
+                "," => in_type = false,
+                ":" => in_type = true,
+                "=" if in_type => in_type = false,
+                _ => {}
+            }
+        }
+        if in_type && matches!(text, "(" | ")") {
+            remove[index] = true;
+        }
+        match text {
+            "(" => parentheses += 1,
+            ")" => parentheses = parentheses.saturating_sub(1),
+            "[" => brackets += 1,
+            "]" => brackets = brackets.saturating_sub(1),
+            "{" => braces += 1,
+            "}" => braces = braces.saturating_sub(1),
+            "<" if in_type => angles += 1,
+            ">" if in_type => angles = angles.saturating_sub(1),
+            _ => {}
+        }
+    }
+    Parameters {
+        items: tokens
+            .iter()
+            .enumerate()
+            .filter(|(index, token)| !remove[*index] && is_code(token))
+            .map(|(_, token)| Parameter {
+                declaration: token.text.clone(),
+                name: None,
+            })
+            .collect(),
+        trailing_comma: false,
+    }
 }
 
 fn scala_parameters(tokens: &[Token]) -> Parameters {
@@ -695,7 +749,7 @@ fn expression_declaration(
     }
     Some(PendingExpression {
         name: declaration_name(&tokens[name_index].text),
-        parameters: parameters_for_language(&tokens[open + 1..parameters_close], false, scala),
+        parameters: parameters_for_language(&tokens[open + 1..parameters_close], false, scala, false),
         start_line,
         start_index: keyword,
         capture_index: name_index,
@@ -726,7 +780,7 @@ fn kotlin_expression_declaration(
     }
     Some(PendingExpression {
         name: tokens[name_index].text.clone(),
-        parameters: parameters_for_language(&tokens[open + 1..close], true, false),
+        parameters: parameters_for_language(&tokens[open + 1..close], true, false, false),
         start_line,
         start_index: keyword,
         capture_index: name_index,
