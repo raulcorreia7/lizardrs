@@ -3,6 +3,7 @@ use super::common::{is_code, matching_delimiter, next_code, previous_code};
 use crate::analysis::AnalysisContext;
 use crate::reader::ReaderSpec;
 use crate::token::{is_packed_type_argument, tokenize_javascript, tokenize_tsx, Token};
+use std::collections::BTreeSet;
 
 pub static SPEC: ReaderSpec = ReaderSpec {
     extensions: &["js", "cjs", "mjs"],
@@ -91,6 +92,160 @@ struct ExpressionArrow {
     start: usize,
 }
 
+#[derive(Default)]
+struct ImpliedState {
+    groups: usize,
+    object_braces: Vec<bool>,
+    previous: Option<usize>,
+    before_previous: Option<usize>,
+    line_break: bool,
+    head_pending: bool,
+    head_depth: Option<usize>,
+    body_pending: bool,
+}
+
+impl ImpliedState {
+    fn should_end(&self, tokens: &[Token], index: usize) -> bool {
+        let token = &tokens[index];
+        if !is_code(token) || token.text.trim().is_empty() || token.text == ";" {
+            return false;
+        }
+        let Some(previous) = self.previous else {
+            return false;
+        };
+        let previous_token = &tokens[previous];
+        if matches!(
+            previous_token.text.as_str(),
+            "var" | "let" | "const" | "case" | "function" | "class" | "extends"
+        ) {
+            return false;
+        }
+        let restricted = matches!(
+            previous_token.text.as_str(),
+            "return" | "break" | "continue" | "yield"
+        );
+        if !restricted
+            && !can_end_expression(previous_token)
+            && !implied_type_end(tokens, previous)
+        {
+            return false;
+        }
+        if self.groups > 0
+            || self.head_pending
+            || self.head_depth.is_some()
+            || self.body_pending
+            || self.object_braces.last().copied().unwrap_or(false)
+            || self.before_previous.is_some_and(|previous| {
+                matches!(tokens[previous].text.as_str(), "." | "?.")
+            })
+        {
+            return false;
+        }
+        let close = token.text == "}";
+        if !close && (!self.line_break || !starts_statement(token)) {
+            return false;
+        }
+        !matches!(token.text.as_str(), "else" | "catch" | "finally")
+    }
+
+    fn update(&mut self, tokens: &[Token], index: usize) {
+        let token = &tokens[index];
+        let text = token.text.as_str();
+        let code = is_code(token) && !token.text.trim().is_empty();
+        if code {
+            if self.body_pending {
+                if text == "{" {
+                    self.body_pending = false;
+                    self.head_pending = false;
+                    self.head_depth = None;
+                } else if !matches!(text, ";" | "}") {
+                    self.body_pending = false;
+                }
+            }
+            if self.head_pending && text == "(" {
+                self.head_depth = Some(self.groups);
+                self.head_pending = false;
+            }
+            if self.groups == 0
+                && !self.object_braces.last().copied().unwrap_or(false)
+                && !token.member_name
+            {
+                match text {
+                    "if" | "for" | "while" | "with" | "switch" | "catch" | "function"
+                    | "class" => {
+                        self.head_pending = true;
+                        self.body_pending = false;
+                    }
+                    "else" | "do" | "try" | "finally" => {
+                        self.body_pending = true;
+                        self.head_pending = false;
+                        self.head_depth = None;
+                    }
+                    _ => {}
+                }
+            }
+            match text {
+                "(" | "[" => self.groups += 1,
+                ")" | "]" => {
+                    self.groups = self.groups.saturating_sub(1);
+                    if self.head_depth == Some(self.groups) {
+                        self.head_depth = None;
+                        self.body_pending = true;
+                    }
+                }
+                "{" => {
+                    let object = is_object_literal_open(tokens, index);
+                    self.object_braces.push(object);
+                    if !object {
+                        self.body_pending = false;
+                        self.head_pending = false;
+                        self.head_depth = None;
+                    }
+                }
+                "}" => {
+                    self.object_braces.pop();
+                }
+                ";" if self.groups == 0 => {
+                    self.head_pending = false;
+                    self.head_depth = None;
+                    self.body_pending = false;
+                }
+                _ => {}
+            }
+            self.before_previous = self.previous;
+            self.previous = Some(index);
+        }
+        if token.is_newline() || token.newline_count() > 0 {
+            self.line_break = true;
+        } else if code {
+            self.line_break = false;
+        }
+    }
+}
+
+fn implied_type_end(tokens: &[Token], index: usize) -> bool {
+    if is_packed_type_argument(&tokens[index]) {
+        return true;
+    }
+    if tokens[index].text != ">" {
+        return false;
+    }
+    matching_type_argument_open(tokens, index)
+        .is_some_and(|open| is_type_argument_open(tokens, open))
+}
+
+fn implied_semicolon_indices(tokens: &[Token]) -> BTreeSet<usize> {
+    let mut indices = BTreeSet::new();
+    let mut state = ImpliedState::default();
+    for index in 0..tokens.len() {
+        if state.should_end(tokens, index) {
+            indices.insert(index);
+        }
+        state.update(tokens, index);
+    }
+    indices
+}
+
 pub fn analyze(
     _filename: &str,
     tokens: Vec<Token>,
@@ -108,7 +263,16 @@ pub fn analyze(
     let mut brace_dispositions = Vec::new();
     let mut function_keyword_line = 1_i64;
 
+    let implied_semicolons = context
+        .record_tokens
+        .then(|| implied_semicolon_indices(&tokens));
     for index in 0..tokens.len() {
+        if implied_semicolons
+            .as_ref()
+            .is_some_and(|indices| indices.contains(&index))
+        {
+            context.record_implied_semicolon();
+        }
         let token = tokens[index].clone();
         if context.newline
             && type_only_end.is_none()
