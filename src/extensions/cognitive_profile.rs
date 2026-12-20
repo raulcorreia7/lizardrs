@@ -62,6 +62,16 @@ impl CognitiveProfile {
                 switches: &["match", "switch"],
                 ..DEFAULT_PROFILE
             },
+            "twig" => Self {
+                else_ifs: &["elseif"],
+                loops: &["for"],
+                do_likes: &[],
+                switches: &[],
+                catches: &[],
+                gotos: &[],
+                jumps: &[],
+                ..DEFAULT_PROFILE
+            },
             "kotlin" => Self {
                 loops: &["for", "while"],
                 switches: &["when"],

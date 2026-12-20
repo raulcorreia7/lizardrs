@@ -628,6 +628,7 @@ impl<'a> CognitiveCounter<'a> {
 
     fn is_recursion(&self, tokens: &[SourceToken], index: usize, token: &SourceToken) -> bool {
         if self.recursed
+            || (token.member_name && token.ignored_condition)
             || self.previous.is_none()
             || token.text != self.function_name
             || next_code(tokens, index + 1).is_none_or(|next| next.text != "(")
@@ -1037,7 +1038,7 @@ fn is_brace_language(languages: &[String]) -> bool {
             language.as_str(),
             "c" | "cpp" | "java" | "csharp" | "objectivec" | "javascript" | "js"
                 | "typescript" | "ts" | "tsx" | "jsx" | "go" | "rust" | "kotlin" | "swift"
-                | "scala" | "php" | "perl" | "r" | "R" | "solidity" | "zig" | "ttcn"
+                | "scala" | "php" | "perl" | "r" | "R" | "solidity" | "zig" | "ttcn" | "twig"
         )
     })
 }

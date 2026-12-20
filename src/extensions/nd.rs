@@ -30,6 +30,7 @@ fn nesting_depth(tokens: &[SourceToken], languages: &[String]) -> i64 {
     if languages.iter().any(|name| matches!(name.as_str(), "python" | "GDScript")) {
         return indentation_depth(tokens);
     }
+    let profile = NestingProfile::for_languages(languages);
     let mut depth = 0_i64;
     let mut maximum = 0_i64;
     let mut awaiting = 0_i64;
@@ -43,7 +44,7 @@ fn nesting_depth(tokens: &[SourceToken], languages: &[String]) -> i64 {
             ")" => conditions = (conditions - 1).max(0),
             _ => {}
         }
-        if is_loop(text) && !token.member_name && !token.optional {
+        if profile.is_loop(text) && !token.member_name && !token.optional {
             if text != "if" || !previous_else {
                 awaiting += 1;
                 depth += 1;
@@ -79,11 +80,30 @@ fn nesting_depth(tokens: &[SourceToken], languages: &[String]) -> i64 {
     maximum
 }
 
+struct NestingProfile {
+    loops: &'static [&'static str],
+}
+
+impl NestingProfile {
+    fn for_languages(languages: &[String]) -> Self {
+        if languages.iter().any(|name| name == "twig") {
+            Self {
+                loops: &["if", "for", "?"],
+            }
+        } else {
+            Self {
+                loops: &["if", "for", "foreach", "while", "catch", "case", "try", "def", "do", "?"],
+            }
+        }
+    }
+
+    fn is_loop(&self, text: &str) -> bool {
+        self.loops.contains(&text)
+    }
+}
+
 fn is_loop(text: &str) -> bool {
-    matches!(
-        text,
-        "if" | "for" | "foreach" | "while" | "catch" | "case" | "try" | "def" | "do" | "?"
-    )
+    NestingProfile::for_languages(&[]).is_loop(text)
 }
 
 fn indentation_depth(tokens: &[SourceToken]) -> i64 {
