@@ -1,17 +1,28 @@
-use std::fmt::Write as _;
+use std::collections::BTreeMap;
 use std::fs;
 use std::path::{Path, PathBuf};
+use std::time::UNIX_EPOCH;
 
 use crate::model::{FileInformation, FunctionInfo, MetricValue};
 
-const CACHE_VERSION: &str = "lizardrs-cache-v1";
+const MAGIC: &[u8; 8] = b"LZRSCCH3";
 
-/// Content-addressed persistent file analysis cache (zero external dependencies).
-/// Keys entries by `(128-bit content hash, file byte len, extension signature, version)`.
+#[derive(Clone, Debug)]
+struct CachedRecord {
+    size: u64,
+    mtime_ns: u128,
+    content_hash: u64,
+    file: FileInformation,
+}
+
+/// Compact single-file binary persistent analysis cache (zero external dependencies).
+/// Fast-paths unchanged files via `(byte_len, mtime_ns)` before reading file content,
+/// and decodes raw length-prefixed UTF-8 + little-endian integers in linear time.
 #[derive(Clone, Debug)]
 pub struct AnalysisCache {
-    dir: PathBuf,
+    index_path: PathBuf,
     ext_signature: String,
+    entries: BTreeMap<String, CachedRecord>,
 }
 
 impl AnalysisCache {
@@ -21,35 +32,81 @@ impl AnalysisCache {
             .map_err(|e| format!("Failed to create cache dir '{}': {e}", dir.display()))?;
         let mut sorted = extension_names.to_vec();
         sorted.sort();
+        let ext_signature = sorted.join(",");
+        let (sig_hash, _) = content_hash_128(ext_signature.as_bytes());
+        let index_path = dir.join(format!("index-{sig_hash:016x}.lzb"));
+        let entries = fs::read(&index_path)
+            .ok()
+            .and_then(|bytes| deserialize_bin(&bytes, &ext_signature))
+            .unwrap_or_default();
         Ok(Self {
-            dir,
-            ext_signature: sorted.join(","),
+            index_path,
+            ext_signature,
+            entries,
         })
     }
 
-    pub fn key_for(&self, content: &[u8]) -> String {
-        let (h1, h2) = content_hash_128(content);
-        let (e1, _) = content_hash_128(self.ext_signature.as_bytes());
-        format!("{h1:016x}{h2:016x}-{}-{e1:08x}", content.len())
-    }
-
-    fn entry_path(&self, key: &str) -> PathBuf {
-        self.dir.join(format!("{key}.lzc"))
-    }
-
-    pub fn get(&self, key: &str, filename: &str) -> Option<FileInformation> {
-        let data = fs::read_to_string(self.entry_path(key)).ok()?;
-        deserialize_file_info(&data, filename)
-    }
-
-    pub fn put(&self, key: &str, file: &FileInformation) {
-        let payload = serialize_file_info(file);
-        let target = self.entry_path(key);
-        let tmp = self.dir.join(format!("{key}.tmp"));
-        if fs::write(&tmp, payload).is_ok() {
-            let _ = fs::rename(&tmp, &target);
+    #[inline]
+    pub fn lookup_by_stat(
+        &self,
+        path: &str,
+        size: u64,
+        mtime_ns: u128,
+    ) -> Option<(&FileInformation, u64)> {
+        let rec = self.entries.get(path)?;
+        if rec.size == size && rec.mtime_ns == mtime_ns {
+            Some((&rec.file, rec.content_hash))
+        } else {
+            None
         }
     }
+
+    pub fn lookup_by_hash(&self, path: &str, content_hash: u64) -> Option<&FileInformation> {
+        let rec = self.entries.get(path)?;
+        if rec.content_hash == content_hash {
+            Some(&rec.file)
+        } else {
+            None
+        }
+    }
+
+    pub fn insert(
+        &mut self,
+        path: String,
+        size: u64,
+        mtime_ns: u128,
+        content_hash: u64,
+        file: FileInformation,
+    ) {
+        self.entries.insert(
+            path,
+            CachedRecord {
+                size,
+                mtime_ns,
+                content_hash,
+                file,
+            },
+        );
+    }
+
+    pub fn flush(&self) {
+        let payload = serialize_bin(&self.ext_signature, &self.entries);
+        let tmp = self.index_path.with_extension("tmp");
+        if fs::write(&tmp, payload).is_ok() {
+            let _ = fs::rename(&tmp, &self.index_path);
+        }
+    }
+}
+
+pub fn file_stat(path: &Path) -> Option<(u64, u128)> {
+    let meta = fs::metadata(path).ok()?;
+    let mtime_ns = meta
+        .modified()
+        .ok()
+        .and_then(|t| t.duration_since(UNIX_EPOCH).ok())
+        .map(|d| d.as_nanos())
+        .unwrap_or(0);
+    Some((meta.len(), mtime_ns))
 }
 
 fn content_hash_128(bytes: &[u8]) -> (u64, u64) {
@@ -64,154 +121,228 @@ fn content_hash_128(bytes: &[u8]) -> (u64, u64) {
     (h1, h2)
 }
 
-fn encode_hex(s: &str) -> String {
-    let mut out = String::with_capacity(s.len() * 2);
-    for &b in s.as_bytes() {
-        write!(out, "{b:02x}").expect("hex write");
-    }
-    out
+#[inline]
+fn put_u32(out: &mut Vec<u8>, v: u32) {
+    out.extend_from_slice(&v.to_le_bytes());
 }
 
-fn decode_hex(s: &str) -> Option<String> {
-    if !s.len().is_multiple_of(2) {
-        return None;
-    }
-    let mut bytes = Vec::with_capacity(s.len() / 2);
-    let raw = s.as_bytes();
-    let mut i = 0;
-    while i < raw.len() {
-        let hi = hex_nibble(raw[i])?;
-        let lo = hex_nibble(raw[i + 1])?;
-        bytes.push((hi << 4) | lo);
-        i += 2;
-    }
-    String::from_utf8(bytes).ok()
+#[inline]
+fn put_u64(out: &mut Vec<u8>, v: u64) {
+    out.extend_from_slice(&v.to_le_bytes());
 }
 
-fn hex_nibble(b: u8) -> Option<u8> {
-    match b {
-        b'0'..=b'9' => Some(b - b'0'),
-        b'a'..=b'f' => Some(b - b'a' + 10),
-        b'A'..=b'F' => Some(b - b'A' + 10),
-        _ => None,
-    }
+#[inline]
+fn put_i64(out: &mut Vec<u8>, v: i64) {
+    out.extend_from_slice(&v.to_le_bytes());
 }
 
-fn serialize_file_info(file: &FileInformation) -> String {
-    let mut out = String::with_capacity(file.function_list.len() * 128 + 128);
-    writeln!(
-        out,
-        "{CACHE_VERSION}\t{}\t{}\t{}",
-        file.nloc,
-        file.token_count,
-        file.language_names.join(",")
-    )
-    .expect("cache header");
-    for f in &file.function_list {
-        let mut extras = Vec::new();
-        for (k, v) in &f.extra {
-            let encoded_val = match v {
-                MetricValue::Integer(n) => format!("i{n}"),
-                MetricValue::Float(x) => format!("f{x}"),
-                MetricValue::Boolean(b) => if *b { "b1".to_owned() } else { "b0".to_owned() },
-                MetricValue::Text(t) => format!("t{}", encode_hex(t)),
-                MetricValue::None => "n".to_owned(),
-            };
-            extras.push(format!("{}={encoded_val}", encode_hex(k)));
+#[inline]
+fn put_str(out: &mut Vec<u8>, s: &str) {
+    put_u32(out, s.len() as u32);
+    out.extend_from_slice(s.as_bytes());
+}
+
+fn serialize_bin(ext_signature: &str, entries: &BTreeMap<String, CachedRecord>) -> Vec<u8> {
+    let mut out = Vec::with_capacity(entries.len() * 256 + 64);
+    out.extend_from_slice(MAGIC);
+    put_str(&mut out, ext_signature);
+    put_u32(&mut out, entries.len() as u32);
+    for (path, rec) in entries {
+        put_str(&mut out, path);
+        put_u64(&mut out, rec.size);
+        out.extend_from_slice(&rec.mtime_ns.to_le_bytes());
+        put_u64(&mut out, rec.content_hash);
+        put_i64(&mut out, rec.file.nloc);
+        put_i64(&mut out, rec.file.token_count);
+        put_u32(&mut out, rec.file.language_names.len() as u32);
+        for lang in &rec.file.language_names {
+            put_str(&mut out, lang);
         }
-        let params: Vec<String> = f.full_parameters.iter().map(|p| encode_hex(p)).collect();
-        writeln!(
-            out,
-            "F\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}",
-            encode_hex(&f.name),
-            encode_hex(&f.long_name),
-            f.start_line,
-            f.end_line,
-            f.nloc,
-            f.cyclomatic_complexity,
-            f.token_count,
-            f.top_nesting_level,
-            f.max_nesting_depth,
-            f.max_nested_structures,
-            params.join(","),
-            extras.join(";")
-        )
-        .expect("cache fn");
+        put_u32(&mut out, rec.file.function_list.len() as u32);
+        for f in &rec.file.function_list {
+            put_str(&mut out, &f.name);
+            put_str(&mut out, &f.long_name);
+            put_i64(&mut out, f.start_line);
+            put_i64(&mut out, f.end_line);
+            put_i64(&mut out, f.nloc);
+            put_i64(&mut out, f.cyclomatic_complexity);
+            put_i64(&mut out, f.token_count);
+            put_i64(&mut out, f.top_nesting_level);
+            put_i64(&mut out, f.max_nesting_depth);
+            put_i64(&mut out, f.max_nested_structures);
+            put_u32(&mut out, f.full_parameters.len() as u32);
+            for p in &f.full_parameters {
+                put_str(&mut out, p);
+            }
+            put_u32(&mut out, f.extra.len() as u32);
+            for (k, v) in &f.extra {
+                put_str(&mut out, k);
+                match v {
+                    MetricValue::Integer(n) => {
+                        out.push(1);
+                        put_i64(&mut out, *n);
+                    }
+                    MetricValue::Float(x) => {
+                        out.push(2);
+                        put_u64(&mut out, x.to_bits());
+                    }
+                    MetricValue::Boolean(b) => {
+                        out.push(3);
+                        out.push(u8::from(*b));
+                    }
+                    MetricValue::Text(t) => {
+                        out.push(4);
+                        put_str(&mut out, t);
+                    }
+                    MetricValue::None => {
+                        out.push(0);
+                    }
+                }
+            }
+        }
     }
     out
 }
 
-fn deserialize_file_info(data: &str, filename: &str) -> Option<FileInformation> {
-    let mut lines = data.lines();
-    let header = lines.next()?;
-    let mut hp = header.split('\t');
-    if hp.next()? != CACHE_VERSION {
-        return None;
-    }
-    let nloc: i64 = hp.next()?.parse().ok()?;
-    let token_count: i64 = hp.next()?.parse().ok()?;
-    let langs_str = hp.next().unwrap_or("");
-    let mut file = FileInformation::new(filename, nloc);
-    file.token_count = token_count;
-    file.language_names = if langs_str.is_empty() {
-        Vec::new()
-    } else {
-        langs_str.split(',').map(str::to_owned).collect()
-    };
+struct Reader<'a> {
+    bytes: &'a [u8],
+    pos: usize,
+}
 
-    for line in lines {
-        let parts: Vec<&str> = line.split('\t').collect();
-        if parts.len() < 13 || parts[0] != "F" {
+impl<'a> Reader<'a> {
+    fn new(bytes: &'a [u8]) -> Self {
+        Self { bytes, pos: 0 }
+    }
+
+    #[inline]
+    fn take(&mut self, n: usize) -> Option<&'a [u8]> {
+        if self.pos + n > self.bytes.len() {
             return None;
         }
-        let name = decode_hex(parts[1])?;
-        let long_name = decode_hex(parts[2])?;
-        let start_line: i64 = parts[3].parse().ok()?;
-        let end_line: i64 = parts[4].parse().ok()?;
-        let fn_nloc: i64 = parts[5].parse().ok()?;
-        let ccn: i64 = parts[6].parse().ok()?;
-        let fn_tokens: i64 = parts[7].parse().ok()?;
-        let top_nesting: i64 = parts[8].parse().ok()?;
-        let max_nd: i64 = parts[9].parse().ok()?;
-        let max_ns: i64 = parts[10].parse().ok()?;
-
-        let mut func = FunctionInfo::new(name, filename, start_line);
-        func.long_name = long_name;
-        func.end_line = end_line;
-        func.nloc = fn_nloc;
-        func.cyclomatic_complexity = ccn;
-        func.token_count = fn_tokens;
-        func.top_nesting_level = top_nesting;
-        func.max_nesting_depth = max_nd;
-        func.max_nested_structures = max_ns;
-        if !parts[11].is_empty() {
-            for phex in parts[11].split(',') {
-                func.full_parameters.push(decode_hex(phex)?);
-            }
-        }
-        if !parts[12].is_empty() {
-            for kv in parts[12].split(';') {
-                let (khex, vraw) = kv.split_once('=')?;
-                let key = decode_hex(khex)?;
-                let val = if let Some(s) = vraw.strip_prefix('i') {
-                    MetricValue::Integer(s.parse().ok()?)
-                } else if let Some(s) = vraw.strip_prefix('f') {
-                    MetricValue::Float(s.parse().ok()?)
-                } else if vraw == "b1" {
-                    MetricValue::Boolean(true)
-                } else if vraw == "b0" {
-                    MetricValue::Boolean(false)
-                } else if let Some(s) = vraw.strip_prefix('t') {
-                    MetricValue::Text(decode_hex(s)?)
-                } else if vraw == "n" {
-                    MetricValue::None
-                } else {
-                    return None;
-                };
-                func.extra.insert(key, val);
-            }
-        }
-        file.function_list.push(func);
+        let slice = &self.bytes[self.pos..self.pos + n];
+        self.pos += n;
+        Some(slice)
     }
-    Some(file)
+
+    #[inline]
+    fn u8(&mut self) -> Option<u8> {
+        Some(self.take(1)?[0])
+    }
+
+    #[inline]
+    fn u32(&mut self) -> Option<u32> {
+        let b = self.take(4)?;
+        Some(u32::from_le_bytes([b[0], b[1], b[2], b[3]]))
+    }
+
+    #[inline]
+    fn u64(&mut self) -> Option<u64> {
+        let b = self.take(8)?;
+        Some(u64::from_le_bytes([
+            b[0], b[1], b[2], b[3], b[4], b[5], b[6], b[7],
+        ]))
+    }
+
+    #[inline]
+    fn i64(&mut self) -> Option<i64> {
+        Some(self.u64()? as i64)
+    }
+
+    #[inline]
+    fn u128(&mut self) -> Option<u128> {
+        let lo = u128::from(self.u64()?);
+        let hi = u128::from(self.u64()?);
+        Some(lo | (hi << 64))
+    }
+
+    #[inline]
+    fn string(&mut self) -> Option<String> {
+        let len = self.u32()? as usize;
+        let slice = self.take(len)?;
+        std::str::from_utf8(slice).ok().map(str::to_owned)
+    }
+}
+
+fn deserialize_bin(bytes: &[u8], expected_ext_sig: &str) -> Option<BTreeMap<String, CachedRecord>> {
+    let mut r = Reader::new(bytes);
+    if r.take(8)? != MAGIC {
+        return None;
+    }
+    let ext_sig = r.string()?;
+    if ext_sig != expected_ext_sig {
+        return None;
+    }
+    let count = r.u32()? as usize;
+    let mut map = BTreeMap::new();
+    for _ in 0..count {
+        let path = r.string()?;
+        let size = r.u64()?;
+        let mtime_ns = r.u128()?;
+        let content_hash = r.u64()?;
+        let nloc = r.i64()?;
+        let token_count = r.i64()?;
+        let lang_count = r.u32()? as usize;
+        let mut language_names = Vec::with_capacity(lang_count);
+        for _ in 0..lang_count {
+            language_names.push(r.string()?);
+        }
+        let fn_count = r.u32()? as usize;
+        let mut function_list = Vec::with_capacity(fn_count);
+        for _ in 0..fn_count {
+            let name = r.string()?;
+            let long_name = r.string()?;
+            let start_line = r.i64()?;
+            let end_line = r.i64()?;
+            let fn_nloc = r.i64()?;
+            let ccn = r.i64()?;
+            let fn_tokens = r.i64()?;
+            let top_nesting = r.i64()?;
+            let max_nd = r.i64()?;
+            let max_ns = r.i64()?;
+            let param_count = r.u32()? as usize;
+            let mut full_parameters = Vec::with_capacity(param_count);
+            for _ in 0..param_count {
+                full_parameters.push(r.string()?);
+            }
+            let extra_count = r.u32()? as usize;
+            let mut func = FunctionInfo::new(name, path.as_str(), start_line);
+            func.long_name = long_name;
+            func.end_line = end_line;
+            func.nloc = fn_nloc;
+            func.cyclomatic_complexity = ccn;
+            func.token_count = fn_tokens;
+            func.top_nesting_level = top_nesting;
+            func.max_nesting_depth = max_nd;
+            func.max_nested_structures = max_ns;
+            func.full_parameters = full_parameters;
+            for _ in 0..extra_count {
+                let k = r.string()?;
+                let tag = r.u8()?;
+                let v = match tag {
+                    0 => MetricValue::None,
+                    1 => MetricValue::Integer(r.i64()?),
+                    2 => MetricValue::Float(f64::from_bits(r.u64()?)),
+                    3 => MetricValue::Boolean(r.u8()? != 0),
+                    4 => MetricValue::Text(r.string()?),
+                    _ => return None,
+                };
+                func.extra.insert(k, v);
+            }
+            function_list.push(func);
+        }
+        let mut file = FileInformation::new(&path, nloc);
+        file.token_count = token_count;
+        file.language_names = language_names;
+        file.function_list = function_list;
+        map.insert(
+            path,
+            CachedRecord {
+                size,
+                mtime_ns,
+                content_hash,
+                file,
+            },
+        );
+    }
+    Some(map)
 }

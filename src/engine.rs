@@ -2,8 +2,11 @@ use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
+use std::collections::BTreeSet;
+use std::sync::Mutex;
+
 use crate::analyzer;
-use crate::cache::AnalysisCache;
+use crate::cache::{file_stat, AnalysisCache};
 use crate::config::{CustomLanguageRule, ProjectConfig, ThresholdPreset};
 use crate::discovery::{discover_candidate_paths, read_source_and_hash};
 use crate::executor;
@@ -100,7 +103,7 @@ impl EngineBuilder {
         let mut extensions = get_extensions(&self.extension_names)?;
         extensions.extend(self.custom_extensions);
         let cache = match &self.cache_dir {
-            Some(dir) => Some(AnalysisCache::open(dir, &self.extension_names)?),
+            Some(dir) => Some(Mutex::new(AnalysisCache::open(dir, &self.extension_names)?)),
             None => None,
         };
         let mut excludes = self.config.exclude_patterns.clone();
@@ -124,7 +127,7 @@ pub struct Engine {
     use_gitignore: bool,
     languages: Vec<String>,
     exclude_patterns: Vec<String>,
-    cache: Option<AnalysisCache>,
+    cache: Option<Mutex<AnalysisCache>>,
 }
 
 impl Engine {
@@ -170,28 +173,92 @@ impl Engine {
             }
         }
         let can_use_cache = self.cache.is_some() && !self.extensions.iter().any(|e| e.needs_tokens());
-        let items = executor::execute_indexed(candidates.len(), self.threads, |idx| {
-            let path = &candidates[idx].path;
-            let Ok((code, _)) = read_source_and_hash(Path::new(path)) else {
-                return FileInformation::new(path, 0);
-            };
-            if can_use_cache {
-                if let Some(cache) = &self.cache {
-                    let key = cache.key_for(code.as_bytes());
-                    if let Some(cached) = cache.get(&key, path) {
-                        return cached;
+        let mut results: Vec<Option<(FileInformation, Option<u64>, bool)>> =
+            vec![None; candidates.len()];
+        let mut misses: Vec<(usize, u64, u128)> = Vec::new();
+
+        if can_use_cache {
+            if let Some(cache_lock) = &self.cache {
+                let cache = cache_lock.lock().expect("cache lock");
+                for (idx, candidate) in candidates.iter().enumerate() {
+                    if let Some((size, mtime_ns)) = file_stat(Path::new(&candidate.path)) {
+                        if let Some((cached, hash)) =
+                            cache.lookup_by_stat(&candidate.path, size, mtime_ns)
+                        {
+                            results[idx] = Some((cached.clone(), Some(hash), candidate.dedup));
+                            continue;
+                        }
+                        misses.push((idx, size, mtime_ns));
+                    } else {
+                        misses.push((idx, 0, 0));
                     }
-                    let result = self
-                        .analyze_source(path, &code)
-                        .unwrap_or_else(|_| FileInformation::new(path, 0));
-                    cache.put(&key, &result);
-                    return result;
                 }
             }
-            self.analyze_source(path, &code)
-                .unwrap_or_else(|_| FileInformation::new(path, 0))
-        });
-        let mut files = items;
+        } else {
+            for idx in 0..candidates.len() {
+                misses.push((idx, 0, 0));
+            }
+        }
+
+        if !misses.is_empty() {
+            let computed = executor::execute_indexed(misses.len(), self.threads, |m_idx| {
+                let (idx, size, mtime_ns) = misses[m_idx];
+                let candidate = &candidates[idx];
+                match read_source_and_hash(Path::new(&candidate.path)) {
+                    Ok((code, hash)) => {
+                        let file = self
+                            .analyze_source(&candidate.path, &code)
+                            .unwrap_or_else(|_| FileInformation::new(&candidate.path, 0));
+                        (idx, size, mtime_ns, hash, candidate.dedup, file)
+                    }
+                    Err(_) => (
+                        idx,
+                        size,
+                        mtime_ns,
+                        None,
+                        false,
+                        FileInformation::new(&candidate.path, 0),
+                    ),
+                }
+            });
+            if can_use_cache {
+                if let Some(cache_lock) = &self.cache {
+                    let mut cache = cache_lock.lock().expect("cache lock");
+                    for (idx, size, mtime_ns, hash, dedup, file) in computed {
+                        if let Some(h) = hash {
+                            cache.insert(
+                                candidates[idx].path.clone(),
+                                size,
+                                mtime_ns,
+                                h,
+                                file.clone(),
+                            );
+                        }
+                        results[idx] = Some((file, hash, dedup));
+                    }
+                    cache.flush();
+                }
+            } else {
+                for (idx, _, _, hash, dedup, file) in computed {
+                    results[idx] = Some((file, hash, dedup));
+                }
+            }
+        }
+
+        let mut seen_hashes = BTreeSet::new();
+        let mut files = Vec::with_capacity(candidates.len());
+        for slot in results {
+            if let Some((file, hash, dedup)) = slot {
+                if dedup {
+                    if let Some(h) = hash {
+                        if !seen_hashes.insert(h) {
+                            continue;
+                        }
+                    }
+                }
+                files.push(file);
+            }
+        }
         for ext in &self.extensions {
             ext.cross_file(&mut files);
         }

@@ -165,13 +165,12 @@ fn check_persistent_analysis_cache() {
     assert_eq!(first[0].function_list[0].name, "alpha");
     assert_eq!(first[0].function_list[0].cyclomatic_complexity, 2);
 
-    // Second run must hit cache and return identical metrics.
+    // Second run must hit packed single-file cache via (size, mtime_ns) and return identical metrics.
     let cache = AnalysisCache::open(&cache_dir, &[]).expect("open cache");
-    let content = fs::read(&src_file).expect("read fixture");
-    let key = cache.key_for(&content);
-    let cached_hit = cache
-        .get(&key, &paths[0])
-        .expect("cache entry must exist after first run");
+    let (size, mtime_ns) = lizardrs::cache::file_stat(&src_file).expect("stat fixture");
+    let (cached_hit, _) = cache
+        .lookup_by_stat(&paths[0], size, mtime_ns)
+        .expect("packed cache entry must exist after first run");
     assert_eq!(cached_hit.nloc, first[0].nloc);
     assert_eq!(cached_hit.token_count, first[0].token_count);
     assert_eq!(cached_hit.function_list.len(), 1);
