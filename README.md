@@ -284,6 +284,7 @@ rules, and pull request expectations.
 
 ## License
 
-MIT. `lizardrs` reimplements and extends behavior from
+First-party `lizardrs` code is licensed under MITNC-1.0, see
+[LICENSE](LICENSE). `lizardrs` reimplements and extends behavior from
 [lizard 1.26.2](https://github.com/terryyin/lizard); upstream attribution and
-license text are in [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md).
+MIT license text are in [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md).

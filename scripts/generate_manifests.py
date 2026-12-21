@@ -69,7 +69,7 @@ def main() -> int:
   desc "Zero-dependency Rust code complexity analyzer compatible with lizard"
   homepage "{REPO_URL}"
   version "{args.version}"
-  license "MIT"
+  license "MIT AND LicenseRef-MITNC-1.0"
 
   on_macos do
     on_arm do
@@ -111,7 +111,7 @@ end
         "version": args.version,
         "description": "Zero-dependency Rust code complexity analyzer compatible with lizard 1.26.2",
         "homepage": REPO_URL,
-        "license": "MIT",
+        "license": "MIT AND LicenseRef-MITNC-1.0",
         "architecture": {
             "64bit": {
                 "url": urls["windows_x64"],
@@ -145,7 +145,7 @@ pkgrel=1
 pkgdesc="Zero-dependency Rust code complexity analyzer compatible with lizard"
 arch=('x86_64' 'aarch64')
 url="{REPO_URL}"
-license=('MIT')
+license=('MIT AND LicenseRef-MITNC-1.0')
 provides=('lizardrs')
 conflicts=('lizardrs')
 source_x86_64=("{x64_name}::{urls["linux_x64"]}")

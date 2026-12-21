@@ -105,7 +105,7 @@ def main() -> int:
                 "name": f"@lizardrs/{platform}-{arch}",
                 "version": args.version,
                 "description": f"Prebuilt lizardrs binaries for {platform} {arch}",
-                "license": "MIT",
+                "license": "MIT AND LicenseRef-MITNC-1.0",
                 "author": "Raúl Correia",
                 "repository": {"type": "git", "url": f"{REPO_URL}.git"},
                 "homepage": f"{REPO_URL}#readme",

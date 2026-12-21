@@ -1,10 +1,16 @@
 # Third-party notices
 
 `lizardrs` is a Rust reimplementation of and compatible extension to
-[lizard 1.26.2](https://github.com/terryyin/lizard). The reference project is
+[lizard 1.26.2](https://github.com/terryyin/lizard). Portions of this software
+are a Rust reimplementation of lizard, Copyright (c) Terry Yin and other
+contributors, licensed under the MIT License. The reference project is
 distributed under the MIT License, Copyright Terry Yin and other contributors.
 Its compatibility behavior and test vectors are used as an oracle for this
 implementation.
+
+First-party `lizardrs` code is licensed under the MIT + NO CLAUDE License
+(MITNC-1.0), see [LICENSE](LICENSE). The upstream MIT copyright and permission
+notice below continue to apply to upstream-derived material.
 
 The upstream license text is reproduced below:
 

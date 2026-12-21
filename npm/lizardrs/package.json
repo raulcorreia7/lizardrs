@@ -2,7 +2,7 @@
   "name": "lizardrs",
   "version": "0.1.0",
   "description": "Zero-dependency Rust code complexity analyzer compatible with lizard 1.26.2",
-  "license": "MIT",
+  "license": "MIT AND LicenseRef-MITNC-1.0",
   "author": "Raúl Correia",
   "homepage": "https://github.com/raulcorreia7/lizardrs#readme",
   "repository": {
